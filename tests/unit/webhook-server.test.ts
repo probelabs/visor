@@ -4,12 +4,18 @@ import { CheckExecutionEngine } from '../../src/check-execution-engine';
 import * as http from 'http';
 import * as https from 'https';
 import * as fs from 'fs';
+import * as nodeCrypto from 'crypto';
 
 // Mock modules
 jest.mock('fs');
 jest.mock('http');
 jest.mock('https');
 jest.mock('../../src/check-execution-engine');
+// Keep the real comparison, but record that it is used for credentials
+jest.mock('crypto', () => {
+  const actual = jest.requireActual('crypto');
+  return { ...actual, timingSafeEqual: jest.fn(actual.timingSafeEqual) };
+});
 
 describe('WebhookServer', () => {
   let server: WebhookServer;
@@ -866,6 +872,75 @@ describe('WebhookServer', () => {
       mockRequest.headers.authorization = 'Basic ' + Buffer.from('admin:wrong').toString('base64');
       await requestHandler(mockRequest, mockResponse);
       expect(mockResponse.writeHead).toHaveBeenCalledWith(401, { 'Content-Type': 'text/plain' });
+    });
+
+    describe('timing-safe credential comparison', () => {
+      const emptyBody = () =>
+        mockRequest.on.mockImplementation((event: string, callback: Function) => {
+          if (event === 'data') {
+            callback(Buffer.from('{}'));
+          } else if (event === 'end') {
+            callback();
+          }
+        });
+
+      const startWithAuth = async (auth: HttpServerConfig['auth']) => {
+        const authServer = new WebhookServer({ ...mockConfig, auth }, mockVisorConfig);
+        (http.createServer as jest.Mock).mockImplementation(handler => {
+          requestHandler = handler;
+          return mockHttpServer;
+        });
+        await authServer.start();
+      };
+
+      const basic = (credentials: string) => 'Basic ' + Buffer.from(credentials).toString('base64');
+
+      const statusOf = async (authorization: string) => {
+        mockRequest.headers.authorization = authorization;
+        mockResponse.writeHead.mockClear();
+        await requestHandler(mockRequest, mockResponse);
+        return mockResponse.writeHead.mock.calls[0][0];
+      };
+
+      const timingSafeEqualSpy = nodeCrypto.timingSafeEqual as unknown as jest.Mock;
+
+      beforeEach(() => {
+        emptyBody();
+      });
+
+      it('accepts the right bearer token via timingSafeEqual', async () => {
+        await startWithAuth({ type: 'bearer_token', secret: 'test-secret' });
+
+        expect(await statusOf('Bearer test-secret')).toBe(200);
+        expect(timingSafeEqualSpy).toHaveBeenCalled();
+      });
+
+      it('rejects a wrong bearer token of the same or a different length without throwing', async () => {
+        await startWithAuth({ type: 'bearer_token', secret: 'test-secret' });
+
+        expect(await statusOf('Bearer test-secreX')).toBe(401);
+        expect(await statusOf('Bearer x')).toBe(401);
+        expect(await statusOf('Bearer test-secret-and-more')).toBe(401);
+        expect(await statusOf('Bearer ')).toBe(401);
+      });
+
+      it('accepts the right basic credentials via timingSafeEqual', async () => {
+        await startWithAuth({ type: 'basic', username: 'admin', password: 'secret' });
+
+        expect(await statusOf(basic('admin:secret'))).toBe(200);
+        expect(timingSafeEqualSpy).toHaveBeenCalled();
+      });
+
+      it('rejects a wrong basic username or password, whatever its length, without throwing', async () => {
+        await startWithAuth({ type: 'basic', username: 'admin', password: 'secret' });
+
+        expect(await statusOf(basic('admin:secreX'))).toBe(401);
+        expect(await statusOf(basic('admin:s'))).toBe(401);
+        expect(await statusOf(basic('admiX:secret'))).toBe(401);
+        expect(await statusOf(basic('administrator:secret'))).toBe(401);
+        expect(await statusOf(basic('admin'))).toBe(401);
+        expect(await statusOf(basic(':'))).toBe(401);
+      });
     });
 
     // TODO: This test is currently failing - needs investigation into HMAC implementation details
