@@ -278,7 +278,7 @@ export class WebhookServer {
           return false;
         }
         const token = authHeader.substring(7);
-        return token === auth.secret;
+        return typeof auth.secret === 'string' && this.timingSafeEqual(token, auth.secret);
 
       case 'hmac':
         if (!auth.secret) {
@@ -294,7 +294,13 @@ export class WebhookServer {
         }
         const credentials = Buffer.from(basicAuth.substring(6), 'base64').toString();
         const [username, password] = credentials.split(':');
-        return username === auth.username && password === auth.password;
+        if (typeof auth.username !== 'string' || typeof auth.password !== 'string') {
+          return false;
+        }
+        // Evaluate both so the comparison time does not reveal which one failed
+        const userOk = this.timingSafeEqual(username ?? '', auth.username);
+        const passOk = this.timingSafeEqual(password ?? '', auth.password);
+        return userOk && passOk;
 
       default:
         return false;
