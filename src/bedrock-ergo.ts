@@ -3,6 +3,14 @@ import { setFailed } from '@actions/core';
 
 export const US_ERGO = 'us.amazon.ergo-1.0';
 
+// Probe exposes analyze_all even with enableDelegate=false. It launches a
+// separate planning agent, which would bypass this model's Bedrock adapter.
+export function ergoTools(allowed: string[] | null = ['*']): string[] {
+  if (allowed === null) return [];
+  if (allowed.includes('*')) return [...allowed, '!analyze_all'];
+  return allowed.filter(tool => tool !== 'analyze_all');
+}
+
 // Ergo rejects Probe's default temperature. Use Bedrock's stateless chat
 // endpoint so tool results travel with their originating calls on every turn.
 export function ergoRequest(body: Record<string, unknown>) {
