@@ -104,7 +104,6 @@ steps:
         - **critical**: Security vulnerabilities that could lead to immediate compromise (RCE, SQL injection, authentication bypass, exposed secrets)
         - **error**: Security issues that must be fixed before production (XSS, path traversal, weak crypto, missing auth checks)
         - **warning**: Security concerns that should be addressed (verbose errors, missing rate limiting, insecure defaults)
-        - **info**: Security best practices and hardening suggestions (defense in depth, additional validation)
     schema: code-review
 
   # Architecture analysis - Ensures sound design and avoids over-engineering
@@ -157,7 +156,6 @@ steps:
         - **critical**: Architectural decisions that will cause system failures or major technical debt (circular dependencies, tight coupling causing deadlocks)
         - **error**: Significant architectural problems (over-engineering, unnecessary special cases, violation of core patterns, missed reuse opportunities)
         - **warning**: Architectural concerns that should be addressed (minor over-abstraction, could be simplified, inconsistent patterns)
-        - **info**: Architectural suggestions and alternative approaches (simpler patterns available, potential for future reuse)
     schema: code-review
 
   # Performance analysis - Important for all applications
@@ -202,7 +200,6 @@ steps:
         - **critical**: Performance issues causing system failure or severe degradation (infinite loops, memory leaks causing OOM)
         - **error**: Significant performance problems affecting user experience (O(n²) in critical path, N+1 queries, blocking I/O)
         - **warning**: Performance concerns that should be optimized (inefficient algorithms, missing indexes, unnecessary operations)
-        - **info**: Performance best practices and optimization opportunities (caching suggestions, async improvements)
     schema: code-review
 
   # Code quality and maintainability
@@ -272,5 +269,4 @@ steps:
         - **critical**: Code quality issues that will cause bugs or failures (logic errors, race conditions, null pointer issues)
         - **error**: Quality problems that significantly impact maintainability (no error handling, high complexity, severe coupling, tests with magic numbers)
         - **warning**: Quality concerns that should be addressed (missing tests, code duplication, poor naming, unclear test expectations)
-        - **info**: Best practices and improvement suggestions (refactoring opportunities, documentation improvements, test clarity)
     schema: code-review

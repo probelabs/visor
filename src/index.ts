@@ -743,7 +743,8 @@ async function handleIssueEvent(
     );
 
     const { results } = executionResult;
-    if (inputs['fail-on-api-error'] === 'true') assertReviewResults(results);
+    if (inputs['fail-on-api-error'] === 'true')
+      assertReviewResults(results, executionResult.statistics?.unresolvedFailures);
 
     // Log execution results for debugging (only in debug mode)
     if (inputs.debug === 'true') {
@@ -1203,7 +1204,8 @@ async function handleIssueComment(
           undefined,
           String(inputs.debug || '').toLowerCase() === 'true'
         );
-        if (inputs['fail-on-api-error'] === 'true') assertReviewResults(exec.results);
+        if (inputs['fail-on-api-error'] === 'true')
+          assertReviewResults(exec.results, exec.statistics?.unresolvedFailures);
         const totalChecks = Object.values(exec.results).flatMap(checks => checks).length;
         setOutput('checks-executed', totalChecks.toString());
       }
@@ -1297,7 +1299,7 @@ async function handlePullRequestWithConfig(
     if (!fronts.some((f: any) => f && f.name === 'github')) fronts.push({ name: 'github' });
     cfgAny.frontends = fronts;
 
-    const { results } = await engine.executeGroupedChecks(
+    const { results, statistics } = await engine.executeGroupedChecks(
       prInfo,
       checksToExecute,
       undefined,
@@ -1306,7 +1308,8 @@ async function handlePullRequestWithConfig(
       inputs.debug === 'true'
     );
 
-    if (inputs['fail-on-api-error'] === 'true') assertReviewResults(results);
+    if (inputs['fail-on-api-error'] === 'true')
+      assertReviewResults(results, statistics?.unresolvedFailures);
     setOutput('review-completed', 'true');
     setOutput('checks-executed', checksToExecute.length.toString());
     setOutput('pr-action', action);

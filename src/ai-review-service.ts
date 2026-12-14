@@ -1530,13 +1530,24 @@ export class AIReviewService {
       // Create an extender so withTimeout tracks agent's negotiated extensions
       const extender = new TimeoutExtender();
       // Use the determined agent (cloned or original)
+      // The session prompt omits the diff, which is normally in history.
+      // A tool-free retry starts with no history. Rebuild its context lazily,
+      // honoring the same opt-outs as a fresh check.
+      const retryPrompt = () =>
+        this.buildCustomPrompt(prInfo, customPrompt, schema, {
+          skipPRContext:
+            cfgAny?.skip_code_context === true ||
+            (skipTransport && cfgAny?.skip_code_context !== false),
+          skipSlackContext,
+        });
       const call = this.callProbeAgentWithExistingSession(
         agentToUse,
         prompt,
         schema,
         debugInfo,
         checkName,
-        extender
+        extender,
+        retryPrompt
       );
       const timeoutMs = Math.max(0, this.config.timeout ?? 0);
       const { response, effectiveSchema, parseSchema } =
@@ -1771,7 +1782,7 @@ export class AIReviewService {
 
   private async validateReviewOutput(
     agent: ProbeAgent,
-    prompt: string,
+    prompt: string | (() => Promise<string>),
     response: string,
     schema?: string,
     schemaString?: string,
@@ -1955,7 +1966,7 @@ ${prContext}${slackContextXml}
     <rule>For FULL analysis, review all changes in full_diff section</rule>
     <rule>Reference specific XML elements like files_summary, metadata when providing context</rule>
     <rule>STRICT OUTPUT POLICY: Report only actual problems, risks, or deficiencies. Do not write praise, congratulations, or celebratory text. Do not create issues that merely restate improvements or say "no action needed".</rule>
-    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning/info as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
+    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
   </rules>
 </review_request>`;
     }
@@ -2557,7 +2568,8 @@ ${this.escapeXml(processedFallbackDiff)}
     schema?: string | Record<string, unknown>,
     debugInfo?: AIDebugInfo,
     _checkName?: string,
-    extender?: TimeoutExtender
+    extender?: TimeoutExtender,
+    retryPrompt?: () => Promise<string>
   ): Promise<{
     response: string;
     effectiveSchema?: string;
@@ -2807,7 +2819,7 @@ ${this.escapeXml(processedFallbackDiff)}
 
       response = await this.validateReviewOutput(
         agent,
-        prompt,
+        retryPrompt ?? prompt,
         response,
         effectiveSchema,
         schemaString,

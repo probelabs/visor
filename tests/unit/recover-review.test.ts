@@ -123,3 +123,18 @@ describe('code review recovery', () => {
     }
   );
 });
+
+it('rebuilds session context only on malformed answers and includes the clean-review requirement in the contract', async () => {
+  const { agent, child, cleanup } = setup(checked);
+  const rebuild = jest.fn(async () => '<full_diff>calc.js changed</full_diff>');
+  const run = (text: string) =>
+    recoverReview(agent as unknown as ProbeAgent, rebuild, text, schema, cleanup);
+  await expect(run(empty)).resolves.toBe(empty);
+  expect(rebuild).not.toHaveBeenCalled();
+  await expect(run('{}')).resolves.toBe(empty);
+  expect(rebuild).toHaveBeenCalledTimes(1);
+  expect(child.answer).toHaveBeenCalledWith(expect.stringContaining('calc.js changed'));
+  expect(child.answer).toHaveBeenCalledWith(
+    expect.stringContaining('"required":["reviewEvidence"]')
+  );
+});
