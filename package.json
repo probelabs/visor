@@ -98,6 +98,7 @@
   "homepage": "https://github.com/probelabs/visor#readme",
   "dependencies": {
     "@actions/core": "^1.11.1",
+    "@ai-sdk/openai-compatible": "2.0.74",
     "@apidevtools/swagger-parser": "^12.1.0",
     "@grammyjs/runner": "^2.0.3",
     "@modelcontextprotocol/sdk": "^1.25.3",

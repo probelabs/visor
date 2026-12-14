@@ -1,3 +1,4 @@
+import { US_ERGO, bedrockErgoProvider } from './bedrock-ergo';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
 import fs from 'fs';
@@ -3303,15 +3304,17 @@ If you receive a message that the time limit has been reached or your operation 
       // Add provider-specific options if configured
       if (this.config.provider) {
         // Map claude-code to anthropic for ProbeAgent compatibility
-        // Map bedrock to anthropic temporarily until ProbeAgent adds bedrock type
+        // Probe supports Bedrock at runtime but its root declaration omits it.
         const providerOverride: ProbeAgentOptions['provider'] | undefined =
-          this.config.provider === 'claude-code' || this.config.provider === 'bedrock'
-            ? 'anthropic'
-            : this.config.provider === 'anthropic' ||
-                this.config.provider === 'openai' ||
-                this.config.provider === 'google'
-              ? this.config.provider
-              : undefined;
+          this.config.provider === 'bedrock'
+            ? ('bedrock' as ProbeAgentOptions['provider'])
+            : this.config.provider === 'claude-code'
+              ? 'anthropic'
+              : this.config.provider === 'anthropic' ||
+                  this.config.provider === 'openai' ||
+                  this.config.provider === 'google'
+                ? this.config.provider
+                : undefined;
 
         if (providerOverride) {
           options.provider = providerOverride;
@@ -3421,7 +3424,20 @@ If you receive a message that the time limit has been reached or your operation 
         `🔧 ProbeAgent options: allowEdit=${(options as any).allowEdit}, enableBash=${(options as any).enableBash}, promptType=${options.promptType}`
       );
 
+      const ergo =
+        this.config.provider === 'bedrock' &&
+        options.model === US_ERGO &&
+        process.env.AWS_BEDROCK_API_KEY
+          ? bedrockErgoProvider(process.env.AWS_REGION || '', process.env.AWS_BEDROCK_API_KEY)
+          : undefined;
+      if (ergo) {
+        // A delegated agent would recreate the native Converse provider.
+        // Keep code search local and all model calls on the same adapter.
+        Object.assign(options, { searchDelegate: false, enableDelegate: false, fallback: false });
+      }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
+      // Probe invokes its provider factory for every turn, including schema retries.
+      if (ergo) Object.assign(agent, { provider: ergo });
       onAgentCreated?.(agent);
 
       // Initialize agent to enable CLI fallback detection (claude-code/codex)
