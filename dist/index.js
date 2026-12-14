@@ -309143,7 +309143,13 @@ If you receive a message that the time limit has been reached or your operation 
             if (ergo) {
                 // A delegated agent would recreate the native Converse provider.
                 // Keep code search local and all model calls on the same adapter.
-                Object.assign(options, { searchDelegate: false, enableDelegate: false, fallback: false });
+                Object.assign(options, {
+                    searchDelegate: false,
+                    enableDelegate: false,
+                    enableExecutePlan: false,
+                    allowedTools: (0, bedrock_ergo_1.ergoTools)(options.allowedTools),
+                    fallback: false,
+                });
             }
             const agent = new probe_1.ProbeAgent(options);
             // Probe invokes its provider factory for every turn, including schema retries.
@@ -309969,11 +309975,21 @@ exports.AIReviewService = AIReviewService;
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.US_ERGO = void 0;
+exports.ergoTools = ergoTools;
 exports.ergoRequest = ergoRequest;
 exports.bedrockErgoProvider = bedrockErgoProvider;
 const openai_compatible_1 = __nccwpck_require__(3902);
 const core_1 = __nccwpck_require__(19742);
 exports.US_ERGO = 'us.amazon.ergo-1.0';
+// Probe exposes analyze_all even with enableDelegate=false. It launches a
+// separate planning agent, which would bypass this model's Bedrock adapter.
+function ergoTools(allowed = ['*']) {
+    if (allowed === null)
+        return [];
+    if (allowed.includes('*'))
+        return [...allowed, '!analyze_all'];
+    return allowed.filter(tool => tool !== 'analyze_all');
+}
 // Ergo rejects Probe's default temperature. Use Bedrock's stateless chat
 // endpoint so tool results travel with their originating calls on every turn.
 function ergoRequest(body) {

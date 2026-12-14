@@ -1,4 +1,4 @@
-import { US_ERGO, bedrockErgoProvider } from './bedrock-ergo';
+import { US_ERGO, bedrockErgoProvider, ergoTools } from './bedrock-ergo';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
 import fs from 'fs';
@@ -3433,7 +3433,13 @@ If you receive a message that the time limit has been reached or your operation 
       if (ergo) {
         // A delegated agent would recreate the native Converse provider.
         // Keep code search local and all model calls on the same adapter.
-        Object.assign(options, { searchDelegate: false, enableDelegate: false, fallback: false });
+        Object.assign(options, {
+          searchDelegate: false,
+          enableDelegate: false,
+          enableExecutePlan: false,
+          allowedTools: ergoTools(options.allowedTools),
+          fallback: false,
+        });
       }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
       // Probe invokes its provider factory for every turn, including schema retries.

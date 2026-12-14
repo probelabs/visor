@@ -1,9 +1,17 @@
-import { bedrockErgoProvider, ergoRequest, US_ERGO } from '../../src/bedrock-ergo';
+import { bedrockErgoProvider, ergoRequest, ergoTools, US_ERGO } from '../../src/bedrock-ergo';
 import { setFailed } from '@actions/core';
 
 jest.mock('@actions/core', () => ({ setFailed: jest.fn() }));
 
 describe('Bedrock Ergo', () => {
+  it('disables delegated planning without broadening the configured tools', () => {
+    expect(ergoTools()).toEqual(['*', '!analyze_all']);
+    expect(ergoTools(['*', '!bash'])).toEqual(['*', '!bash', '!analyze_all']);
+    expect(ergoTools(['search', 'analyze_all'])).toEqual(['search']);
+    expect(ergoTools([])).toEqual([]);
+    expect(ergoTools(null)).toEqual([]);
+  });
+
   it('keeps tool history intact without sending incompatible sampling options', () => {
     const messages = [{ role: 'tool', tool_call_id: 'call_1', content: 'test' }];
     const body = { model: US_ERGO, temperature: 0.3, top_p: 0.1, max_tokens: 4000, messages };
