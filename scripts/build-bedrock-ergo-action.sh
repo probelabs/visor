@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 probe="$(cd "${1:?Pass the path to a probelabs/probe checkout}" && pwd)"
-commit=ff6d386abe7cacdd5a822fc2b40e2c235a171dc0
+commit=9da00c5ad765553d4e7e1ef5823e2d47d83867a3
 target=node_modules/@probelabs/probe
 test "$(node -p "require('./$target/package.json').version")" = 0.6.0-rc346
 git -C "$probe" cat-file -e "$commit^{commit}"
