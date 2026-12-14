@@ -586570,6 +586570,9 @@ var init_ProbeAgent = __esm({
        * @private
        */
       async streamTextWithRetryAndFallback(options, consumeResult) {
+        if (this.maxResponseTokens && options.maxOutputTokens == null) {
+          options = { ...options, maxOutputTokens: this.maxResponseTokens };
+        }
         const limiter = this.concurrencyLimiter;
         if (limiter && options.model) {
           options = { ...options, model: _ProbeAgent._wrapModelWithLimiter(options.model, limiter, this.debug) };
