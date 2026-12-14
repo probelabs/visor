@@ -24,3 +24,30 @@ describe('review options', () => {
     });
   });
 });
+
+describe('strict action terminal outcomes', () => {
+  it.each(['exception', 'dependency'] as const)(
+    'fails an unresolved %s with no grouped issues',
+    kind => {
+      expect(() =>
+        assertReviewResults({ review: [] }, [
+          { kind, checkName: 'security', message: 'private detail' },
+        ])
+      ).toThrow(/^Review execution or output validation failed for security$/);
+    }
+  );
+  it('does not treat a normal rule ending in error as an exception', () => {
+    assertReviewResults(
+      { review: [{ checkName: 'quality', issues: [{ ruleId: 'lint/error' }] }] },
+      [{ kind: 'execution', checkName: 'quality', message: 'finding', ruleId: 'lint/error' }]
+    );
+  });
+  it('deduplicates diagnostics across the engine and grouped results', () => {
+    expect(() =>
+      assertReviewResults(
+        { review: [{ checkName: 'security', issues: [{ ruleId: 'security/error' }] }] },
+        [{ kind: 'exception', checkName: 'security', message: 'private' }]
+      )
+    ).toThrow(/failed for security$/);
+  });
+});
