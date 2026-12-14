@@ -482,6 +482,27 @@ describe('AIReviewService', () => {
       expect(result.issues[1].category).toBe('docs'); // docs preserved as-is
     });
 
+    it.each(['{}', '{"text":"no findings"}', '{"issues":null}', '{"issues":"none"}', '[]', 'null'])(
+      'preserves invalid code-review output for contract validation: %s',
+      response => {
+        const result = (new AIReviewService() as any).parseAIResponse(
+          response,
+          undefined,
+          'code-review'
+        );
+        expect(result.output).toEqual(JSON.parse(response));
+      }
+    );
+
+    it('accepts an explicit empty issues array as a clean code review', () => {
+      const result = (new AIReviewService() as any).parseAIResponse(
+        '{"issues":[]}',
+        undefined,
+        'code-review'
+      );
+      expect(result).toEqual({ issues: [] });
+    });
+
     it('should handle invalid JSON gracefully', () => {
       const service = new AIReviewService();
       const invalidResponse = 'Not a JSON response';

@@ -4074,6 +4074,12 @@ ${'='.repeat(60)}
         }
       }
 
+      // Probe may return valid JSON that still violates the review schema after repair.
+      // Preserve it for the same contract validator that handles plain-text fallbacks.
+      if (_schema === 'code-review' && !Array.isArray(reviewData?.issues)) {
+        return { issues: [], output: reviewData, debug: debugInfo };
+      }
+
       // Decide how to interpret the parsed JSON based on the effective schema and the shape of data
       // Built-ins:
       //  - 'code-review' → expects { issues: [...] }
