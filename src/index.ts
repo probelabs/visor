@@ -6,6 +6,7 @@
 // before any other code runs so broken pipes from MCP servers etc. don't crash
 // the process.
 import './utils/child-process-error-handler';
+import { assertReviewResults } from './utils/review-options';
 
 // Load environment variables from .env file (override existing to allow .env to take precedence)
 import * as dotenv from 'dotenv';
@@ -239,7 +240,8 @@ export async function run(): Promise<void> {
         process.env.ANTHROPIC_API_KEY ||
         process.env.OPENAI_API_KEY ||
         (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-        process.env.AWS_BEDROCK_API_KEY
+        process.env.AWS_BEDROCK_API_KEY ||
+        process.env.AWS_BEARER_TOKEN_BEDROCK
     );
     // Honor Action inputs if provided
     if (inputs['ai-provider']) {
@@ -262,7 +264,8 @@ export async function run(): Promise<void> {
           process.env.ANTHROPIC_API_KEY ||
           process.env.OPENAI_API_KEY ||
           (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-          process.env.AWS_BEDROCK_API_KEY
+          process.env.AWS_BEDROCK_API_KEY ||
+          process.env.AWS_BEARER_TOKEN_BEDROCK
       );
       const resolvedProvider = (config as any).ai_provider || inputs['ai-provider'] || 'auto';
       const resolvedModel = (config as any).ai_model || inputs['ai-model'] || 'auto';
@@ -740,6 +743,7 @@ async function handleIssueEvent(
     );
 
     const { results } = executionResult;
+    if (inputs['fail-on-api-error'] === 'true') assertReviewResults(results);
 
     // Log execution results for debugging (only in debug mode)
     if (inputs.debug === 'true') {
@@ -1199,6 +1203,7 @@ async function handleIssueComment(
           undefined,
           String(inputs.debug || '').toLowerCase() === 'true'
         );
+        if (inputs['fail-on-api-error'] === 'true') assertReviewResults(exec.results);
         const totalChecks = Object.values(exec.results).flatMap(checks => checks).length;
         setOutput('checks-executed', totalChecks.toString());
       }
@@ -1292,7 +1297,7 @@ async function handlePullRequestWithConfig(
     if (!fronts.some((f: any) => f && f.name === 'github')) fronts.push({ name: 'github' });
     cfgAny.frontends = fronts;
 
-    await engine.executeGroupedChecks(
+    const { results } = await engine.executeGroupedChecks(
       prInfo,
       checksToExecute,
       undefined,
@@ -1301,6 +1306,7 @@ async function handlePullRequestWithConfig(
       inputs.debug === 'true'
     );
 
+    if (inputs['fail-on-api-error'] === 'true') assertReviewResults(results);
     setOutput('review-completed', 'true');
     setOutput('checks-executed', checksToExecute.length.toString());
     setOutput('pr-action', action);

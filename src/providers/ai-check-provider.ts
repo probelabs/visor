@@ -3261,7 +3261,8 @@ export class AICheckProvider extends CheckProvider {
       process.env.OPENAI_API_KEY ||
       // AWS Bedrock credentials check
       (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-      process.env.AWS_BEDROCK_API_KEY
+      process.env.AWS_BEDROCK_API_KEY ||
+      process.env.AWS_BEARER_TOKEN_BEDROCK
     );
   }
 

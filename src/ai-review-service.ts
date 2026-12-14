@@ -1,3 +1,4 @@
+import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
 import fs from 'fs';
@@ -1194,7 +1195,8 @@ export class AIReviewService {
         } else if (
           // Check for AWS Bedrock credentials
           (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-          process.env.AWS_BEDROCK_API_KEY
+          process.env.AWS_BEDROCK_API_KEY ||
+          process.env.AWS_BEARER_TOKEN_BEDROCK
         ) {
           // For Bedrock, we don't set apiKey as it uses AWS credentials
           // ProbeAgent will handle the authentication internally
@@ -3302,16 +3304,12 @@ If you receive a message that the time limit has been reached or your operation 
 
       // Add provider-specific options if configured
       if (this.config.provider) {
-        // Map claude-code to anthropic for ProbeAgent compatibility
-        // Map bedrock to anthropic temporarily until ProbeAgent adds bedrock type
-        const providerOverride: ProbeAgentOptions['provider'] | undefined =
-          this.config.provider === 'claude-code' || this.config.provider === 'bedrock'
-            ? 'anthropic'
-            : this.config.provider === 'anthropic' ||
-                this.config.provider === 'openai' ||
-                this.config.provider === 'google'
-              ? this.config.provider
-              : undefined;
+        // Only the CLI alias needs translation. Probe owns provider transports.
+        const provider =
+          this.config.provider === 'claude-code' ? 'anthropic' : this.config.provider;
+        const providerOverride = ['anthropic', 'openai', 'google', 'bedrock'].includes(provider)
+          ? (provider as ProbeAgentOptions['provider'])
+          : undefined;
 
         if (providerOverride) {
           options.provider = providerOverride;
@@ -3421,6 +3419,15 @@ If you receive a message that the time limit has been reached or your operation 
         `🔧 ProbeAgent options: allowEdit=${(options as any).allowEdit}, enableBash=${(options as any).enableBash}, promptType=${options.promptType}`
       );
 
+      // In bounded CI reviews keep local search available without starting subagents.
+      if (process.env.VISOR_LOCAL_SEARCH_ONLY === 'true') {
+        Object.assign(options, {
+          searchDelegate: false,
+          enableDelegate: false,
+          enableExecutePlan: false,
+          allowedTools: localSearchTools(options.allowedTools),
+        });
+      }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
       onAgentCreated?.(agent);
 
@@ -4357,6 +4364,8 @@ ${'='.repeat(60)}
       return 'OPENAI_API_KEY';
     }
     if (this.config.provider === 'bedrock') {
+      if (process.env.AWS_BEARER_TOKEN_BEDROCK && !process.env.AWS_BEDROCK_API_KEY)
+        return 'AWS_BEARER_TOKEN_BEDROCK';
       if (process.env.AWS_BEDROCK_API_KEY) {
         return 'AWS_BEDROCK_API_KEY';
       }
