@@ -1529,7 +1529,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.201",
+      version: "0.1.202",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -21695,7 +21695,8 @@ var init_stats_manager = __esm({
 
 // src/utils/recover-review.ts
 async function recoverReview(agent, request, response, schema, cleanup, signal) {
-  const validate = new import_ajv2.default({ strict: false, allowUnionTypes: true }).compile(JSON.parse(schema));
+  const contract = JSON.parse(schema);
+  const validate = new import_ajv2.default({ strict: false, allowUnionTypes: true }).compile(contract);
   const raw = response.match(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g) ?? [];
   const parse3 = (text2) => {
     try {
@@ -21741,14 +21742,30 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
     if (signal?.aborted || agent.cancelled || child.fallbackManager || runtime.apiType !== child.apiType || runtime.model !== child.model) {
       throw new Error("Code-review recovery cancelled or provider changed");
     }
+    const original = typeof request === "function" ? await request() : request;
+    if (signal?.aborted || agent.cancelled) throw new Error("Code-review recovery cancelled");
+    const retryContract = {
+      ...contract,
+      properties: {
+        ...contract.properties,
+        reviewEvidence: {
+          type: "string",
+          minLength: 1,
+          description: "For a clean review, describe the concrete changes checked."
+        }
+      },
+      if: { properties: { issues: { maxItems: 0 } } },
+      then: { required: ["reviewEvidence"] }
+    };
     const text2 = await retry.answer(
       [
         "Review the supplied change using only the evidence below. Do not call tools.",
         "Retain all supported findings from the previous attempt. Include an empty issues array only after completing a review with no findings. For an empty array include a reviewEvidence string identifying the concrete changes you checked.",
         'If the evidence is insufficient, return {"incomplete":true}. Never convert a refusal or incomplete analysis into a clean review.',
-        JSON.stringify({ request, previousAttempt: response.slice(0, 32e3) }),
+        JSON.stringify({ request: original, previousAttempt: response.slice(0, 32e3) }),
         "Reply with a single JSON object matching this schema. Keep findings concise and omit optional fields if necessary.",
-        schema
+        "Use positive integer line numbers, severity warning, error or critical, and ruleId in lowercase group/rule-name format. Omit optional fields if unsure. Do not include advice at info level.",
+        JSON.stringify(retryContract)
       ].join("\n")
     );
     const recovered = parse3(text2);
@@ -21758,7 +21775,8 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
       logger.info("Code-review recovery passed schema validation.");
       return JSON.stringify(recovered) + raw.join("");
     }
-    logger.warn("Code-review recovery failed schema validation.");
+    const reason = !Array.isArray(recovered?.issues) ? "missing issues" : !validate(recovered) ? "invalid issue fields" : "unverified or incomplete review";
+    logger.warn("Code-review recovery failed schema validation: " + reason);
     throw new Error("Code-review output did not satisfy the schema after recovery");
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -23705,13 +23723,18 @@ var init_ai_review_service = __esm({
         }
         try {
           const extender = new TimeoutExtender();
+          const retryPrompt = () => this.buildCustomPrompt(prInfo, customPrompt, schema, {
+            skipPRContext: cfgAny?.skip_code_context === true || skipTransport && cfgAny?.skip_code_context !== false,
+            skipSlackContext
+          });
           const call = this.callProbeAgentWithExistingSession(
             agentToUse,
             prompt,
             schema,
             debugInfo,
             checkName,
-            extender
+            extender,
+            retryPrompt
           );
           const timeoutMs = Math.max(0, this.config.timeout ?? 0);
           const { response, effectiveSchema, parseSchema } = timeoutMs > 0 ? await this.withTimeout(
@@ -24037,7 +24060,7 @@ ${prContext}${slackContextXml}
     <rule>For FULL analysis, review all changes in full_diff section</rule>
     <rule>Reference specific XML elements like files_summary, metadata when providing context</rule>
     <rule>STRICT OUTPUT POLICY: Report only actual problems, risks, or deficiencies. Do not write praise, congratulations, or celebratory text. Do not create issues that merely restate improvements or say "no action needed".</rule>
-    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning/info as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
+    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
   </rules>
 </review_request>`;
         }
@@ -24472,7 +24495,7 @@ ${this.escapeXml(processedFallbackDiff)}
       /**
        * Call ProbeAgent with an existing session
        */
-      async callProbeAgentWithExistingSession(agent, prompt, schema, debugInfo, _checkName, extender) {
+      async callProbeAgentWithExistingSession(agent, prompt, schema, debugInfo, _checkName, extender, retryPrompt) {
         if (this.config.model === "mock" || this.config.provider === "mock") {
           log("\u{1F3AD} Using mock AI model/provider for testing (session reuse)");
           const response = await this.generateMockResponse(prompt, _checkName, schema);
@@ -24698,7 +24721,7 @@ ${"=".repeat(60)}
           }
           response = await this.validateReviewOutput(
             agent,
-            prompt,
+            retryPrompt ?? prompt,
             response,
             effectiveSchema,
             schemaString,

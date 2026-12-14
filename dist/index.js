@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.201';
+process.env.VISOR_VERSION = '0.1.202';
 process.env.PROBE_VERSION = '0.6.0-rc348';
 process.env.VISOR_COMMIT_SHA = 'unknown';
 process.env.VISOR_COMMIT_SHORT = 'unknown';
@@ -320892,7 +320892,15 @@ class AIReviewService {
             // Create an extender so withTimeout tracks agent's negotiated extensions
             const extender = new TimeoutExtender();
             // Use the determined agent (cloned or original)
-            const call = this.callProbeAgentWithExistingSession(agentToUse, prompt, schema, debugInfo, checkName, extender);
+            // The session prompt omits the diff, which is normally in history.
+            // A tool-free retry starts with no history. Rebuild its context lazily,
+            // honoring the same opt-outs as a fresh check.
+            const retryPrompt = () => this.buildCustomPrompt(prInfo, customPrompt, schema, {
+                skipPRContext: cfgAny?.skip_code_context === true ||
+                    (skipTransport && cfgAny?.skip_code_context !== false),
+                skipSlackContext,
+            });
+            const call = this.callProbeAgentWithExistingSession(agentToUse, prompt, schema, debugInfo, checkName, extender, retryPrompt);
             const timeoutMs = Math.max(0, this.config.timeout ?? 0);
             const { response, effectiveSchema, parseSchema } = timeoutMs > 0
                 ? await this.withTimeout(call, timeoutMs, 'AI review (session)', currentSessionId, extender)
@@ -321245,7 +321253,7 @@ ${prContext}${slackContextXml}
     <rule>For FULL analysis, review all changes in full_diff section</rule>
     <rule>Reference specific XML elements like files_summary, metadata when providing context</rule>
     <rule>STRICT OUTPUT POLICY: Report only actual problems, risks, or deficiencies. Do not write praise, congratulations, or celebratory text. Do not create issues that merely restate improvements or say "no action needed".</rule>
-    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning/info as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
+    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
   </rules>
 </review_request>`;
         }
@@ -321752,7 +321760,7 @@ ${this.escapeXml(processedFallbackDiff)}
     /**
      * Call ProbeAgent with an existing session
      */
-    async callProbeAgentWithExistingSession(agent, prompt, schema, debugInfo, _checkName, extender) {
+    async callProbeAgentWithExistingSession(agent, prompt, schema, debugInfo, _checkName, extender, retryPrompt) {
         // Handle mock model/provider for testing
         if (this.config.model === 'mock' || this.config.provider === 'mock') {
             log('🎭 Using mock AI model/provider for testing (session reuse)');
@@ -321966,7 +321974,7 @@ ${this.escapeXml(processedFallbackDiff)}
                     ? await agent.answer(prompt, undefined, schemaOptions)
                     : await agent.answer(prompt);
             }
-            response = await this.validateReviewOutput(agent, prompt, response, effectiveSchema, schemaString, extender);
+            response = await this.validateReviewOutput(agent, retryPrompt ?? prompt, response, effectiveSchema, schemaString, extender);
             try {
                 const { recordAiCall } = __nccwpck_require__(12598);
                 recordAiCall({ checkId: _checkName, model: this.config.model || 'default' });
@@ -343142,7 +343150,7 @@ async function handleIssueEvent(octokit, owner, repo, context, inputs, config, c
         inputs.debug === 'true', undefined, undefined, tagFilter);
         const { results } = executionResult;
         if (inputs['fail-on-api-error'] === 'true')
-            (0, review_options_1.assertReviewResults)(results);
+            (0, review_options_1.assertReviewResults)(results, executionResult.statistics?.unresolvedFailures);
         // Log execution results for debugging (only in debug mode)
         if (inputs.debug === 'true') {
             console.log(`📊 Check execution completed: ${Object.keys(results).length} group(s)`);
@@ -343525,7 +343533,7 @@ async function handleIssueComment(octokit, owner, repo, context, inputs, actionC
                 cfgAny.frontends = fronts;
                 const exec = await engine.executeGroupedChecks(prInfo, filteredCheckIds, undefined, cfgAny, undefined, String(inputs.debug || '').toLowerCase() === 'true');
                 if (inputs['fail-on-api-error'] === 'true')
-                    (0, review_options_1.assertReviewResults)(exec.results);
+                    (0, review_options_1.assertReviewResults)(exec.results, exec.statistics?.unresolvedFailures);
                 const totalChecks = Object.values(exec.results).flatMap(checks => checks).length;
                 (0, core_1.setOutput)('checks-executed', totalChecks.toString());
             }
@@ -343597,9 +343605,9 @@ async function handlePullRequestWithConfig(octokit, owner, repo, inputs, config,
         if (!fronts.some((f) => f && f.name === 'github'))
             fronts.push({ name: 'github' });
         cfgAny.frontends = fronts;
-        const { results } = await engine.executeGroupedChecks(prInfo, checksToExecute, undefined, cfgAny, undefined, inputs.debug === 'true');
+        const { results, statistics } = await engine.executeGroupedChecks(prInfo, checksToExecute, undefined, cfgAny, undefined, inputs.debug === 'true');
         if (inputs['fail-on-api-error'] === 'true')
-            (0, review_options_1.assertReviewResults)(results);
+            (0, review_options_1.assertReviewResults)(results, statistics?.unresolvedFailures);
         (0, core_1.setOutput)('review-completed', 'true');
         (0, core_1.setOutput)('checks-executed', checksToExecute.length.toString());
         (0, core_1.setOutput)('pr-action', action);
@@ -417092,7 +417100,8 @@ const ajv_1 = __importDefault(__nccwpck_require__(88969));
 const logger_1 = __nccwpck_require__(40423);
 // Only a complete, schema-valid review may replace the original output.
 async function recoverReview(agent, request, response, schema, cleanup, signal) {
-    const validate = new ajv_1.default({ strict: false, allowUnionTypes: true }).compile(JSON.parse(schema));
+    const contract = JSON.parse(schema);
+    const validate = new ajv_1.default({ strict: false, allowUnionTypes: true }).compile(contract);
     const raw = response.match(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g) ?? [];
     const parse = (text) => {
         try {
@@ -417156,13 +417165,30 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
         }
         // Provide the contract in the prompt instead of nesting another automatic
         // schema repair loop. This is an independent review of the original input.
+        const original = typeof request === 'function' ? await request() : request;
+        if (signal?.aborted || agent.cancelled)
+            throw new Error('Code-review recovery cancelled');
+        const retryContract = {
+            ...contract,
+            properties: {
+                ...contract.properties,
+                reviewEvidence: {
+                    type: 'string',
+                    minLength: 1,
+                    description: 'For a clean review, describe the concrete changes checked.',
+                },
+            },
+            if: { properties: { issues: { maxItems: 0 } } },
+            then: { required: ['reviewEvidence'] },
+        };
         const text = await retry.answer([
             'Review the supplied change using only the evidence below. Do not call tools.',
             'Retain all supported findings from the previous attempt. Include an empty issues array only after completing a review with no findings. For an empty array include a reviewEvidence string identifying the concrete changes you checked.',
             'If the evidence is insufficient, return {"incomplete":true}. Never convert a refusal or incomplete analysis into a clean review.',
-            JSON.stringify({ request, previousAttempt: response.slice(0, 32000) }),
+            JSON.stringify({ request: original, previousAttempt: response.slice(0, 32000) }),
             'Reply with a single JSON object matching this schema. Keep findings concise and omit optional fields if necessary.',
-            schema,
+            'Use positive integer line numbers, severity warning, error or critical, and ruleId in lowercase group/rule-name format. Omit optional fields if unsure. Do not include advice at info level.',
+            JSON.stringify(retryContract),
         ].join('\n'));
         const recovered = parse(text);
         // Do not erase potential findings or accept an unsubstantiated clean retry.
@@ -417180,7 +417206,13 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
             logger_1.logger.info('Code-review recovery passed schema validation.');
             return JSON.stringify(recovered) + raw.join('');
         }
-        logger_1.logger.warn('Code-review recovery failed schema validation.');
+        // Log a fixed diagnostic only. The model response may contain private code.
+        const reason = !Array.isArray(recovered?.issues)
+            ? 'missing issues'
+            : !validate(recovered)
+                ? 'invalid issue fields'
+                : 'unverified or incomplete review';
+        logger_1.logger.warn('Code-review recovery failed schema validation: ' + reason);
         throw new Error('Code-review output did not satisfy the schema after recovery');
     }
     finally {
@@ -417211,16 +417243,28 @@ function localSearchTools(allowed = ['*']) {
 }
 // Engine failures are rendered as issues. Surface them to strict action
 // callers without converting ordinary code findings into provider errors.
-function assertReviewResults(groups) {
+function assertReviewResults(groups, unresolved = []) {
     const failures = Object.values(groups)
         .flat()
         .filter(check => check.issues?.some(({ ruleId }) => ruleId === 'contract/schema_validation_failed' ||
         ruleId === 'system/ai-execution-error' ||
         ruleId === 'system/ai-session-reuse-error' ||
         ruleId === check.checkName + '/error'));
-    if (failures.length) {
-        throw new Error('Review execution or output validation failed for ' +
-            failures.map(check => check.checkName).join(', '));
+    // Thrown provider errors can leave no grouped issue. The runner records the
+    // latest outcome after routing, so a successful retry clears an exception.
+    // The runner also flags ordinary rules ending in /error as execution failures.
+    const names = new Set(failures.map(check => check.checkName));
+    for (const failure of unresolved) {
+        if (failure.kind === 'exception' ||
+            failure.kind === 'dependency' ||
+            !failure.ruleId ||
+            failure.ruleId === failure.checkName + '/execution_error' ||
+            failure.ruleId === failure.checkName + '/error') {
+            names.add(failure.checkName);
+        }
+    }
+    if (names.size) {
+        throw new Error('Review execution or output validation failed for ' + [...names].join(', '));
     }
 }
 
@@ -681678,7 +681722,7 @@ module.exports = /*#__PURE__*/JSON.parse('["aaa","aarp","abb","abbott","abbvie",
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.201","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"^0.6.0-rc348","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.202","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"^0.6.0-rc348","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ })
 

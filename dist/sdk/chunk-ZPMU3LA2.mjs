@@ -93,7 +93,7 @@ import {
   init_snapshot_store,
   requireKeyedScopePath,
   snapshot_store_exports
-} from "./chunk-FPBT4IBX.mjs";
+} from "./chunk-3BPZUFCT.mjs";
 import {
   COMPONENT_WORK_ITEM_CLAIM,
   GOVERNED_PROOF_INSPECT_PROVIDER_NAME,
@@ -153,7 +153,7 @@ import {
 import {
   FailureConditionEvaluator,
   init_failure_condition_evaluator
-} from "./chunk-MHNRVAJZ.mjs";
+} from "./chunk-7FROHKH3.mjs";
 import {
   addEvent,
   emitImmediateSpan,
@@ -166,11 +166,11 @@ import {
   setSpanAttributes,
   trace_helpers_exports,
   withActiveSpan
-} from "./chunk-3KNNRTVH.mjs";
+} from "./chunk-NH5BAEXT.mjs";
 import {
   generateHumanId,
   init_human_id
-} from "./chunk-YZ4AFE3A.mjs";
+} from "./chunk-46DAIM7P.mjs";
 import {
   addDiagramBlock,
   init_metrics,
@@ -220,7 +220,8 @@ import {
 // src/utils/recover-review.ts
 import Ajv from "ajv";
 async function recoverReview(agent, request, response, schema, cleanup, signal) {
-  const validate = new Ajv({ strict: false, allowUnionTypes: true }).compile(JSON.parse(schema));
+  const contract = JSON.parse(schema);
+  const validate = new Ajv({ strict: false, allowUnionTypes: true }).compile(contract);
   const raw = response.match(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g) ?? [];
   const parse2 = (text) => {
     try {
@@ -266,14 +267,30 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
     if (signal?.aborted || agent.cancelled || child.fallbackManager || runtime.apiType !== child.apiType || runtime.model !== child.model) {
       throw new Error("Code-review recovery cancelled or provider changed");
     }
+    const original = typeof request === "function" ? await request() : request;
+    if (signal?.aborted || agent.cancelled) throw new Error("Code-review recovery cancelled");
+    const retryContract = {
+      ...contract,
+      properties: {
+        ...contract.properties,
+        reviewEvidence: {
+          type: "string",
+          minLength: 1,
+          description: "For a clean review, describe the concrete changes checked."
+        }
+      },
+      if: { properties: { issues: { maxItems: 0 } } },
+      then: { required: ["reviewEvidence"] }
+    };
     const text = await retry.answer(
       [
         "Review the supplied change using only the evidence below. Do not call tools.",
         "Retain all supported findings from the previous attempt. Include an empty issues array only after completing a review with no findings. For an empty array include a reviewEvidence string identifying the concrete changes you checked.",
         'If the evidence is insufficient, return {"incomplete":true}. Never convert a refusal or incomplete analysis into a clean review.',
-        JSON.stringify({ request, previousAttempt: response.slice(0, 32e3) }),
+        JSON.stringify({ request: original, previousAttempt: response.slice(0, 32e3) }),
         "Reply with a single JSON object matching this schema. Keep findings concise and omit optional fields if necessary.",
-        schema
+        "Use positive integer line numbers, severity warning, error or critical, and ruleId in lowercase group/rule-name format. Omit optional fields if unsure. Do not include advice at info level.",
+        JSON.stringify(retryContract)
       ].join("\n")
     );
     const recovered = parse2(text);
@@ -283,7 +300,8 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
       logger.info("Code-review recovery passed schema validation.");
       return JSON.stringify(recovered) + raw.join("");
     }
-    logger.warn("Code-review recovery failed schema validation.");
+    const reason = !Array.isArray(recovered?.issues) ? "missing issues" : !validate(recovered) ? "invalid issue fields" : "unverified or incomplete review";
+    logger.warn("Code-review recovery failed schema validation: " + reason);
     throw new Error("Code-review output did not satisfy the schema after recovery");
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -1547,13 +1565,18 @@ var init_ai_review_service = __esm({
         }
         try {
           const extender = new TimeoutExtender();
+          const retryPrompt = () => this.buildCustomPrompt(prInfo, customPrompt, schema, {
+            skipPRContext: cfgAny?.skip_code_context === true || skipTransport && cfgAny?.skip_code_context !== false,
+            skipSlackContext
+          });
           const call = this.callProbeAgentWithExistingSession(
             agentToUse,
             prompt,
             schema,
             debugInfo,
             checkName,
-            extender
+            extender,
+            retryPrompt
           );
           const timeoutMs = Math.max(0, this.config.timeout ?? 0);
           const { response, effectiveSchema, parseSchema } = timeoutMs > 0 ? await this.withTimeout(
@@ -1879,7 +1902,7 @@ ${prContext}${slackContextXml}
     <rule>For FULL analysis, review all changes in full_diff section</rule>
     <rule>Reference specific XML elements like files_summary, metadata when providing context</rule>
     <rule>STRICT OUTPUT POLICY: Report only actual problems, risks, or deficiencies. Do not write praise, congratulations, or celebratory text. Do not create issues that merely restate improvements or say "no action needed".</rule>
-    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning/info as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
+    <rule>SEVERITY ASSIGNMENT: Assign severity ONLY to problems introduced or left unresolved by this change (critical/error/warning as appropriate). Do NOT create issue entries solely to acknowledge improvements; if no problems exist, return zero issues.</rule>
   </rules>
 </review_request>`;
         }
@@ -2314,7 +2337,7 @@ ${this.escapeXml(processedFallbackDiff)}
       /**
        * Call ProbeAgent with an existing session
        */
-      async callProbeAgentWithExistingSession(agent, prompt, schema, debugInfo, _checkName, extender) {
+      async callProbeAgentWithExistingSession(agent, prompt, schema, debugInfo, _checkName, extender, retryPrompt) {
         if (this.config.model === "mock" || this.config.provider === "mock") {
           log("\u{1F3AD} Using mock AI model/provider for testing (session reuse)");
           const response = await this.generateMockResponse(prompt, _checkName, schema);
@@ -2540,7 +2563,7 @@ ${"=".repeat(60)}
           }
           response = await this.validateReviewOutput(
             agent,
-            prompt,
+            retryPrompt ?? prompt,
             response,
             effectiveSchema,
             schemaString,
@@ -5395,7 +5418,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-7WKTG6EJ.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-G6J2OTFP.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -13567,7 +13590,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
           }
         }
         try {
-          const { evaluateTransitions } = await import("./routing-VGE3KULP.mjs");
+          const { evaluateTransitions } = await import("./routing-JJSWBUXK.mjs");
           const transTarget = await evaluateTransitions(
             onFinish.transitions,
             forEachParent,
@@ -13627,7 +13650,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
             `[LevelDispatch] Error evaluating on_finish transitions for ${forEachParent}: ${e instanceof Error ? e.message : String(e)}`
           );
         }
-        const { evaluateGoto: evaluateGoto2 } = await import("./routing-VGE3KULP.mjs");
+        const { evaluateGoto: evaluateGoto2 } = await import("./routing-JJSWBUXK.mjs");
         if (context2.debug) {
           logger.info(
             `[LevelDispatch] Evaluating on_finish.goto_js for forEach parent: ${forEachParent}`
@@ -17007,7 +17030,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-3X47PYYV.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-4QIUZFIQ.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17175,7 +17198,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-3X47PYYV.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-4QIUZFIQ.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17233,7 +17256,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-YTLF77JU.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-HTYIGGTQ.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -17264,7 +17287,7 @@ var init_state_machine_execution_engine = __esm({
         if (Array.isArray(configWithTagFilter.frontends) && configWithTagFilter.frontends.length > 0) {
           try {
             const { EventBus } = await import("./event-bus-5K3Y2FCS.mjs");
-            const { FrontendsHost } = await import("./host-7NFY3CVJ.mjs");
+            const { FrontendsHost } = await import("./host-U3SD4JZO.mjs");
             const bus = new EventBus();
             context2.eventBus = bus;
             frontendsHost = new FrontendsHost(bus, logger);
@@ -17893,9 +17916,9 @@ var init_state_machine_execution_engine = __esm({
        * @returns Array of failure condition evaluation results
        */
       async evaluateFailureConditions(checkName, reviewSummary, config, previousOutputs, authorAssociation) {
-        const { FailureConditionEvaluator: FailureConditionEvaluator2 } = await import("./failure-condition-evaluator-KEWO65OU.mjs");
+        const { FailureConditionEvaluator: FailureConditionEvaluator2 } = await import("./failure-condition-evaluator-KRAKE5IF.mjs");
         const evaluator = new FailureConditionEvaluator2();
-        const { addEvent: addEvent3 } = await import("./trace-helpers-HAGIPZAF.mjs");
+        const { addEvent: addEvent3 } = await import("./trace-helpers-LLZIXQGZ.mjs");
         const { addFailIfTriggered } = await import("./metrics-MYUPQBBV.mjs");
         const checkConfig = config.checks?.[checkName];
         if (!checkConfig) {
@@ -18784,7 +18807,7 @@ var init_scheduler = __esm({
           inputs
         });
         if (this.taskStore) {
-          const { trackExecution } = await import("./track-execution-4XGP7VJX.mjs");
+          const { trackExecution } = await import("./track-execution-W62RDKHS.mjs");
           await trackExecution(
             {
               taskStore: this.taskStore,
@@ -18873,7 +18896,7 @@ ${schedule.previousResponse}` : message
           inputs: { ...schedule.workflowInputs, text: message }
         });
         if (this.taskStore) {
-          const { trackExecution } = await import("./track-execution-4XGP7VJX.mjs");
+          const { trackExecution } = await import("./track-execution-W62RDKHS.mjs");
           await trackExecution(
             {
               taskStore: this.taskStore,
@@ -46400,8 +46423,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-PVFATB3V.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-YTLF77JU.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-3TJTQNQF.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-HTYIGGTQ.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -50855,4 +50878,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-VCQG2RJN.mjs.map
+//# sourceMappingURL=chunk-ZPMU3LA2.mjs.map
