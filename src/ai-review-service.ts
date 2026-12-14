@@ -1,3 +1,4 @@
+import { recoverReview } from './utils/recover-review';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
@@ -296,6 +297,7 @@ function assertLunaIsolatedWriterConfig(config: AIReviewConfig): void {
  * parent's Promise.race deadline tracks the child's negotiated extensions.
  */
 class TimeoutExtender {
+  readonly cancellation = new AbortController();
   _listener?: (extraMs: number) => void;
   extend(extraMs: number): void {
     this._listener?.(extraMs);
@@ -1650,6 +1652,7 @@ export class AIReviewService {
         const fireTimeout = async (rej: (reason: Error) => void) => {
           if (timedOut) return;
           timedOut = true;
+          extender?.cancellation.abort();
           if (timer) clearTimeout(timer);
           const timeoutError = new Error(`${label} timed out after ${deadlineMs}ms`);
 
@@ -1764,6 +1767,32 @@ export class AIReviewService {
     } catch {
       // Best-effort: older Probe versions may not have events
     }
+  }
+
+  private async validateReviewOutput(
+    agent: ProbeAgent,
+    prompt: string,
+    response: string,
+    schema?: string,
+    schemaString?: string,
+    extender?: TimeoutExtender
+  ): Promise<string> {
+    if (
+      schema !== 'code-review' ||
+      !schemaString ||
+      this.config.codexExecutionProfile ||
+      this.config.provider === 'codex' ||
+      this.config.provider === 'claude-code'
+    )
+      return response;
+    return recoverReview(
+      agent,
+      prompt,
+      response,
+      schemaString,
+      child => this.cleanupProbeAgent(child),
+      extender?.cancellation.signal
+    );
   }
 
   /**
@@ -2776,6 +2805,15 @@ ${this.escapeXml(processedFallbackDiff)}
           : await agent.answer(prompt);
       }
 
+      response = await this.validateReviewOutput(
+        agent,
+        prompt,
+        response,
+        effectiveSchema,
+        schemaString,
+        extender
+      );
+
       try {
         const { recordAiCall } = require('./telemetry/metrics');
         recordAiCall({ checkId: _checkName, model: this.config.model || 'default' });
@@ -3614,6 +3652,15 @@ If you receive a message that the time limit has been reached or your operation 
           : await agent.answer(prompt);
       }
 
+      response = await this.validateReviewOutput(
+        agent,
+        prompt,
+        response,
+        effectiveSchema,
+        schemaString,
+        extender
+      );
+
       try {
         const { recordAiCall } = require('./telemetry/metrics');
         recordAiCall({ checkId: _checkName, model: this.config.model || 'default' });
@@ -4072,6 +4119,12 @@ ${'='.repeat(60)}
             };
           }
         }
+      }
+
+      // Probe may return valid JSON that still violates the review schema after repair.
+      // Preserve it for the same contract validator that handles plain-text fallbacks.
+      if (_schema === 'code-review' && !Array.isArray(reviewData?.issues)) {
+        return { issues: [], output: reviewData, debug: debugInfo };
       }
 
       // Decide how to interpret the parsed JSON based on the effective schema and the shape of data
