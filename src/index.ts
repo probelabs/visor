@@ -8,9 +8,11 @@
 import './utils/child-process-error-handler';
 import { assertReviewResults } from './utils/review-options';
 
-// Load environment variables from .env file (override existing to allow .env to take precedence)
 import * as dotenv from 'dotenv';
-dotenv.config({ override: true, quiet: true });
+// Probe also loads missing .env keys when imported. Preserve the runner's
+// environment before loading dependencies so these cannot supply a missing key.
+const reviewEnv = process.env['INPUT_REVIEW-PROFILE'] ? { ...process.env } : undefined;
+if (!reviewEnv) dotenv.config({ override: true, quiet: true });
 
 import { Octokit } from '@octokit/rest';
 import { getInput, setOutput, setFailed } from '@actions/core';
@@ -74,6 +76,14 @@ async function createAuthenticatedOctokit(): Promise<{ octokit: Octokit; authTyp
 
 export async function run(): Promise<void> {
   try {
+    if (reviewEnv) {
+      const { configureReview } = await import('./utils/review-profile');
+      configureReview(reviewEnv['INPUT_REVIEW-PROFILE']!.trim(), reviewEnv);
+      for (const key of Object.keys(process.env)) {
+        if (!Object.hasOwn(reviewEnv, key)) delete process.env[key];
+      }
+      Object.assign(process.env, reviewEnv);
+    }
     // GitHub Action: Visor owns this checkout, so reused workspaces may drop
     // branches created inside Visor's own worktree (never pre-existing ones).
     const { setWorkspaceBranchCleanupPolicy } = await import('./utils/workspace-manager');

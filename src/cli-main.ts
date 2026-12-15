@@ -7,7 +7,8 @@ import './utils/child-process-error-handler';
 
 // Load environment variables from .env file (override existing to allow .env to take precedence)
 import * as dotenv from 'dotenv';
-dotenv.config({ override: true, quiet: true });
+// A checked-out .env must not override managed Actions credentials or routing.
+if (!process.env['INPUT_REVIEW-PROFILE']) dotenv.config({ override: true, quiet: true });
 
 import { CLI } from './cli';
 import { ConfigManager } from './config';
