@@ -323421,7 +323421,9 @@ exports.main = main;
 __nccwpck_require__(87949);
 // Load environment variables from .env file (override existing to allow .env to take precedence)
 const dotenv = __importStar(__nccwpck_require__(37175));
-dotenv.config({ override: true, quiet: true });
+// A checked-out .env must not override managed Actions credentials or routing.
+if (!process.env['INPUT_REVIEW-PROFILE'])
+    dotenv.config({ override: true, quiet: true });
 const cli_1 = __nccwpck_require__(37677);
 const config_1 = __nccwpck_require__(64333);
 const state_machine_execution_engine_1 = __nccwpck_require__(81292);
@@ -342551,9 +342553,12 @@ exports.run = run;
 // the process.
 __nccwpck_require__(87949);
 const review_options_1 = __nccwpck_require__(89590);
-// Load environment variables from .env file (override existing to allow .env to take precedence)
 const dotenv = __importStar(__nccwpck_require__(37175));
-dotenv.config({ override: true, quiet: true });
+// Probe also loads missing .env keys when imported. Preserve the runner's
+// environment before loading dependencies so these cannot supply a missing key.
+const reviewEnv = process.env['INPUT_REVIEW-PROFILE'] ? { ...process.env } : undefined;
+if (!reviewEnv)
+    dotenv.config({ override: true, quiet: true });
 const core_1 = __nccwpck_require__(17762);
 const commands_1 = __nccwpck_require__(84609);
 const pr_analyzer_1 = __nccwpck_require__(48852);
@@ -342600,6 +342605,15 @@ async function createAuthenticatedOctokit() {
 }
 async function run() {
     try {
+        if (reviewEnv) {
+            const { configureReview } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(35957)));
+            configureReview(reviewEnv['INPUT_REVIEW-PROFILE'].trim(), reviewEnv);
+            for (const key of Object.keys(process.env)) {
+                if (!Object.hasOwn(reviewEnv, key))
+                    delete process.env[key];
+            }
+            Object.assign(process.env, reviewEnv);
+        }
         // GitHub Action: Visor owns this checkout, so reused workspaces may drop
         // branches created inside Visor's own worktree (never pre-existing ones).
         const { setWorkspaceBranchCleanupPolicy } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(6022)));
@@ -404010,7 +404024,7 @@ async function initTelemetry(opts = {}) {
                 const path = __nccwpck_require__(16928);
                 const outDir = opts.file?.dir ||
                     process.env.VISOR_TRACE_DIR ||
-                    path.join(process.cwd(), 'output', 'traces');
+                    __nccwpck_require__.ab + "traces";
                 fs.mkdirSync(outDir, { recursive: true });
                 const ts = new Date().toISOString().replace(/[:.]/g, '-');
                 process.env.VISOR_FALLBACK_TRACE_FILE = path.join(outDir, `run-${ts}.ndjson`);
@@ -404304,7 +404318,7 @@ async function shutdownTelemetry() {
             if (process.env.VISOR_TRACE_REPORT === 'true') {
                 const fs = __nccwpck_require__(79896);
                 const path = __nccwpck_require__(16928);
-                const outDir = process.env.VISOR_TRACE_DIR || path.join(process.cwd(), 'output', 'traces');
+                const outDir = process.env.VISOR_TRACE_DIR || __nccwpck_require__.ab + "traces";
                 if (!fs.existsSync(outDir))
                     fs.mkdirSync(outDir, { recursive: true });
                 const ts = new Date().toISOString().replace(/[:.]/g, '-');
@@ -404914,7 +404928,7 @@ function __getOrCreateNdjsonPath() {
                 fs.mkdirSync(dir, { recursive: true });
             return __ndjsonPath;
         }
-        const outDir = process.env.VISOR_TRACE_DIR || path.join(process.cwd(), 'output', 'traces');
+        const outDir = process.env.VISOR_TRACE_DIR || __nccwpck_require__.ab + "traces";
         if (!fs.existsSync(outDir))
             fs.mkdirSync(outDir, { recursive: true });
         if (!__ndjsonPath) {
@@ -417266,6 +417280,69 @@ function assertReviewResults(groups, unresolved = []) {
     if (names.size) {
         throw new Error('Review execution or output validation failed for ' + [...names].join(', '));
     }
+}
+
+
+/***/ }),
+
+/***/ 35957:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.configureReview = configureReview;
+/** Configure the normal Visor/Probe provider path for an opt-in GitHub review. */
+function configureReview(profile, env) {
+    const key = env.VISOR_API_KEY;
+    const model = env.VISOR_MODEL;
+    if (!key?.trim() || !model || !/^[!-~]+$/.test(model))
+        throw Error('Set the selected review credential and model');
+    const provider = profile === 'bedrock-proxy' ? 'bedrock' : profile === 'fireworks' ? 'openai' : profile;
+    if (!['bedrock', 'google', 'openai'].includes(provider))
+        throw Error('Unknown review profile');
+    const prefix = provider === 'bedrock' ? 'AWS_BEDROCK' : provider.toUpperCase();
+    const endpoint = profile === 'bedrock-proxy'
+        ? env.VISOR_BEDROCK_PROXY_URL
+        : profile === 'fireworks'
+            ? 'https://api.fireworks.ai/inference/v1'
+            : profile === 'openai'
+                ? env.VISOR_OPENAI_API_URL
+                : profile === 'google'
+                    ? env.VISOR_GOOGLE_API_URL
+                    : undefined;
+    if (profile === 'bedrock-proxy' && !endpoint)
+        throw Error('Set VISOR_BEDROCK_PROXY_URL for proxied reviews');
+    if (endpoint) {
+        if (!URL.canParse(endpoint))
+            throw Error('Invalid review endpoint');
+        const url = new URL(endpoint);
+        if (url.protocol !== 'https:' || url.username || url.password)
+            throw Error('Review endpoints require HTTPS without embedded credentials');
+    }
+    for (const name of [
+        'VISOR_API_KEY',
+        'AWS_BEDROCK_API_KEY',
+        'AWS_BEDROCK_BASE_URL',
+        'OPENAI_API_KEY',
+        'OPENAI_API_URL',
+        'GOOGLE_API_KEY',
+        'GOOGLE_API_URL',
+    ])
+        delete env[name];
+    env[prefix + '_API_KEY'] = key;
+    if (endpoint)
+        env[provider === 'bedrock' ? 'AWS_BEDROCK_BASE_URL' : prefix + '_API_URL'] = endpoint;
+    env.FORCE_PROVIDER = env['INPUT_AI-PROVIDER'] = provider;
+    env.MODEL_NAME = env['INPUT_AI-MODEL'] = model;
+    env['INPUT_FAIL-ON-API-ERROR'] = 'true';
+    env.DISABLE_FALLBACK = '1';
+    env.VISOR_LOCAL_SEARCH_ONLY = 'true';
+    env.MAX_TOOL_ITERATIONS ||= '8';
+    env.PROBE_MAX_OUTPUT_TOKENS ||= '4096';
+    if (provider === 'bedrock')
+        env.MAX_RESPONSE_TOKENS ||= '16384';
+    console.log('Visor review profile: ' + profile);
 }
 
 
