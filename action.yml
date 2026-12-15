@@ -67,6 +67,9 @@ inputs:
     required: false
     default: 'true'
 
+  review-profile:
+    description: 'Optional managed review profile from probelabs/visor/prepare. Requires VISOR_API_KEY and VISOR_MODEL.'
+    required: false
   ai-model:
     description: 'AI model to use (mock, google-gemini-pro, claude-sonnet, etc.)'
     required: false

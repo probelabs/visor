@@ -1,0 +1,125 @@
+import { configureReview } from '../../src/utils/review-profile';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const { select, allowed, main } = require('../../prepare/index.cjs');
+const { install } = require('../../prepare/probe.cjs');
+
+describe('managed GitHub reviews', () => {
+  const env = {
+    GITHUB_REPOSITORY: 'org/repo',
+    GITHUB_ACTOR: 'contributor',
+    'INPUT_GITHUB-TOKEN': 'stub',
+  };
+  const pr = {
+    head: { repo: { full_name: 'org/repo' } },
+    user: { login: 'author' },
+    author_association: 'MEMBER',
+  };
+  const fork = { ...pr, head: { repo: { full_name: 'other/repo' } } };
+  test('restricts PR origin, actor and author', async () => {
+    expect(await allowed('pull_request', { pull_request: pr }, env)).toBe(true);
+    expect(await allowed('pull_request_target', { pull_request: pr }, env)).toBe(false);
+    for (const candidate of [
+      fork,
+      {},
+      { ...pr, author_association: 'NONE' },
+      { ...pr, user: { login: 'dependabot[bot]' } },
+    ])
+      expect(await allowed('pull_request', { pull_request: candidate }, env)).toBe(false);
+    expect(
+      await allowed(
+        'pull_request',
+        { pull_request: pr },
+        { ...env, GITHUB_ACTOR: 'dependabot[bot]' }
+      )
+    ).toBe(false);
+  });
+  test('checks PR behind trusted comments and fails closed', async () => {
+    const issue = { pull_request: {}, number: 4 };
+    const comment = { author_association: 'COLLABORATOR' };
+    const request = jest.fn(async () => ({ ok: true, json: async () => fork }));
+    expect(await allowed('issue_comment', { issue, comment: {} }, env, request)).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    expect(await allowed('issue_comment', { issue, comment }, env, request)).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(
+      await allowed('issue_comment', { issue, comment }, env, async () => ({
+        ok: true,
+        json: async () => pr,
+      }))
+    ).toBe(true);
+    await expect(
+      allowed('issue_comment', { issue, comment }, env, async () => ({ ok: false, status: 404 }))
+    ).rejects.toThrow('404');
+    expect(await allowed('issue_comment', { issue: {}, comment }, env)).toBe(true);
+    expect(await allowed('issues', { issue: comment }, env)).toBe(true);
+  });
+  test('untrusted events stop before installation or selection', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'visor-test-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'event'), JSON.stringify({ pull_request: fork }));
+      await main({
+        ...env,
+        GITHUB_EVENT_PATH: path.join(dir, 'event'),
+        GITHUB_OUTPUT: path.join(dir, 'out'),
+        GITHUB_EVENT_NAME: 'pull_request',
+      });
+      expect(fs.readFileSync(path.join(dir, 'out'), 'utf8')).toBe('allowed=false\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
+  });
+  test.each([
+    ['proxy', 'VISOR_PROXY_API_KEY', 'bedrock', 'AWS_BEDROCK', 'https://proxy.test/review'],
+    ['bedrock', 'VISOR_BEDROCK_API_KEY', 'bedrock', 'AWS_BEDROCK', undefined],
+    ['google', 'GOOGLE_API_KEY', 'google', 'GOOGLE', 'https://google.test'],
+    ['fireworks', 'FIREWORKS_API_KEY', 'openai', 'OPENAI', 'https://api.fireworks.ai/inference/v1'],
+    ['openai', 'VISOR_OPENAI_API_KEY', 'openai', 'OPENAI', 'https://openai.test'],
+  ] as const)('routes %s and removes stale credentials', (input, key, provider, prefix, url) => {
+    const route = select({ INPUT_PROVIDER: input, 'INPUT_BEDROCK-PROXY': 'proxy' });
+    expect(route.key).toBe(key);
+    const e: NodeJS.ProcessEnv = {
+      VISOR_API_KEY: 'fake',
+      VISOR_MODEL: 'test-model',
+      VISOR_GOOGLE_API_URL: 'https://google.test',
+      VISOR_OPENAI_API_URL: 'https://openai.test',
+      VISOR_BEDROCK_PROXY_URL: 'https://proxy.test/review',
+      AWS_BEDROCK_BASE_URL: 'https://stale.test',
+      GOOGLE_API_KEY: 'stale',
+      OPENAI_API_KEY: 'stale',
+      AWS_BEDROCK_API_KEY: 'stale',
+    };
+    configureReview(route.profile, e);
+    expect(e.FORCE_PROVIDER).toBe(provider);
+    expect(e['INPUT_AI-MODEL']).toBe('test-model');
+    expect(e.DISABLE_FALLBACK).toBe('1');
+    expect(Object.keys(e).filter(k => k.endsWith('_API_KEY'))).toEqual([prefix + '_API_KEY']);
+    expect(e[prefix + '_API_KEY']).toBe('fake');
+    expect(e[provider === 'bedrock' ? 'AWS_BEDROCK_BASE_URL' : prefix + '_API_URL']).toBe(url);
+  });
+  test('rejects invalid routes and missing settings', () => {
+    expect(() => select({ INPUT_PROVIDER: 'other' })).toThrow();
+    expect(() =>
+      select({ INPUT_PROVIDER: 'bedrock-proxy', 'INPUT_PROXY-SECRET': 'OTHER_SECRET' })
+    ).toThrow();
+    expect(() => configureReview('bedrock', {})).toThrow();
+    for (const url of ['', 'http://proxy.test', 'https://u:p@proxy.test'])
+      expect(() =>
+        configureReview('bedrock-proxy', {
+          VISOR_API_KEY: 'fake',
+          VISOR_MODEL: 'm',
+          VISOR_BEDROCK_PROXY_URL: url,
+        })
+      ).toThrow();
+  });
+  test('rejects corrupted downloads before extraction', () => {
+    const run = jest.fn((cmd: string, args: string[]) =>
+      fs.writeFileSync(args[args.length - 1], 'corrupt')
+    );
+    expect(() =>
+      install({ RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', RUNNER_TEMP: os.tmpdir() }, run)
+    ).toThrow('checksum');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});

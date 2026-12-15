@@ -1,0 +1,26 @@
+name: Prepare Visor review
+description: Check the GitHub event before passing credentials to Visor and select the provider's secret name.
+inputs:
+  github-token:
+    description: Read access for checking the source of a commented pull request
+    default: ${{ github.token }}
+  provider:
+    description: Review provider or the configured Bedrock proxy alias
+    required: true
+  bedrock-proxy:
+    description: Optional name for the Bedrock proxy profile
+  proxy-secret:
+    description: Name of the Actions secret holding the application key
+    default: VISOR_PROXY_API_KEY
+outputs:
+  allowed:
+    description: Whether the event qualifies for credentialed review
+  profile:
+    description: Profile to pass to the Visor action
+  key:
+    description: Selected Actions secret name, never the value
+  model_var:
+    description: Selected model variable name
+runs:
+  using: node20
+  main: index.cjs
