@@ -8,7 +8,7 @@ import { SlackAdapter } from './adapter';
 import { CachePrewarmer } from './cache-prewarmer';
 import { RateLimiter, type RateLimitConfig } from './rate-limiter';
 import type { SlackBotConfig } from '../types/bot';
-import { withActiveSpan, withVisorRun, getVisorRunAttributes } from '../telemetry/trace-helpers';
+import { withVisorRun, getVisorRunAttributes } from '../telemetry/trace-helpers';
 import { Scheduler, setSchedulerInstance } from '../scheduler/scheduler';
 import { ScheduleStore, type Schedule } from '../scheduler/schedule-store';
 import { createHash } from 'crypto';
@@ -1285,8 +1285,7 @@ export class SlackSocketRunner implements Runner {
         await refreshGitHubCredentials();
       } catch {}
 
-      await withActiveSpan(
-        'visor.run',
+      await withVisorRun(
         {
           ...getVisorRunAttributes(),
           'visor.run.source': 'slack_message_trigger',
@@ -1296,6 +1295,7 @@ export class SlackSocketRunner implements Runner {
           'slack.thread_ts': threadTs || ts,
           'slack.user_id': user,
         },
+        { source: 'slack_message_trigger', workflowId: trigger.workflow },
         async () => {
           const triggerExecFn = () =>
             runEngine.executeChecks({

@@ -28,6 +28,27 @@ describe('trackExecution', () => {
     }
   });
 
+  it('never attaches a shared fallback trace to a scheduler task', async () => {
+    const prev = process.env.VISOR_FALLBACK_TRACE_FILE;
+    process.env.VISOR_FALLBACK_TRACE_FILE = dbPath + '.ndjson';
+    const span = jest
+      .spyOn(trace, 'getActiveSpan')
+      .mockReturnValue({ spanContext: () => ({ traceId: '0'.repeat(32) }) } as any);
+    try {
+      const { task } = await trackExecution(
+        { taskStore: store, source: 'scheduler', messageText: 'scheduled' },
+        async () => ({})
+      );
+      const saved = store.getTask(task.id);
+      expect(saved?.metadata?.trace_file).toBeUndefined();
+      expect(saved?.metadata?.trace_id).toBeUndefined();
+    } finally {
+      span.mockRestore();
+      if (prev === undefined) delete process.env.VISOR_FALLBACK_TRACE_FILE;
+      else process.env.VISOR_FALLBACK_TRACE_FILE = prev;
+    }
+  });
+
   it('should create task and mark as completed on success', async () => {
     const { task, result } = await trackExecution(
       {

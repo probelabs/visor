@@ -6,6 +6,7 @@
  */
 
 import { Span } from './lazy-otel';
+import { currentRunSource } from './metrics';
 
 const MAX_ATTRIBUTE_LENGTH = 10000; // Truncate large values
 const MAX_ARRAY_ITEMS = 100; // Limit array size in attributes
@@ -132,6 +133,8 @@ export function captureCheckInputContext(span: Span, context: Record<string, unk
  */
 export function captureCheckOutput(span: Span, output: unknown): void {
   try {
+    const source = currentRunSource();
+    if (source) span.setAttribute('visor.run.source', source);
     span.setAttribute('visor.check.output.type', typeof output);
 
     if (Array.isArray(output)) {

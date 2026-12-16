@@ -8,7 +8,8 @@ export function getTracer() {
 export async function withActiveSpan<T>(
   name: string,
   attrs: Record<string, unknown> | undefined,
-  fn: (span: Span) => Promise<T>
+  fn: (span: Span) => Promise<T>,
+  root = false
 ): Promise<T> {
   const tracer = getTracer();
   // Preserve parent context via tracer API; avoid logging parent IDs to stdout
@@ -35,7 +36,10 @@ export async function withActiveSpan<T>(
       }
     };
     // startActiveSpan should use the current active context to set parent automatically
-    const options = attrs ? { attributes: attrs as Attributes } : {};
+    const options = {
+      ...(attrs ? { attributes: attrs as Attributes } : {}),
+      ...(root ? { root: true } : {}),
+    };
     tracer.startActiveSpan(name, options, callback);
   });
 }
@@ -182,13 +186,14 @@ export async function withVisorRun<T>(
     userId?: string;
     userName?: string;
     workflowId?: string;
+    root?: boolean;
   },
   fn: (span: Span) => Promise<T>
 ): Promise<T> {
   const {
     recordRunStart,
     recordRunDuration,
-    resetRunAiCalls,
+    inRunContext,
     recordRunAiCalls,
     getRunAiCalls,
   } = require('./metrics');
@@ -200,36 +205,42 @@ export async function withVisorRun<T>(
     workflowId: runMeta.workflowId,
     instanceId,
   });
-  resetRunAiCalls();
-  const startMs = Date.now();
-  let success = true;
-  try {
-    return await withActiveSpan('visor.run', attrs, async span => {
-      try {
-        return await fn(span);
-      } finally {
-        // Record AI call count as span attribute for trace visibility
-        try {
-          span.setAttribute('visor.run.ai_calls', getRunAiCalls());
-          span.setAttribute('visor.run.duration_ms', Date.now() - startMs);
-        } catch {}
-      }
-    });
-  } catch (err) {
-    success = false;
-    throw err;
-  } finally {
-    recordRunAiCalls({
-      source: runMeta.source,
-      workflowId: runMeta.workflowId,
-    });
-    recordRunDuration(Date.now() - startMs, {
-      source: runMeta.source,
-      userId: runMeta.userId,
-      workflowId: runMeta.workflowId,
-      success,
-    });
-  }
+  return inRunContext(runMeta.source, async () => {
+    const startMs = Date.now();
+    let success = true;
+    try {
+      return await withActiveSpan(
+        'visor.run',
+        attrs,
+        async span => {
+          try {
+            return await fn(span);
+          } finally {
+            // Record AI call count as span attribute for trace visibility
+            try {
+              span.setAttribute('visor.run.ai_calls', getRunAiCalls());
+              span.setAttribute('visor.run.duration_ms', Date.now() - startMs);
+            } catch {}
+          }
+        },
+        runMeta.root
+      );
+    } catch (err) {
+      success = false;
+      throw err;
+    } finally {
+      recordRunAiCalls({
+        source: runMeta.source,
+        workflowId: runMeta.workflowId,
+      });
+      recordRunDuration(Date.now() - startMs, {
+        source: runMeta.source,
+        userId: runMeta.userId,
+        workflowId: runMeta.workflowId,
+        success,
+      });
+    }
+  });
 }
 
 // Internal helper for tests: write a minimal run marker to NDJSON when using file sink

@@ -143,6 +143,11 @@ function getPackageVersion(): string {
   }
 }
 
+function activeTaskTraceId(): string | undefined {
+  const id = trace.getActiveSpan()?.spanContext().traceId;
+  return id && id !== '00000000000000000000000000000000' ? id : undefined;
+}
+
 async function readTraceIdFromFallbackFile(traceFile?: string): Promise<string | undefined> {
   if (!traceFile || !fs.existsSync(traceFile)) return undefined;
 
@@ -210,7 +215,10 @@ export async function trackExecution<T>(
   };
 
   // Capture trace file path if telemetry is writing to a file
-  const traceFile = process.env.VISOR_FALLBACK_TRACE_FILE || undefined;
+  // The process-wide fallback may contain a previous or concurrent request.
+  // A scheduled task owns a fresh run and can only use its active trace.
+  const traceFile =
+    source === 'scheduler' ? undefined : process.env.VISOR_FALLBACK_TRACE_FILE || undefined;
 
   const task = taskStore.createTask({
     contextId: crypto.randomUUID(),
@@ -221,7 +229,7 @@ export async function trackExecution<T>(
       instance_id: getInstanceId(),
       visor_version: process.env.VISOR_VERSION || getPackageVersion(),
       ...(process.env.VISOR_COMMIT_SHORT ? { visor_commit: process.env.VISOR_COMMIT_SHORT } : {}),
-      trace_id: trace.getActiveSpan()?.spanContext().traceId || undefined,
+      trace_id: activeTaskTraceId(),
       ...(traceFile ? { trace_file: traceFile } : {}),
       ...metadata,
     },
@@ -236,9 +244,7 @@ export async function trackExecution<T>(
     );
 
     const liveUpdateConfig = resolveTaskLiveUpdatesConfig(opts.liveUpdates?.config);
-    const initialTraceId =
-      trace.getActiveSpan()?.spanContext().traceId ||
-      (task.metadata?.trace_id as string | undefined);
+    const initialTraceId = activeTaskTraceId() || (task.metadata?.trace_id as string | undefined);
     if (initialTraceId && !task.metadata?.trace_id) {
       try {
         taskStore.updateMetadata(task.id, { trace_id: initialTraceId });
@@ -328,10 +334,8 @@ export async function trackExecution<T>(
       // At task creation time the span may not have been active yet, so we
       // update metadata post-execution to ensure trace_id is stored.
       try {
-        const activeTraceId = trace.getActiveSpan()?.spanContext().traceId;
         const persistedTraceId =
-          (activeTraceId && activeTraceId !== '' ? activeTraceId : undefined) ||
-          (await readTraceIdFromFallbackFile(traceFile));
+          activeTaskTraceId() || (await readTraceIdFromFallbackFile(traceFile));
         if (persistedTraceId && !task.metadata?.trace_id) {
           taskStore.updateMetadata(task.id, { trace_id: persistedTraceId });
         }
