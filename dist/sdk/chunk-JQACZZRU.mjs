@@ -4,7 +4,8 @@ import {
 } from "./chunk-B2OUZAWY.mjs";
 import {
   __esm,
-  __export
+  __export,
+  __require
 } from "./chunk-J7LXIPZS.mjs";
 
 // src/telemetry/metrics.ts
@@ -16,6 +17,7 @@ __export(metrics_exports, {
   currentRunSource: () => currentRunSource,
   decActiveCheck: () => decActiveCheck,
   getRunAiCalls: () => getRunAiCalls,
+  getRunUsageAttributes: () => getRunUsageAttributes,
   getTestMetricsSnapshot: () => getTestMetricsSnapshot,
   inRunContext: () => inRunContext,
   incActiveCheck: () => incActiveCheck,
@@ -179,8 +181,46 @@ function recordRunDuration(durationMs, attrs) {
   } catch {
   }
 }
+function observeModelSteps() {
+  if (listening) return;
+  try {
+    const sdk = __require("ai");
+    sdk.registerTelemetryIntegration({
+      onStepFinish({ usage }) {
+        const run = runs.getStore();
+        if (!run) return;
+        const input = usage?.inputTokens;
+        const output = usage?.outputTokens;
+        if (input == null || output == null || !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 0 || output < 0) {
+          run.missing++;
+          return;
+        }
+        run.measured++;
+        run.input += input;
+        run.output += output;
+      }
+    });
+    listening = true;
+  } catch {
+  }
+}
+function getRunUsageAttributes() {
+  const run = runs.getStore();
+  if (!run || !run.measured && !run.missing) return {};
+  const attributes = {
+    "visor.run.measured_steps": run.measured,
+    "visor.run.missing_usage_steps": run.missing
+  };
+  if (run.measured) {
+    attributes["gen_ai.usage.input_tokens"] = run.input;
+    attributes["gen_ai.usage.output_tokens"] = run.output;
+    attributes["visor.run.total_tokens"] = run.input + run.output;
+  }
+  return attributes;
+}
 function inRunContext(source, fn) {
-  return runs.run({ source, calls: 0 }, fn);
+  observeModelSteps();
+  return runs.run({ source, calls: 0, input: 0, output: 0, measured: 0, missing: 0 }, fn);
 }
 function currentRunSource() {
   return runs.getStore()?.source;
@@ -219,7 +259,7 @@ function getTestMetricsSnapshot() {
 function resetTestMetricsSnapshot() {
   Object.keys(TEST_SNAPSHOT).forEach((k) => TEST_SNAPSHOT[k] = 0);
 }
-var initialized, TEST_ENABLED, TEST_SNAPSHOT, checkDurationHist, providerDurationHist, foreachDurationHist, issuesCounter, activeChecks, failIfCounter, diagramBlocks, runCounter, runDurationHist, aiCallCounter, runAiCallsHist, runs, unscoped;
+var initialized, TEST_ENABLED, TEST_SNAPSHOT, checkDurationHist, providerDurationHist, foreachDurationHist, issuesCounter, activeChecks, failIfCounter, diagramBlocks, runCounter, runDurationHist, aiCallCounter, runAiCallsHist, runs, listening, unscoped;
 var init_metrics = __esm({
   "src/telemetry/metrics.ts"() {
     init_lazy_otel();
@@ -227,6 +267,7 @@ var init_metrics = __esm({
     TEST_ENABLED = process.env.VISOR_TEST_METRICS === "true";
     TEST_SNAPSHOT = { fail_if_triggered: 0 };
     runs = new AsyncLocalStorage();
+    listening = false;
     unscoped = { calls: 0 };
   }
 });
@@ -242,6 +283,7 @@ export {
   addDiagramBlock,
   recordRunStart,
   recordRunDuration,
+  getRunUsageAttributes,
   inRunContext,
   currentRunSource,
   recordAiCall,
@@ -253,4 +295,4 @@ export {
   metrics_exports,
   init_metrics
 };
-//# sourceMappingURL=chunk-3H7V6WMA.mjs.map
+//# sourceMappingURL=chunk-JQACZZRU.mjs.map

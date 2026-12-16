@@ -5,6 +5,7 @@ import {
   currentRunSource,
   decActiveCheck,
   getRunAiCalls,
+  getRunUsageAttributes,
   getTestMetricsSnapshot,
   inRunContext,
   incActiveCheck,
@@ -18,7 +19,7 @@ import {
   recordRunStart,
   resetRunAiCalls,
   resetTestMetricsSnapshot
-} from "./chunk-3H7V6WMA.mjs";
+} from "./chunk-JQACZZRU.mjs";
 import "./chunk-B2OUZAWY.mjs";
 import "./chunk-J7LXIPZS.mjs";
 init_metrics();
@@ -29,6 +30,7 @@ export {
   currentRunSource,
   decActiveCheck,
   getRunAiCalls,
+  getRunUsageAttributes,
   getTestMetricsSnapshot,
   inRunContext,
   incActiveCheck,
@@ -42,4 +44,4 @@ export {
   resetRunAiCalls,
   resetTestMetricsSnapshot
 };
-//# sourceMappingURL=metrics-Q62Q2D7V.mjs.map
+//# sourceMappingURL=metrics-VVPL5LWT.mjs.map

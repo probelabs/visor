@@ -2,11 +2,11 @@ import {
   getInstanceId,
   init_instance_id,
   require_package
-} from "./chunk-46DAIM7P.mjs";
+} from "./chunk-DCEDVHZS.mjs";
 import {
   init_metrics,
   metrics_exports
-} from "./chunk-3H7V6WMA.mjs";
+} from "./chunk-JQACZZRU.mjs";
 import {
   SpanStatusCode,
   context,
@@ -1048,7 +1048,8 @@ async function withVisorRun(attrs, runMeta, fn) {
     recordRunDuration,
     inRunContext,
     recordRunAiCalls,
-    getRunAiCalls
+    getRunAiCalls,
+    getRunUsageAttributes
   } = (init_metrics(), __toCommonJS(metrics_exports));
   const instanceId = getInstanceId();
   recordRunStart({
@@ -1072,6 +1073,7 @@ async function withVisorRun(attrs, runMeta, fn) {
             try {
               span.setAttribute("visor.run.ai_calls", getRunAiCalls());
               span.setAttribute("visor.run.duration_ms", Date.now() - startMs);
+              span.setAttributes(getRunUsageAttributes());
             } catch {
             }
           }
@@ -1156,4 +1158,4 @@ export {
   trace_helpers_exports,
   init_trace_helpers
 };
-//# sourceMappingURL=chunk-C26YNXBV.mjs.map
+//# sourceMappingURL=chunk-ISOJIEOB.mjs.map

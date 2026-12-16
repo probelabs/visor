@@ -289,6 +289,7 @@ var require_package = __commonJS({
         "@utcp/text": "^1.1.0",
         acorn: "^8.16.0",
         "acorn-walk": "^8.3.5",
+        ai: "^6.0.347",
         ajv: "^8.17.1",
         "ajv-formats": "^3.0.1",
         "better-sqlite3": "^12.10.0",
@@ -389,4 +390,4 @@ export {
   init_instance_id,
   require_package
 };
-//# sourceMappingURL=chunk-46DAIM7P.mjs.map
+//# sourceMappingURL=chunk-DCEDVHZS.mjs.map

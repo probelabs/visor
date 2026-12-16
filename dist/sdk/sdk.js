@@ -1658,6 +1658,7 @@ var require_package = __commonJS({
         "@utcp/text": "^1.1.0",
         acorn: "^8.16.0",
         "acorn-walk": "^8.3.5",
+        ai: "^6.0.347",
         ajv: "^8.17.1",
         "ajv-formats": "^3.0.1",
         "better-sqlite3": "^12.10.0",
@@ -1759,6 +1760,7 @@ __export(metrics_exports, {
   currentRunSource: () => currentRunSource,
   decActiveCheck: () => decActiveCheck,
   getRunAiCalls: () => getRunAiCalls,
+  getRunUsageAttributes: () => getRunUsageAttributes,
   getTestMetricsSnapshot: () => getTestMetricsSnapshot,
   inRunContext: () => inRunContext,
   incActiveCheck: () => incActiveCheck,
@@ -1921,8 +1923,46 @@ function recordRunDuration(durationMs, attrs) {
   } catch {
   }
 }
+function observeModelSteps() {
+  if (listening) return;
+  try {
+    const sdk2 = require("ai");
+    sdk2.registerTelemetryIntegration({
+      onStepFinish({ usage }) {
+        const run = runs.getStore();
+        if (!run) return;
+        const input = usage?.inputTokens;
+        const output = usage?.outputTokens;
+        if (input == null || output == null || !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 0 || output < 0) {
+          run.missing++;
+          return;
+        }
+        run.measured++;
+        run.input += input;
+        run.output += output;
+      }
+    });
+    listening = true;
+  } catch {
+  }
+}
+function getRunUsageAttributes() {
+  const run = runs.getStore();
+  if (!run || !run.measured && !run.missing) return {};
+  const attributes = {
+    "visor.run.measured_steps": run.measured,
+    "visor.run.missing_usage_steps": run.missing
+  };
+  if (run.measured) {
+    attributes["gen_ai.usage.input_tokens"] = run.input;
+    attributes["gen_ai.usage.output_tokens"] = run.output;
+    attributes["visor.run.total_tokens"] = run.input + run.output;
+  }
+  return attributes;
+}
 function inRunContext(source, fn) {
-  return runs.run({ source, calls: 0 }, fn);
+  observeModelSteps();
+  return runs.run({ source, calls: 0, input: 0, output: 0, measured: 0, missing: 0 }, fn);
 }
 function currentRunSource() {
   return runs.getStore()?.source;
@@ -1961,7 +2001,7 @@ function getTestMetricsSnapshot() {
 function resetTestMetricsSnapshot() {
   Object.keys(TEST_SNAPSHOT).forEach((k) => TEST_SNAPSHOT[k] = 0);
 }
-var import_node_async_hooks2, initialized, TEST_ENABLED, TEST_SNAPSHOT, checkDurationHist, providerDurationHist, foreachDurationHist, issuesCounter, activeChecks, failIfCounter, diagramBlocks, runCounter, runDurationHist, aiCallCounter, runAiCallsHist, runs, unscoped;
+var import_node_async_hooks2, initialized, TEST_ENABLED, TEST_SNAPSHOT, checkDurationHist, providerDurationHist, foreachDurationHist, issuesCounter, activeChecks, failIfCounter, diagramBlocks, runCounter, runDurationHist, aiCallCounter, runAiCallsHist, runs, listening, unscoped;
 var init_metrics = __esm({
   "src/telemetry/metrics.ts"() {
     "use strict";
@@ -1971,6 +2011,7 @@ var init_metrics = __esm({
     TEST_ENABLED = process.env.VISOR_TEST_METRICS === "true";
     TEST_SNAPSHOT = { fail_if_triggered: 0 };
     runs = new import_node_async_hooks2.AsyncLocalStorage();
+    listening = false;
     unscoped = { calls: 0 };
   }
 });
@@ -2132,7 +2173,8 @@ async function withVisorRun(attrs, runMeta, fn) {
     recordRunDuration: recordRunDuration2,
     inRunContext: inRunContext2,
     recordRunAiCalls: recordRunAiCalls2,
-    getRunAiCalls: getRunAiCalls2
+    getRunAiCalls: getRunAiCalls2,
+    getRunUsageAttributes: getRunUsageAttributes2
   } = (init_metrics(), __toCommonJS(metrics_exports));
   const instanceId = getInstanceId();
   recordRunStart2({
@@ -2156,6 +2198,7 @@ async function withVisorRun(attrs, runMeta, fn) {
             try {
               span.setAttribute("visor.run.ai_calls", getRunAiCalls2());
               span.setAttribute("visor.run.duration_ms", Date.now() - startMs);
+              span.setAttributes(getRunUsageAttributes2());
             } catch {
             }
           }
@@ -41683,10 +41726,11 @@ function getScheduler(visorConfig, config) {
   }
   return schedulerInstance;
 }
-var import_node_cron, Scheduler, schedulerInstance;
+var import_node_crypto2, import_node_cron, Scheduler, schedulerInstance;
 var init_scheduler = __esm({
   "src/scheduler/scheduler.ts"() {
     "use strict";
+    import_node_crypto2 = require("crypto");
     import_node_cron = __toESM(require("node-cron"));
     init_trace_helpers();
     init_schedule_store();
@@ -42288,7 +42332,9 @@ var init_scheduler = __esm({
             ...getVisorRunAttributes(),
             "visor.run.source": source,
             "visor.trigger.workflow": workflowId,
-            "visor.scheduler.recurring": schedule.isRecurring
+            "visor.scheduler.recurring": schedule.isRecurring,
+            // Stable across firings without sending user-supplied names or reminder text.
+            "visor.scheduler.job_hash": (0, import_node_crypto2.createHash)("sha256").update(schedule.id).digest("hex").slice(0, 16)
           },
           { source, workflowId, root: true },
           () => this.runWorkflow(schedule)
