@@ -114,8 +114,8 @@ function matchUserFacingErrorMessage(raw: string): string | null {
 
   if (
     /^request timed out$/i.test(raw) ||
-    (/timed out|timeout/i.test(raw) &&
-      /(failed to get response from ai model|ai request|probeagent|provider|model|streamtext)/i.test(
+    (/timed out|timeout|context deadline exceeded/i.test(raw) &&
+      /(failed to get response from ai model|ai request|probeagent|provider|model|streamtext|llm call|streaming response)/i.test(
         raw
       ))
   ) {

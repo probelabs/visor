@@ -38,6 +38,7 @@ describe('user-facing execution errors', () => {
       { message: 'Failed to get response from AI model.', cause: { code: 'ECONNRESET' } },
       'interrupted',
     ],
+    ['LLM call failed: error reading streaming response: context deadline exceeded', 'timed out'],
     ['Request timed out', 'timed out'],
     ['Check rate limits in the dashboard', 'Check rate limits'],
   ])(
