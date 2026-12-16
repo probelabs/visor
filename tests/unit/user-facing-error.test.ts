@@ -17,7 +17,10 @@ describe('user-facing execution errors', () => {
     ['Failed to get response from AI model. Failed to process successful response', 'interrupted'],
     ['Failed to get response from AI model. This operation was aborted', 'aborted'],
     ['Failed to get response from AI model. No output generated.', 'no usable response'],
-    ['The AI request returned no usable response. Please retry.', 'no usable response'],
+    [
+      'The AI provider failed before generating any response. This is usually caused by a provider-side limit, rate limit, or outage. Please retry.',
+      'no usable response',
+    ],
     [
       {
         statusCode: 412,
