@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { metrics } from './lazy-otel';
 
 let initialized = false;
@@ -200,15 +201,23 @@ export function recordRunDuration(
 }
 
 // --- Per-run AI call tracking ---
-// Uses a simple global counter that withVisorRun resets/reads around each run.
-let _currentRunAiCalls = 0;
+// A timer may fire during a Slack request. Nested and concurrent runs must
+// never reset or increment their caller's count.
+const runs = new AsyncLocalStorage<{ source?: string; calls: number }>();
+const unscoped = { calls: 0 };
+export function inRunContext<T>(source: string | undefined, fn: () => T): T {
+  return runs.run({ source, calls: 0 }, fn);
+}
+export function currentRunSource(): string | undefined {
+  return runs.getStore()?.source;
+}
 
 /**
  * Record an AI provider call. Call this every time an AI model is invoked.
  */
 export function recordAiCall(attrs: { checkId?: string; model?: string; source?: string }) {
   ensureInstruments();
-  _currentRunAiCalls++;
+  (runs.getStore() ?? unscoped).calls++;
   try {
     const labels: Record<string, string> = {};
     if (attrs.checkId) labels['visor.check.id'] = attrs.checkId;
@@ -222,7 +231,7 @@ export function recordAiCall(attrs: { checkId?: string; model?: string; source?:
  * Reset the per-run AI call counter. Call at the start of a visor run.
  */
 export function resetRunAiCalls(): void {
-  _currentRunAiCalls = 0;
+  (runs.getStore() ?? unscoped).calls = 0;
 }
 
 /**
@@ -234,7 +243,7 @@ export function recordRunAiCalls(attrs: { source?: string; workflowId?: string }
     const labels: Record<string, string> = {};
     if (attrs.source) labels['visor.run.source'] = attrs.source;
     if (attrs.workflowId) labels['visor.run.workflow'] = attrs.workflowId;
-    runAiCallsHist?.record(_currentRunAiCalls, labels);
+    runAiCallsHist?.record((runs.getStore() ?? unscoped).calls, labels);
   } catch {}
 }
 
@@ -242,7 +251,7 @@ export function recordRunAiCalls(attrs: { source?: string; workflowId?: string }
  * Get the current per-run AI call count.
  */
 export function getRunAiCalls(): number {
-  return _currentRunAiCalls;
+  return (runs.getStore() ?? unscoped).calls;
 }
 
 export function getTestMetricsSnapshot() {

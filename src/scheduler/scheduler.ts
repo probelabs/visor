@@ -6,6 +6,7 @@
  * Output handling (Slack, GitHub, webhooks) is delegated to output adapters.
  */
 import cron from 'node-cron';
+import { withVisorRun, getVisorRunAttributes } from '../telemetry/trace-helpers';
 import { ScheduleStore, Schedule, ScheduleLimits, ScheduleStoreConfig } from './schedule-store';
 import { getNextRunTime } from './schedule-parser';
 import { logger } from '../logger';
@@ -776,7 +777,7 @@ export class Scheduler {
     const testSchedule = { ...schedule, requireOutput: true };
 
     try {
-      const output = await this.executeWorkflow(testSchedule);
+      const output = await this.executeWorkflow(testSchedule, true);
       const result: ScheduleExecutionResult = {
         success: true,
         output,
@@ -846,7 +847,24 @@ export class Scheduler {
   /**
    * Execute the workflow for a schedule
    */
-  private async executeWorkflow(schedule: Schedule): Promise<unknown> {
+  private async executeWorkflow(schedule: Schedule, test = false): Promise<unknown> {
+    // Timers can inherit the context of the request that registered them.
+    // Create the run BEFORE trackExecution persists its trace ID.
+    const workflowId = schedule.workflow || 'default';
+    const source = test ? 'scheduler_test' : 'scheduler';
+    return withVisorRun(
+      {
+        ...getVisorRunAttributes(),
+        'visor.run.source': source,
+        'visor.trigger.workflow': workflowId,
+        'visor.scheduler.recurring': schedule.isRecurring,
+      },
+      { source, workflowId, root: true },
+      () => this.runWorkflow(schedule)
+    );
+  }
+
+  private async runWorkflow(schedule: Schedule): Promise<unknown> {
     // Handle simple reminders (no workflow set) - run through default chat workflow
     if (!schedule.workflow) {
       return this.executeSimpleReminder(schedule);
