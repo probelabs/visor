@@ -2,15 +2,17 @@
 
 Use the same pinned Visor commit for both steps. Preparation needs a Linux x64 or Arm64 runner. It checks the event and installs a checksum-verified Probe binary in the runner temporary directory before checkout. The review receives a single provider key. A repository variable selects the provider without a workflow edit.
 
+The [action release](https://github.com/probelabs/visor/releases/tag/action-v0.1.202.2) includes Linux x64 and arm64 builds of [Probe dca2cd32](https://github.com/probelabs/probe/commit/dca2cd322115eb317823f3d66edd681eb1a96cba) for faster dense searches and JSON rendering. The prepare step checks the archive against the SHA-256 digest pinned for the runner architecture.
+
 ```yaml
 steps:
-  - uses: probelabs/visor/prepare@action-v0.1.202.1
+  - uses: probelabs/visor/prepare@action-v0.1.202.2
     id: review
     with:
       provider: ${{ vars.VISOR_PROVIDER || 'google' }}
   - uses: actions/checkout@v4
     if: steps.review.outputs.allowed == 'true'
-  - uses: probelabs/visor@action-v0.1.202.1
+  - uses: probelabs/visor@action-v0.1.202.2
     if: steps.review.outputs.allowed == 'true'
     with:
       review-profile: ${{ steps.review.outputs.profile }}
