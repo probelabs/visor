@@ -4,10 +4,12 @@ const { createHash } = require('node:crypto');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 
-const version = 'v0.6.0-rc348';
+// Static Linux builds of the pinned Probe commit ship with this action.
+const version = 'dca2cd322115eb317823f3d66edd681eb1a96cba';
+const release = 'action-v0.1.202.2';
 const builds = new Map([
-  ['X64', ['x86_64', 'f0ea6a6f0ece44ccd4ebd621553a89faf01b77d836ee0ff8603b3e3b3ed9cc51']],
-  ['ARM64', ['aarch64', '245b18f1b692f566e2cce1a0e3333271ba8e2f4712e9a74b924069c277c8c5ca']],
+  ['X64', ['x86_64', '4cce7f80bf16dc1893bc8d1824c53a1a4a4a4c2179f3e3b022130f9b911d810f']],
+  ['ARM64', ['aarch64', 'c1268b81104f4e0ad09d3248bf7208bce53897f7bbc8713ad5c2b036bfeaa787']],
 ]);
 
 function install(env, execute = execFileSync) {
@@ -32,7 +34,7 @@ function install(env, execute = execFileSync) {
         '100',
         '--max-time',
         '60',
-        'https://github.com/probelabs/probe/releases/download/' + version + '/' + asset + '.tar.gz',
+        'https://github.com/probelabs/visor/releases/download/' + release + '/' + asset + '.tar.gz',
         '-o',
         archive,
       ],
