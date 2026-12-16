@@ -196,6 +196,7 @@ export async function withVisorRun<T>(
     inRunContext,
     recordRunAiCalls,
     getRunAiCalls,
+    getRunUsageAttributes,
   } = require('./metrics');
   const instanceId = getInstanceId();
   recordRunStart({
@@ -220,6 +221,7 @@ export async function withVisorRun<T>(
             try {
               span.setAttribute('visor.run.ai_calls', getRunAiCalls());
               span.setAttribute('visor.run.duration_ms', Date.now() - startMs);
+              span.setAttributes(getRunUsageAttributes());
             } catch {}
           }
         },

@@ -5,6 +5,7 @@
  * This scheduler is frontend-agnostic. When a schedule fires, it runs a visor workflow.
  * Output handling (Slack, GitHub, webhooks) is delegated to output adapters.
  */
+import { createHash } from 'node:crypto';
 import cron from 'node-cron';
 import { withVisorRun, getVisorRunAttributes } from '../telemetry/trace-helpers';
 import { ScheduleStore, Schedule, ScheduleLimits, ScheduleStoreConfig } from './schedule-store';
@@ -858,6 +859,8 @@ export class Scheduler {
         'visor.run.source': source,
         'visor.trigger.workflow': workflowId,
         'visor.scheduler.recurring': schedule.isRecurring,
+        // Stable across firings without sending user-supplied names or reminder text.
+        'visor.scheduler.job_hash': createHash('sha256').update(schedule.id).digest('hex').slice(0, 16),
       },
       { source, workflowId, root: true },
       () => this.runWorkflow(schedule)
