@@ -203,10 +203,69 @@ export function recordRunDuration(
 // --- Per-run AI call tracking ---
 // A timer may fire during a Slack request. Nested and concurrent runs must
 // never reset or increment their caller's count.
-const runs = new AsyncLocalStorage<{ source?: string; calls: number }>();
+interface RunCounters {
+  source?: string;
+  calls: number;
+  input: number;
+  output: number;
+  measured: number;
+  missing: number;
+}
+const runs = new AsyncLocalStorage<RunCounters>();
+let listening = false;
+
+// Observe every completed SDK step exactly once. The final stream usage can
+// duplicate the last step. Session counters may include previous turns.
+function observeModelSteps(): void {
+  if (listening) return;
+  try {
+    const sdk: typeof import('ai') = require('ai');
+    sdk.registerTelemetryIntegration({
+      onStepFinish({ usage }) {
+        const run = runs.getStore();
+        if (!run) return;
+        const input = usage?.inputTokens;
+        const output = usage?.outputTokens;
+        if (
+          input == null ||
+          output == null ||
+          !Number.isSafeInteger(input) ||
+          !Number.isSafeInteger(output) ||
+          input < 0 ||
+          output < 0
+        ) {
+          run.missing++;
+          return;
+        }
+        run.measured++;
+        run.input += input;
+        run.output += output;
+      },
+    });
+    listening = true;
+  } catch {
+    // A missing SDK integration must never prevent workflow execution.
+  }
+}
+
+export function getRunUsageAttributes(): Record<string, number> {
+  const run = runs.getStore();
+  if (!run || (!run.measured && !run.missing)) return {};
+  const attributes: Record<string, number> = {
+    'visor.run.measured_steps': run.measured,
+    'visor.run.missing_usage_steps': run.missing,
+  };
+  if (run.measured) {
+    attributes['gen_ai.usage.input_tokens'] = run.input;
+    attributes['gen_ai.usage.output_tokens'] = run.output;
+    attributes['visor.run.total_tokens'] = run.input + run.output;
+  }
+  return attributes;
+}
 const unscoped = { calls: 0 };
 export function inRunContext<T>(source: string | undefined, fn: () => T): T {
-  return runs.run({ source, calls: 0 }, fn);
+  observeModelSteps();
+  return runs.run({ source, calls: 0, input: 0, output: 0, measured: 0, missing: 0 }, fn);
 }
 export function currentRunSource(): string | undefined {
   return runs.getStore()?.source;

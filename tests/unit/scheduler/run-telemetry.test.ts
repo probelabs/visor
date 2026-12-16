@@ -62,6 +62,7 @@ describe('scheduled workflow tracing', () => {
         'visor.trigger.workflow': 'default',
         'visor.run.ai_calls': 1,
         'visor.scheduler.recurring': true,
+        'visor.scheduler.job_hash': 'a5b0b59fcaac0530',
         'visor.run.duration_ms': expect.any(Number),
       });
       expect(JSON.stringify(run.attributes)).not.toContain('private');
