@@ -49,6 +49,17 @@ function collectErrorStrings(
   seen.add(value);
 
   const obj = value as Record<string, unknown>;
+  // Treat an HTTP status as evidence without matching arbitrary numbers in IDs or durations.
+  for (const status of [obj.statusCode, obj.status]) {
+    if (status === 429 || status === '429') out.push('HTTP 429');
+  }
+  // Keep machine-readable codes on the allowlist. Arbitrary codes may contain internal details.
+  if (
+    typeof obj.code === 'string' &&
+    /^(?:rate_limit_(?:error|exceeded)|UND_ERR_SOCKET|ECONNRESET)$/i.test(obj.code)
+  ) {
+    out.push(obj.code);
+  }
   const candidateKeys = ['message', 'responseBody', 'error', 'details', 'body', 'cause'];
 
   for (const key of candidateKeys) {
@@ -75,30 +86,58 @@ function matchUserFacingErrorMessage(raw: string): string | null {
     return 'The AI provider is currently experiencing high demand and did not generate a response. Please retry shortly.';
   }
 
-  if (/rate limit/i.test(raw)) {
+  if (/\baccount\b.{0,100}\bis suspended\b/i.test(raw)) {
+    return 'The provider account is suspended. Check account status and billing before retrying.';
+  }
+
+  // Review, check and frontend layers may all format the same failure. A list of
+  // possible causes (including the legacy no-output message) is not a diagnosis.
+  if (
+    /\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?: code)?)[:\s=]+429\b|^429\b|\btoo many requests\b/i.test(
+      raw
+    ) ||
+    /\brate[ _-]?limit[ _-](?:was[ _-])?(?:exceeded|reached)\b|\brate_limit_error\b/i.test(raw)
+  ) {
+    if (/\bapi\.github\.com\b|\bgithub (?:api )?rate limit/i.test(raw)) {
+      return 'The GitHub API rate limit was reached. Please retry later.';
+    }
     return 'The AI provider rate limit was reached before a response could be generated. Please retry shortly.';
   }
 
-  if (/401|authentication|api key|invalid api key|unauthorized/i.test(raw)) {
+  if (/\b401\b|authentication|api key|unauthorized/i.test(raw)) {
     return 'The AI provider request was rejected before a response could be generated. Please check credentials and provider access.';
   }
 
-  if (/403|forbidden/i.test(raw)) {
+  if (/\b403\b|forbidden/i.test(raw)) {
     return 'The AI provider rejected the request before a response could be generated. This is usually caused by budget limits, access policy, or model permissions.';
   }
 
   if (
     /^request timed out$/i.test(raw) ||
-    (/timed out|timeout/i.test(raw) &&
-      /(failed to get response from ai model|ai request|probeagent|provider|model|streamtext)/i.test(
+    (/timed out|timeout|context deadline exceeded/i.test(raw) &&
+      /(failed to get response from ai model|ai request|probeagent|provider|model|streamtext|llm call|streaming response)/i.test(
         raw
       ))
   ) {
     return 'The AI request timed out before a response could be generated. Please retry.';
   }
 
-  if (/no output generated|failed to get response from ai model/i.test(raw)) {
-    return 'The AI provider failed before generating any response. This is usually caused by a provider-side limit, rate limit, or outage. Please retry.';
+  if (
+    /failed to process successful response|other side closed|UND_ERR_SOCKET|ECONNRESET/i.test(raw)
+  ) {
+    return 'The AI response was interrupted or could not be processed. Please retry.';
+  }
+
+  if (/\bAbortError\b|\b(?:operation|request) was aborted\b/i.test(raw)) {
+    return 'The AI request was aborted.';
+  }
+
+  if (
+    /no output generated|failed to get response from ai model|the ai provider failed before generating any response/i.test(
+      raw
+    )
+  ) {
+    return 'The AI request returned no usable response. Please retry.';
   }
 
   return null;

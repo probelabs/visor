@@ -255,7 +255,7 @@ describe('AIReviewService', () => {
       const service = new AIReviewService();
 
       await expect(service.executeReview(mockPRInfo, 'chat prompt')).rejects.toThrow(
-        'The AI provider failed before generating any response. This is usually caused by a provider-side limit, rate limit, or outage. Please retry.'
+        'The AI request returned no usable response. Please retry.'
       );
     });
 

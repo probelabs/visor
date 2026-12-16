@@ -418,9 +418,7 @@ describe('SlackFrontend (event-bus)', () => {
 
     expect(slack.chat.postMessage).toHaveBeenCalledTimes(1);
     const [req] = slack.chat.postMessage.mock.calls[0];
-    expect(req.text).toContain(
-      'The AI provider failed before generating any response. This is usually caused by a provider-side limit, rate limit, or outage. Please retry.'
-    );
+    expect(req.text).toContain('The AI request returned no usable response. Please retry.');
     expect(req.text).not.toContain('ProbeAgent execution failed');
   });
 
