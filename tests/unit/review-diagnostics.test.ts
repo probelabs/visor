@@ -37,9 +37,13 @@ describe('managed review diagnostics', () => {
     expect(gate.release).toHaveBeenCalledWith('second');
     one.diagnostics.onRetry();
     one.diagnostics.onToolTiming({ durationMs: 15, success: true });
-    one.diagnostics.onStep({ input: 20, cached: 10, output: 5 });
+    one.diagnostics.onStep({ input: 20, cached: 10, output: 5, finish: 'length', reasoning: 2 });
     one.finish();
-    expect(JSON.parse(log.mock.calls[0][0].replace('[ReviewMetrics] ', ''))).toMatchObject({
+    expect(JSON.parse(log.mock.calls[0][0].replace('[ReviewStep] ', ''))).toMatchObject({
+      finish: 'length',
+      reasoning: 2,
+    });
+    expect(JSON.parse(log.mock.calls[1][0].replace('[ReviewMetrics] ', ''))).toMatchObject({
       check: 'quality',
       active: 0,
       waiting: 0,
@@ -51,6 +55,8 @@ describe('managed review diagnostics', () => {
       input: 20,
       cached_input: 10,
       output: 5,
+      length_stops: 1,
+      reasoning_reported: 2,
     });
     expect(readdirSync(dir)).toEqual([]);
   });

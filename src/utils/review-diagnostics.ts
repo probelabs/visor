@@ -70,6 +70,9 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
     cached_input: 0,
     output: 0,
     usage_missing: 0,
+    length_stops: 0,
+    reasoning_reported: 0,
+    reasoning_steps: 0,
     captured: 0,
     capture_errors: 0,
   };
@@ -107,12 +110,40 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
     onRetry() {
       totals.probe_retries++;
     },
-    onStep(u: { input?: number; output?: number; cached?: number }) {
+    onStep(u: {
+      input?: number;
+      output?: number;
+      cached?: number;
+      finish?: string;
+      reasoning?: number;
+    }) {
       totals.steps++;
       if (u.input == null || u.output == null) totals.usage_missing++;
       totals.input += u.input ?? 0;
       totals.cached_input += u.cached ?? 0;
       totals.output += u.output ?? 0;
+      if (u.reasoning != null) {
+        totals.reasoning_reported += u.reasoning;
+        totals.reasoning_steps++;
+      }
+      if (u.finish === 'length') totals.length_stops++;
+      const finish = ['stop', 'length', 'content-filter', 'tool-calls', 'error', 'other'].includes(
+        u.finish ?? ''
+      )
+        ? u.finish
+        : 'unknown';
+      console.log(
+        '[ReviewStep] ' +
+          JSON.stringify({
+            check,
+            step: totals.steps,
+            finish,
+            input: u.input,
+            output: u.output,
+            cached: u.cached,
+            reasoning: u.reasoning,
+          })
+      );
     },
     onToolTiming(e: { durationMs: number; success: boolean }) {
       totals.tools++;
