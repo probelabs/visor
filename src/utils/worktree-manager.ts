@@ -5,6 +5,7 @@
  * Uses a bare repository cache to share git objects between worktrees.
  */
 
+import { drainOnInterrupt } from './signal-cleanup';
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
@@ -1257,14 +1258,14 @@ export class WorktreeManager {
       // Cleanup on SIGINT (Ctrl+C)
       process.on('SIGINT', async () => {
         logger.info('SIGINT received, cleaning up worktrees');
-        await this.cleanupProcessWorktrees();
+        await Promise.all([this.cleanupProcessWorktrees(), drainOnInterrupt()]);
         process.exit(130);
       });
 
       // Cleanup on SIGTERM
       process.on('SIGTERM', async () => {
         logger.info('SIGTERM received, cleaning up worktrees');
-        await this.cleanupProcessWorktrees();
+        await Promise.all([this.cleanupProcessWorktrees(), drainOnInterrupt()]);
         process.exit(143);
       });
 

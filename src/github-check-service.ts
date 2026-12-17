@@ -2,6 +2,7 @@
  * GitHub Check Service for creating and managing check runs based on failure conditions
  */
 
+import { onInterrupt, offInterrupt } from './utils/signal-cleanup';
 import { Octokit } from '@octokit/rest';
 import { FailureConditionResult } from './types/config';
 import { ReviewIssue } from './reviewer';
@@ -88,6 +89,22 @@ export class GitHubCheckService {
           : undefined,
       });
 
+      if (process.env.GITHUB_ACTIONS === 'true' && process.env['INPUT_REVIEW-PROFILE']) {
+        // Only checks created by this exact invocation. Never list or cancel
+        // checks by name, since another review may share both the SHA and name.
+        const check_run_id = response.data.id;
+        onInterrupt('check:' + check_run_id, () =>
+          this.octokit.rest.checks.update({
+            owner: options.owner,
+            repo: options.repo,
+            check_run_id,
+            status: 'completed',
+            conclusion: 'cancelled',
+            completed_at: new Date().toISOString(),
+            output: { title: options.name, summary: 'Review interrupted before completion.' },
+          })
+        );
+      }
       return {
         id: response.data.id,
         url: response.data.html_url || '',
@@ -180,6 +197,7 @@ export class GitHubCheckService {
       }
 
       const annotations = this.convertIssuesToAnnotations(filteredIssues);
+      offInterrupt('check:' + check_run_id);
 
       await this.octokit.rest.checks.update({
         owner,
