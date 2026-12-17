@@ -37,9 +37,10 @@ export function reviewLengthRecovery(schema: string) {
     validate(text: string, partial: string): string | undefined {
       try {
         const result = JSON.parse(text);
-        const validate = new Ajv({ strict: false, allowUnionTypes: true }).compile(
-          JSON.parse(schema)
-        );
+        const validate = new Ajv({ strict: false, allowUnionTypes: true }).compile<{
+          issues: unknown[];
+          reviewEvidence?: unknown;
+        }>(JSON.parse(schema));
         if (result?.incomplete || !Array.isArray(result?.issues) || !validate(result)) return;
         const prior = partial.match(/"ruleId"\s*:/g)?.length ?? 0;
         if (result.issues.length < prior) return;
