@@ -67,6 +67,9 @@ inputs:
     required: false
     default: 'true'
 
+  review-concurrency:
+    description: 'Maximum simultaneous model calls for managed reviews. Defaults to the workflow configuration.'
+    required: false
   review-profile:
     description: 'Optional managed review profile from probelabs/visor/prepare. Requires VISOR_API_KEY and VISOR_MODEL.'
     required: false

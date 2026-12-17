@@ -6,6 +6,7 @@
 // before any other code runs so broken pipes from MCP servers etc. don't crash
 // the process.
 import './utils/child-process-error-handler';
+import { configureDiagnostics, reviewConcurrency } from './utils/review-diagnostics';
 import { assertReviewResults } from './utils/review-options';
 
 import * as dotenv from 'dotenv';
@@ -226,6 +227,12 @@ export async function run(): Promise<void> {
         };
         console.log('⚠️ Could not load defaults/visor.yaml, using minimal configuration');
       }
+    }
+
+    if (reviewEnv) {
+      configureDiagnostics(reviewEnv);
+      const concurrency = reviewConcurrency(reviewEnv['INPUT_REVIEW-CONCURRENCY']);
+      if (concurrency !== undefined) config.max_ai_concurrency = concurrency;
     }
 
     // Enable GitHub frontend by default only for PR contexts in Actions

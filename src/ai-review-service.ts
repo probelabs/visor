@@ -1,3 +1,4 @@
+import { startReviewMetrics } from './utils/review-diagnostics';
 import { recoverReview } from './utils/recover-review';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
@@ -3058,6 +3059,7 @@ ${'='.repeat(60)}
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     };
 
+    const metrics = startReviewMetrics(_checkName || 'unknown', this.config.concurrencyLimiter);
     try {
       // Generated graph nodes can execute the same check concurrently in a
       // single millisecond. Keep their debug artifacts distinct without
@@ -3320,8 +3322,9 @@ If you receive a message that the time limit has been reached or your operation 
       }
 
       // Pass shared concurrency limiter for global AI call gating
+      if (metrics) Object.assign(options, { diagnostics: metrics.diagnostics });
       if (this.config.concurrencyLimiter) {
-        (options as any).concurrencyLimiter = this.config.concurrencyLimiter;
+        (options as any).concurrencyLimiter = metrics?.limiter ?? this.config.concurrencyLimiter;
       }
 
       // Propagate workspace / allowed folders to ProbeAgent so that tools
@@ -3872,6 +3875,7 @@ ${'='.repeat(60)}
       console.error('❌ ProbeAgent failed:', error);
       throw new Error(formatUserFacingExecutionError(error));
     } finally {
+      metrics?.finish();
       // Restore original environment variables
       Object.keys(originalEnv).forEach(key => {
         if (originalEnv[key] === undefined) {
