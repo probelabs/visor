@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 process.env.VISOR_VERSION = '0.1.202';
-process.env.PROBE_VERSION = '0.6.0-rc348';
-process.env.VISOR_COMMIT_SHA = 'unknown';
-process.env.VISOR_COMMIT_SHORT = 'unknown';
+process.env.PROBE_VERSION = '0.6.0-rc348+0d3944c7';
+process.env.VISOR_COMMIT_SHA = 'f2f08c33916dafb60b0f4abad920620add0c0f0f';
+process.env.VISOR_COMMIT_SHORT = 'f2f08c33';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -340601,6 +340601,7 @@ var __webpack_unused_export__;
  */
 __webpack_unused_export__ = ({ value: true });
 exports.h = void 0;
+const signal_cleanup_1 = __nccwpck_require__(58430);
 const footer_1 = __nccwpck_require__(52898);
 /**
  * Service for managing GitHub Check Runs based on Visor failure conditions
@@ -340640,6 +340641,20 @@ class GitHubCheckService {
                     }
                     : undefined,
             });
+            if (process.env.GITHUB_ACTIONS === 'true' && process.env['INPUT_REVIEW-PROFILE']) {
+                // Only checks created by this exact invocation. Never list or cancel
+                // checks by name, since another review may share both the SHA and name.
+                const check_run_id = response.data.id;
+                (0, signal_cleanup_1.onInterrupt)('check:' + check_run_id, () => this.octokit.rest.checks.update({
+                    owner: options.owner,
+                    repo: options.repo,
+                    check_run_id,
+                    status: 'completed',
+                    conclusion: 'cancelled',
+                    completed_at: new Date().toISOString(),
+                    output: { title: options.name, summary: 'Review interrupted before completion.' },
+                }));
+            }
             return {
                 id: response.data.id,
                 url: response.data.html_url || '',
@@ -340692,6 +340707,7 @@ class GitHubCheckService {
                 filteredIssues = filteredIssues.filter(issue => filesChangedInCommit.some(changedFile => issue.file === changedFile));
             }
             const annotations = this.convertIssuesToAnnotations(filteredIssues);
+            (0, signal_cleanup_1.offInterrupt)('check:' + check_run_id);
             await this.octokit.rest.checks.update({
                 owner,
                 repo,
@@ -418675,6 +418691,55 @@ function buildBuiltinGlobals(opts) {
 
 /***/ }),
 
+/***/ 58430:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.onInterrupt = onInterrupt;
+exports.offInterrupt = offInterrupt;
+exports.drainOnInterrupt = drainOnInterrupt;
+// WorktreeManager owns the process exit on SIGINT/SIGTERM. Run pending
+// cleanup there so the process cannot exit while these requests are in flight.
+const pending = new Map();
+let draining;
+function onInterrupt(id, cleanup) {
+    pending.set(id, cleanup);
+}
+function offInterrupt(id) {
+    pending.delete(id);
+}
+function drainOnInterrupt() {
+    if (draining)
+        return draining;
+    if (!pending.size)
+        return Promise.resolve();
+    const cleanup = [...pending.values()];
+    pending.clear();
+    draining = (async () => {
+        let timer;
+        try {
+            const result = await Promise.race([
+                Promise.allSettled(cleanup.map(fn => Promise.resolve().then(fn))),
+                new Promise(resolve => {
+                    timer = setTimeout(() => resolve(undefined), 4000);
+                }),
+            ]);
+            if (!result || result.some(item => item.status === 'rejected'))
+                console.warn('Some interrupt cleanup requests did not finish successfully');
+        }
+        finally {
+            clearTimeout(timer);
+            draining = undefined;
+        }
+    })();
+    return draining;
+}
+
+
+/***/ }),
+
 /***/ 37645:
 /***/ ((__unused_webpack_module, exports) => {
 
@@ -420756,6 +420821,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.worktreeManager = exports.WorktreeManager = void 0;
+const signal_cleanup_1 = __nccwpck_require__(58430);
 const fs = __importStar(__nccwpck_require__(79896));
 const fsp = __importStar(__nccwpck_require__(91943));
 const path = __importStar(__nccwpck_require__(16928));
@@ -421783,13 +421849,13 @@ class WorktreeManager {
             // Cleanup on SIGINT (Ctrl+C)
             process.on('SIGINT', async () => {
                 logger_1.logger.info('SIGINT received, cleaning up worktrees');
-                await this.cleanupProcessWorktrees();
+                await Promise.all([this.cleanupProcessWorktrees(), (0, signal_cleanup_1.drainOnInterrupt)()]);
                 process.exit(130);
             });
             // Cleanup on SIGTERM
             process.on('SIGTERM', async () => {
                 logger_1.logger.info('SIGTERM received, cleaning up worktrees');
-                await this.cleanupProcessWorktrees();
+                await Promise.all([this.cleanupProcessWorktrees(), (0, signal_cleanup_1.drainOnInterrupt)()]);
                 process.exit(143);
             });
             // Cleanup on uncaught exception
