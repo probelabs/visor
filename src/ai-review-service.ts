@@ -1,5 +1,6 @@
 import { startReviewMetrics } from './utils/review-diagnostics';
 import { recoverReview, reviewAnswerOptions } from './utils/recover-review';
+import { reviewSampling } from './utils/review-profile';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
@@ -3495,6 +3496,11 @@ If you receive a message that the time limit has been reached or your operation 
           enableExecutePlan: false,
           allowedTools: localSearchTools(options.allowedTools),
         });
+      }
+      const sampling = reviewSampling(process.env, options.model ?? process.env.MODEL_NAME);
+      Object.assign(options, sampling);
+      if (sampling.temperature != null || sampling.thinkingEffort != null) {
+        console.log('[ReviewSampling] ' + JSON.stringify(sampling));
       }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
       onAgentCreated?.(agent);

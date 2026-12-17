@@ -1,4 +1,4 @@
-import { configureReview } from '../../src/utils/review-profile';
+import { configureReview, reviewSampling } from '../../src/utils/review-profile';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,4 +122,41 @@ describe('managed GitHub reviews', () => {
     ).toThrow('checksum');
     expect(run).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('managed review sampling', () => {
+  const model = 'example-model';
+  const env = { 'INPUT_REVIEW-PROFILE': 'openai', VISOR_MODEL: model };
+  test('leaves the default to Probe and confines overrides to the managed review model', () => {
+    expect(reviewSampling(env, model)).toEqual({});
+    const custom = { ...env, VISOR_REVIEW_TEMPERATURE: '0.5' };
+    expect(reviewSampling(custom, 'other')).toEqual({});
+    expect(reviewSampling({ ...custom, 'INPUT_REVIEW-PROFILE': '' }, model)).toEqual({});
+    expect(reviewSampling({ ...custom, 'INPUT_REVIEW-PROFILE': 'google' }, model)).toEqual({
+      temperature: 0.5,
+    });
+  });
+  test.each([
+    ['0', 'low', 0, 'low'],
+    ['0.3', 'high', 0.3, 'high'],
+    ['1', '16384', 1, 16384],
+  ] as const)('allows explicit temperature %s and effort %s', (temperature, effort, t, e) => {
+    expect(
+      reviewSampling(
+        { ...env, VISOR_REVIEW_TEMPERATURE: temperature, VISOR_REVIEW_THINKING_EFFORT: effort },
+        model
+      )
+    ).toEqual({ temperature: t, thinkingEffort: e });
+  });
+  test.each(['-1', '2.1', 'NaN', 'Infinity'])('rejects temperature %s', value => {
+    expect(() => reviewSampling({ ...env, VISOR_REVIEW_TEMPERATURE: value }, model)).toThrow();
+  });
+  test.each(['-1', '0', '1e3', '3.5', '99999999999999999999', 'bogus'])(
+    'rejects ambiguous effort %s',
+    value => {
+      expect(() =>
+        reviewSampling({ ...env, VISOR_REVIEW_THINKING_EFFORT: value }, model)
+      ).toThrow();
+    }
+  );
 });

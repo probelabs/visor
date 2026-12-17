@@ -49,3 +49,29 @@ export function configureReview(profile: string, env: NodeJS.ProcessEnv): void {
   if (provider === 'bedrock') env.MAX_RESPONSE_TOKENS ||= '16384';
   console.log('Visor review profile: ' + profile);
 }
+
+// Optional managed review overrides. Leave defaults to Probe.
+export function reviewSampling(
+  env: NodeJS.ProcessEnv,
+  model?: string
+): {
+  temperature?: number;
+  thinkingEffort?: 'low' | 'medium' | 'high' | number;
+} {
+  if (!env['INPUT_REVIEW-PROFILE'] || !model || model !== env.VISOR_MODEL) return {};
+  const value = env.VISOR_REVIEW_TEMPERATURE?.trim();
+  const temperature = value ? Number(value) : undefined;
+  if (
+    temperature !== undefined &&
+    (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
+  )
+    throw new Error('VISOR_REVIEW_TEMPERATURE must be between 0 and 2');
+  const options = temperature === undefined ? {} : { temperature };
+  const effort = env.VISOR_REVIEW_THINKING_EFFORT?.trim();
+  if (!effort) return options;
+  if (effort === 'low' || effort === 'medium' || effort === 'high')
+    return { ...options, thinkingEffort: effort };
+  if (/^[1-9]\d*$/.test(effort) && Number.isSafeInteger(Number(effort)))
+    return { ...options, thinkingEffort: Number(effort) };
+  throw new Error('VISOR_REVIEW_THINKING_EFFORT must be low, medium, high or a positive integer');
+}
