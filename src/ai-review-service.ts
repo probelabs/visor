@@ -2626,7 +2626,16 @@ ${this.escapeXml(processedFallbackDiff)}
     // Wire agent timeout events to the extender so withTimeout tracks extensions
     this.wireTimeoutEvents(agent, extender);
 
+    // Cloned sessions share history, but have their own model calls and tool timings.
+    const metrics = startReviewMetrics(_checkName || 'unknown', this.config.concurrencyLimiter);
+    const runtime = agent as any;
+    const previousDiagnostics = runtime.diagnostics;
+    const previousLimiter = runtime.concurrencyLimiter;
     try {
+      if (metrics) {
+        runtime.diagnostics = metrics.diagnostics;
+        if (metrics.limiter) runtime.concurrencyLimiter = metrics.limiter;
+      }
       log('🚀 Calling existing ProbeAgent with answer()...');
 
       // Load and pass the actual schema content if provided (skip for plain schema)
@@ -2996,6 +3005,12 @@ ${'='.repeat(60)}
       throw new Error(
         `ProbeAgent session reuse failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+    } finally {
+      if (metrics) {
+        runtime.diagnostics = previousDiagnostics;
+        runtime.concurrencyLimiter = previousLimiter;
+        metrics.finish();
+      }
     }
   }
 

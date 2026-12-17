@@ -113,6 +113,19 @@ describe('managed review diagnostics', () => {
     };
     expect(await run()).not.toEqual(await run());
   });
+  test('runner path is fixed, independent of the workspace and never reused', () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const env = {
+      'INPUT_REVIEW-TRACE': 'true',
+      RUNNER_TEMP: dir,
+      GITHUB_ACTIONS: 'true',
+      GITHUB_RUN_ID: '12345',
+      GITHUB_RUN_ATTEMPT: '2',
+    };
+    expect(configureDiagnostics(env)).toBe(join(dir, 'visor-review-12345-2', 'review.jsonl'));
+    expect(configureDiagnostics(env)).toBeUndefined();
+    expect(configureDiagnostics({ ...env, GITHUB_RUN_ID: '../outside' })).toBeUndefined();
+  });
   test('only ciphertext on disk and exact tool exchanges decrypt', () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});

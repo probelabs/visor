@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
 
@@ -7,9 +7,23 @@ import { createHmac, randomBytes } from 'node:crypto';
 export function createReviewTrace(env: NodeJS.ProcessEnv) {
   if (env['INPUT_REVIEW-TRACE'] !== 'true' || !env.RUNNER_TEMP) return;
   try {
-    const dir = mkdtempSync(join(env.RUNNER_TEMP, 'visor-review-'));
+    // Actions uploads a literal path built from runner-owned fields. Refuse
+    // pre-existing paths so another file or symlink cannot be adopted.
+    let dir: string;
+    if (env.GITHUB_ACTIONS === 'true') {
+      if (!/^\d+$/.test(env.GITHUB_RUN_ID ?? '') || !/^\d+$/.test(env.GITHUB_RUN_ATTEMPT ?? ''))
+        return;
+      dir = join(
+        env.RUNNER_TEMP,
+        'visor-review-' + env.GITHUB_RUN_ID + '-' + env.GITHUB_RUN_ATTEMPT
+      );
+      mkdirSync(dir, { mode: 0o700 });
+    } else {
+      dir = mkdtempSync(join(env.RUNNER_TEMP, 'visor-review-'));
+    }
     const path = join(dir, 'review.jsonl');
-    writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
+    // Hold the file for the lifetime of this one-shot action, even if renamed.
+    const fd = openSync(path, 'wx', 0o600);
     const salt = randomBytes(32);
     let failed = false;
     let sequence = 0;
@@ -17,7 +31,7 @@ export function createReviewTrace(env: NodeJS.ProcessEnv) {
       if (failed) return;
       try {
         appendFileSync(
-          path,
+          fd,
           JSON.stringify({ seq: ++sequence, at: new Date().toISOString(), event, ...fields }) + '\n'
         );
       } catch {
