@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 process.env.VISOR_VERSION = '0.1.202';
 process.env.PROBE_VERSION = '0.6.0-rc348+458fc7f1';
-process.env.VISOR_COMMIT_SHA = 'cfb5cb9a3941425f18f5d76fd990501e8aed650d';
-process.env.VISOR_COMMIT_SHORT = 'cfb5cb9a';
+process.env.VISOR_COMMIT_SHA = 'e3bb18e77b78b25c08625ec6fd3b02791a7fed0a';
+process.env.VISOR_COMMIT_SHORT = 'e3bb18e7';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -321810,7 +321810,17 @@ ${this.escapeXml(processedFallbackDiff)}
         }
         // Wire agent timeout events to the extender so withTimeout tracks extensions
         this.wireTimeoutEvents(agent, extender);
+        // Cloned sessions share history, but have their own model calls and tool timings.
+        const metrics = (0, review_diagnostics_1.startReviewMetrics)(_checkName || 'unknown', this.config.concurrencyLimiter);
+        const runtime = agent;
+        const previousDiagnostics = runtime.diagnostics;
+        const previousLimiter = runtime.concurrencyLimiter;
         try {
+            if (metrics) {
+                runtime.diagnostics = metrics.diagnostics;
+                if (metrics.limiter)
+                    runtime.concurrencyLimiter = metrics.limiter;
+            }
             log('🚀 Calling existing ProbeAgent with answer()...');
             // Load and pass the actual schema content if provided (skip for plain schema)
             let schemaString = undefined;
@@ -322122,6 +322132,13 @@ ${'='.repeat(60)}
         catch (error) {
             logger_1.logger.error(`❌ ProbeAgent session reuse failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
             throw new Error(`ProbeAgent session reuse failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        }
+        finally {
+            if (metrics) {
+                runtime.diagnostics = previousDiagnostics;
+                runtime.concurrencyLimiter = previousLimiter;
+                metrics.finish();
+            }
         }
     }
     /**
@@ -417801,9 +417818,21 @@ function createReviewTrace(env) {
     if (env['INPUT_REVIEW-TRACE'] !== 'true' || !env.RUNNER_TEMP)
         return;
     try {
-        const dir = (0, node_fs_1.mkdtempSync)((0, node_path_1.join)(env.RUNNER_TEMP, 'visor-review-'));
+        // Actions uploads a literal path built from runner-owned fields. Refuse
+        // pre-existing paths so another file or symlink cannot be adopted.
+        let dir;
+        if (env.GITHUB_ACTIONS === 'true') {
+            if (!/^\d+$/.test(env.GITHUB_RUN_ID ?? '') || !/^\d+$/.test(env.GITHUB_RUN_ATTEMPT ?? ''))
+                return;
+            dir = (0, node_path_1.join)(env.RUNNER_TEMP, 'visor-review-' + env.GITHUB_RUN_ID + '-' + env.GITHUB_RUN_ATTEMPT);
+            (0, node_fs_1.mkdirSync)(dir, { mode: 0o700 });
+        }
+        else {
+            dir = (0, node_fs_1.mkdtempSync)((0, node_path_1.join)(env.RUNNER_TEMP, 'visor-review-'));
+        }
         const path = (0, node_path_1.join)(dir, 'review.jsonl');
-        (0, node_fs_1.writeFileSync)(path, '', { flag: 'wx', mode: 0o600 });
+        // Hold the file for the lifetime of this one-shot action, even if renamed.
+        const fd = (0, node_fs_1.openSync)(path, 'wx', 0o600);
         const salt = (0, node_crypto_1.randomBytes)(32);
         let failed = false;
         let sequence = 0;
@@ -417811,7 +417840,7 @@ function createReviewTrace(env) {
             if (failed)
                 return;
             try {
-                (0, node_fs_1.appendFileSync)(path, JSON.stringify({ seq: ++sequence, at: new Date().toISOString(), event, ...fields }) + '\n');
+                (0, node_fs_1.appendFileSync)(fd, JSON.stringify({ seq: ++sequence, at: new Date().toISOString(), event, ...fields }) + '\n');
             }
             catch {
                 failed = true;
