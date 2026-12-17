@@ -60,6 +60,59 @@ describe('managed review diagnostics', () => {
     });
     expect(readdirSync(dir)).toEqual([]);
   });
+  test('attach only a payload-free timeline, correlate identical calls within a run only', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const env = { 'INPUT_REVIEW-TRACE': 'true', RUNNER_TEMP: dir };
+    const event = {
+      name: 'search',
+      input: { query: 'sentinel-query', sessionId: 'sentinel-session' },
+      output: 'sentinel-result',
+      success: true,
+      durationMs: 20,
+    };
+    const run = async () => {
+      const path = configureDiagnostics(env)!;
+      const m = startReviewMetrics('security', { acquire: async () => true, release: () => {} })!;
+      m.diagnostics.onPass({ purpose: 'answer' });
+      await m.limiter!.acquire();
+      m.diagnostics.onFirstChunk({ type: 'sentinel-event' });
+      m.limiter!.release();
+      m.diagnostics.onToolExchange!(event);
+      m.diagnostics.onToolExchange!({
+        ...event,
+        input: { sessionId: 'changed', query: 'sentinel-query' },
+      });
+      m.diagnostics.onToolExchange!({ ...event, name: 'sentinel-name' });
+      m.diagnostics.onStep({ input: 60, output: 50, finish: 'sentinel-finish', textBytes: 64 });
+      m.finish();
+      const data = readFileSync(path, 'utf8');
+      expect(data).not.toContain('sentinel');
+      const rows = data
+        .trim()
+        .split('\n')
+        .map(s => JSON.parse(s));
+      expect(rows.map(r => r.event)).toEqual([
+        'start',
+        'check_start',
+        'pass',
+        'queue_start',
+        'model_start',
+        'first_chunk',
+        'model_end',
+        'tool',
+        'tool',
+        'tool',
+        'step',
+        'end',
+      ]);
+      expect(rows[7].input_tag).toEqual(rows[8].input_tag);
+      expect(rows[7]).toMatchObject({ tool: 'search', duration_ms: 20, bytes: 15 });
+      expect(rows[9].tool).toBe('other');
+      expect(rows[10]).toMatchObject({ finish: 'unknown', text_bytes: 64 });
+      return rows[7].output_tag;
+    };
+    expect(await run()).not.toEqual(await run());
+  });
   test('only ciphertext on disk and exact tool exchanges decrypt', () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});

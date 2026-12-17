@@ -67,6 +67,10 @@ inputs:
     required: false
     default: 'true'
 
+  review-trace:
+    description: 'Write a timing and usage timeline without tool arguments, prompts or responses. Enables review metrics.'
+    required: false
+    default: 'false'
   review-concurrency:
     description: 'Maximum simultaneous model calls for managed reviews. Defaults to the workflow configuration.'
     required: false
@@ -133,6 +137,8 @@ inputs:
     required: false
 
 outputs:
+  review-trace-path:
+    description: 'Path to the optional JSONL timeline in runner temporary storage'
   total-issues:
     description: 'Total number of issues found'
   

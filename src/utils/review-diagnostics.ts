@@ -1,3 +1,4 @@
+import { createReviewTrace, toolFields } from './review-trace';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCipheriv, createPublicKey, publicEncrypt, randomBytes } from 'node:crypto';
@@ -12,12 +13,19 @@ type Limiter = {
 };
 
 let enabled = false;
+let trace: ReturnType<typeof createReviewTrace>;
 let capture: Capture | undefined;
 
 // Use only the runner environment saved before loading repository configuration.
 // Encrypt each record independently so interrupted runs remain readable.
-export function configureDiagnostics(env: NodeJS.ProcessEnv): void {
-  enabled = env.VISOR_REVIEW_METRICS === 'true';
+export function configureDiagnostics(env: NodeJS.ProcessEnv): string | undefined {
+  trace = createReviewTrace(env);
+  configureCapture(env);
+  return trace?.path;
+}
+
+function configureCapture(env: NodeJS.ProcessEnv): void {
+  enabled = env.VISOR_REVIEW_METRICS === 'true' || !!trace;
   capture = undefined;
   if (!enabled || !env.VISOR_TRACE_PUBLIC_KEY) return;
   if (!env.RUNNER_TEMP) throw Error('Encrypted traces require RUNNER_TEMP');
@@ -59,6 +67,16 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
   if (!enabled) return;
   const check = name.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80);
   const started = performance.now();
+  const sink = trace;
+  const id = randomBytes(6).toString('hex');
+  const emit = (event: string, data: Record<string, unknown> = {}) =>
+    sink?.record(event, {
+      check,
+      id,
+      elapsed_ms: Math.round(performance.now() - started),
+      ...data,
+    });
+  emit('check_start');
   const totals = {
     calls: 0,
     steps: 0,
@@ -89,6 +107,13 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
   }
   function report(phase: string) {
     account();
+    emit(phase, {
+      queue_ms: Math.round(queue),
+      model_ms: Math.round(busy),
+      waiting,
+      active,
+      ...totals,
+    });
     console.log(
       '[ReviewMetrics] ' +
         JSON.stringify({
@@ -107,7 +132,29 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
   timer.unref?.();
   const write = capture;
   const diagnostics = {
+    onPass(e: { purpose: string }) {
+      emit('pass', {
+        purpose: ['answer', 'schema-repair', 'completion'].includes(e.purpose)
+          ? e.purpose
+          : 'other',
+      });
+    },
+    onFirstChunk(e: { type?: string }) {
+      emit('first_chunk', {
+        call: totals.calls,
+        kind: [
+          'text-delta',
+          'reasoning-delta',
+          'tool-call',
+          'tool-input-start',
+          'tool-input-delta',
+        ].includes(e.type ?? '')
+          ? e.type
+          : 'other',
+      });
+    },
     onRetry() {
+      emit('probe_retry');
       totals.probe_retries++;
     },
     onStep(u: {
@@ -116,6 +163,9 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
       cached?: number;
       finish?: string;
       reasoning?: number;
+      textBytes?: number;
+      reasoningBytes?: number;
+      toolCalls?: number;
     }) {
       totals.steps++;
       if (u.input == null || u.output == null) totals.usage_missing++;
@@ -132,6 +182,17 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
       )
         ? u.finish
         : 'unknown';
+      emit('step', {
+        step: totals.steps,
+        finish,
+        input: u.input,
+        output: u.output,
+        cached: u.cached,
+        reasoning: u.reasoning,
+        text_bytes: u.textBytes,
+        reasoning_bytes: u.reasoningBytes,
+        tool_calls: u.toolCalls,
+      });
       console.log(
         '[ReviewStep] ' +
           JSON.stringify({
@@ -150,28 +211,37 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
       totals.tool_ms += e.durationMs;
       if (!e.success) totals.tool_errors++;
     },
-    onToolExchange: write
-      ? (event: Exchange) => {
-          try {
-            write(check, event);
-            totals.captured++;
-          } catch {
-            totals.capture_errors++;
+    onToolExchange:
+      write || sink
+        ? (event: Exchange) => {
+            if (sink) emit('tool', toolFields(event, sink.tag));
+            if (!write) return;
+            try {
+              write(check, event);
+              totals.captured++;
+            } catch {
+              totals.capture_errors++;
+            }
           }
-        }
-      : undefined,
+        : undefined,
   };
   const measured = limiter && {
     ...limiter,
     async acquire(...args: any[]) {
       account();
       waiting++;
+      emit('queue_start');
+      const queued = performance.now();
       try {
         const acquired = await limiter.acquire(...args);
         account();
         if (acquired !== false) {
           active++;
           totals.calls++;
+          emit('model_start', {
+            call: totals.calls,
+            wait_ms: Math.round(performance.now() - queued),
+          });
         }
         return acquired;
       } finally {
@@ -182,6 +252,7 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
     release(...args: any[]) {
       account();
       active = Math.max(0, active - 1);
+      emit('model_end', { call: totals.calls });
       return limiter.release(...args);
     },
   };

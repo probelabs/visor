@@ -230,7 +230,8 @@ export async function run(): Promise<void> {
     }
 
     if (reviewEnv) {
-      configureDiagnostics(reviewEnv);
+      const tracePath = configureDiagnostics(reviewEnv);
+      if (tracePath) setOutput('review-trace-path', tracePath);
       const concurrency = reviewConcurrency(reviewEnv['INPUT_REVIEW-CONCURRENCY']);
       if (concurrency !== undefined) config.max_ai_concurrency = concurrency;
     }
