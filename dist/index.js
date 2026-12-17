@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 process.env.VISOR_VERSION = '0.1.202';
-process.env.PROBE_VERSION = '0.6.0-rc348+458fc7f1';
-process.env.VISOR_COMMIT_SHA = 'e3bb18e77b78b25c08625ec6fd3b02791a7fed0a';
-process.env.VISOR_COMMIT_SHORT = 'e3bb18e7';
+process.env.PROBE_VERSION = '0.6.0-rc348+fcf1c2ca';
+process.env.VISOR_COMMIT_SHA = '9c6a617e59f55938e14c883e8b3a5370bc18e188';
+process.env.VISOR_COMMIT_SHORT = '9c6a617e';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -319662,6 +319662,7 @@ exports.AIReviewService = void 0;
 exports.createProbeTracerAdapter = createProbeTracerAdapter;
 const review_diagnostics_1 = __nccwpck_require__(74138);
 const recover_review_1 = __nccwpck_require__(64280);
+const review_profile_1 = __nccwpck_require__(12603);
 const review_options_1 = __nccwpck_require__(93264);
 const probe_1 = __nccwpck_require__(74901);
 const fs_1 = __importDefault(__nccwpck_require__(79896));
@@ -322567,6 +322568,11 @@ If you receive a message that the time limit has been reached or your operation 
                     enableExecutePlan: false,
                     allowedTools: (0, review_options_1.localSearchTools)(options.allowedTools),
                 });
+            }
+            const sampling = (0, review_profile_1.reviewSampling)(process.env, options.model ?? process.env.MODEL_NAME);
+            Object.assign(options, sampling);
+            if (sampling.temperature != null || sampling.thinkingEffort != null) {
+                console.log('[ReviewSampling] ' + JSON.stringify(sampling));
             }
             const agent = new probe_1.ProbeAgent(options);
             onAgentCreated?.(agent);
@@ -417745,6 +417751,7 @@ function assertReviewResults(groups, unresolved = []) {
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.configureReview = configureReview;
+exports.reviewSampling = reviewSampling;
 /** Configure the normal Visor/Probe provider path for an opt-in GitHub review. */
 function configureReview(profile, env) {
     const key = env.VISOR_API_KEY;
@@ -417796,6 +417803,25 @@ function configureReview(profile, env) {
     if (provider === 'bedrock')
         env.MAX_RESPONSE_TOKENS ||= '16384';
     console.log('Visor review profile: ' + profile);
+}
+// Optional managed review overrides. Leave defaults to Probe.
+function reviewSampling(env, model) {
+    if (!env['INPUT_REVIEW-PROFILE'] || !model || model !== env.VISOR_MODEL)
+        return {};
+    const value = env.VISOR_REVIEW_TEMPERATURE?.trim();
+    const temperature = value ? Number(value) : undefined;
+    if (temperature !== undefined &&
+        (!Number.isFinite(temperature) || temperature < 0 || temperature > 2))
+        throw new Error('VISOR_REVIEW_TEMPERATURE must be between 0 and 2');
+    const options = temperature === undefined ? {} : { temperature };
+    const effort = env.VISOR_REVIEW_THINKING_EFFORT?.trim();
+    if (!effort)
+        return options;
+    if (effort === 'low' || effort === 'medium' || effort === 'high')
+        return { ...options, thinkingEffort: effort };
+    if (/^[1-9]\d*$/.test(effort) && Number.isSafeInteger(Number(effort)))
+        return { ...options, thinkingEffort: Number(effort) };
+    throw new Error('VISOR_REVIEW_THINKING_EFFORT must be low, medium, high or a positive integer');
 }
 
 
@@ -608454,6 +608480,7 @@ var init_ProbeAgent = __esm({
        * @param {boolean} [options.debug] - Enable debug mode
        * @param {boolean} [options.outline] - Enable outline-xml format for search results
        * @param {boolean} [options.searchDelegate=true] - Use a delegated code-search subagent for the search tool
+       * @param {number} [options.temperature] - Sampling temperature for agent turns, including completion and recovery (0–2, default 1).
        * @param {number} [options.maxResponseTokens] - Maximum tokens for AI responses
        * @param {number} [options.maxIterations] - Maximum tool iterations (overrides MAX_TOOL_ITERATIONS env var)
        * @param {boolean} [options.disableMermaidValidation=false] - Disable automatic mermaid diagram validation and fixing
@@ -608530,6 +608557,11 @@ var init_ProbeAgent = __esm({
         this.skillsRegistry = null;
         this.activeSkills = /* @__PURE__ */ new Map();
         this.completionPrompt = options.completionPrompt || null;
+        const configuredTemperature = process.env.PROBE_TEMPERATURE?.trim();
+        this.temperature = options.temperature ?? (configuredTemperature ? Number(configuredTemperature) : 1);
+        if (!Number.isFinite(this.temperature) || this.temperature < 0 || this.temperature > 2) {
+          throw new RangeError("temperature must be a finite number between 0 and 2");
+        }
         this.thinkingEffort = options.thinkingEffort || null;
         if (options.governedCodexProfile !== void 0) {
           if (options.provider !== "codex") throw new TypeError("governedCodexProfile requires provider codex");
@@ -609849,10 +609881,11 @@ var init_ProbeAgent = __esm({
        * Build providerOptions for native thinking/reasoning based on thinkingEffort setting.
        * Maps effort levels to provider-specific parameters.
        * @param {number} maxResponseTokens - Current max response tokens for budget calculation
+       * @param {string} [sdkProvider] - Provider identifier from the actual AI SDK model.
        * @returns {Object|undefined} providerOptions object or undefined if thinking is off
        * @private
        */
-      _buildThinkingProviderOptions(maxResponseTokens) {
+      _buildThinkingProviderOptions(maxResponseTokens, sdkProvider) {
         if (this.apiType === "bedrock" && isErgoProfile(this.model)) {
           const effort2 = this.thinkingEffort ?? "low";
           const maxReasoningEffort = typeof effort2 === "number" ? effort2 <= 4e3 ? "low" : effort2 <= 1e4 ? "medium" : "high" : effort2;
@@ -609875,6 +609908,14 @@ var init_ProbeAgent = __esm({
           };
         }
         if (this.apiType === "openai") {
+          if (sdkProvider?.split(".")[0] === "openai-compatible") {
+            if (typeof effort === "number") {
+              if (!Number.isSafeInteger(effort) || effort <= 0) throw new RangeError("Invalid reasoning budget");
+              return { "openai-compatible": { reasoning_effort: effort } };
+            }
+            if (!["low", "medium", "high"].includes(effort)) return void 0;
+            return { "openai-compatible": { reasoningEffort: effort } };
+          }
           const reasoningEffort = typeof effort === "number" ? effort <= 4e3 ? "low" : effort <= 1e4 ? "medium" : "high" : effort;
           if (!["low", "medium", "high"].includes(reasoningEffort)) return void 0;
           return {
@@ -612137,7 +612178,7 @@ Double-check your response based on the criteria above. If everything looks good
                   return void 0;
                 },
                 maxTokens: maxResponseTokens,
-                temperature: 0.3,
+                temperature: this.temperature,
                 onStepFinish: (stepResult) => {
                   const { toolResults, toolCalls, text, reasoningText, finishReason, usage } = stepResult;
                   currentIteration++;
@@ -612231,7 +612272,7 @@ Double-check your response based on the criteria above. If everything looks good
                   }
                 }
               }
-              const providerOpts = this._buildThinkingProviderOptions(maxResponseTokens);
+              const providerOpts = this._buildThinkingProviderOptions(maxResponseTokens, streamOptions.model?.provider);
               if (providerOpts) {
                 streamOptions.providerOptions = providerOpts;
               }
@@ -612311,7 +612352,7 @@ Double-check your response based on the criteria above. If everything looks good
                   "ai.input_length": message.length,
                   "max_steps": maxIterations,
                   "max_tokens": maxResponseTokens,
-                  "temperature": 0.3,
+                  "temperature": this.temperature,
                   "message_count": currentMessages.length
                 }, (span, result) => {
                   const text = result?.finalText || "";
@@ -612453,7 +612494,7 @@ Double-check your response based on the criteria above. If everything looks good
                   toolChoice: "none",
                   // Force text-only response — no tool calls during review
                   maxTokens: maxResponseTokens,
-                  temperature: 0.3,
+                  temperature: this.temperature,
                   onStepFinish: ({ toolResults, text, finishReason, usage }) => {
                     if (usage) {
                       this.tokenCounter.recordUsage(usage);
@@ -612466,7 +612507,7 @@ Double-check your response based on the criteria above. If everything looks good
                     }
                   }
                 };
-                const providerOpts2 = this._buildThinkingProviderOptions(maxResponseTokens);
+                const providerOpts2 = this._buildThinkingProviderOptions(maxResponseTokens, completionStreamOptions.model?.provider);
                 if (providerOpts2) {
                   completionStreamOptions.providerOptions = providerOpts2;
                 }
@@ -613100,6 +613141,7 @@ The iteration limit was reached before the task could be completed. A follow-up 
           searchDelegate: this.searchDelegate,
           maxResponseTokens: this.maxResponseTokens,
           thinkingEffort: this.thinkingEffort,
+          temperature: this.temperature,
           maxIterations: this.maxIterations,
           disableMermaidValidation: this.disableMermaidValidation,
           disableJsonValidation: this.disableJsonValidation,
