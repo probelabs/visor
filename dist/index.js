@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 process.env.VISOR_VERSION = '0.1.202';
-process.env.PROBE_VERSION = '0.6.0-rc348+0d3944c7';
-process.env.VISOR_COMMIT_SHA = 'f2f08c33916dafb60b0f4abad920620add0c0f0f';
-process.env.VISOR_COMMIT_SHORT = 'f2f08c33';
+process.env.PROBE_VERSION = '0.6.0-rc348+abbe2629';
+process.env.VISOR_COMMIT_SHA = 'c0a8a074d2b906de821ccedda193d24d8aa33260';
+process.env.VISOR_COMMIT_SHORT = 'c0a8a074';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -417414,6 +417414,9 @@ function startReviewMetrics(name, limiter) {
         cached_input: 0,
         output: 0,
         usage_missing: 0,
+        length_stops: 0,
+        reasoning_reported: 0,
+        reasoning_steps: 0,
         captured: 0,
         capture_errors: 0,
     };
@@ -417452,6 +417455,25 @@ function startReviewMetrics(name, limiter) {
             totals.input += u.input ?? 0;
             totals.cached_input += u.cached ?? 0;
             totals.output += u.output ?? 0;
+            if (u.reasoning != null) {
+                totals.reasoning_reported += u.reasoning;
+                totals.reasoning_steps++;
+            }
+            if (u.finish === 'length')
+                totals.length_stops++;
+            const finish = ['stop', 'length', 'content-filter', 'tool-calls', 'error', 'other'].includes(u.finish ?? '')
+                ? u.finish
+                : 'unknown';
+            console.log('[ReviewStep] ' +
+                JSON.stringify({
+                    check,
+                    step: totals.steps,
+                    finish,
+                    input: u.input,
+                    output: u.output,
+                    cached: u.cached,
+                    reasoning: u.reasoning,
+                }));
         },
         onToolTiming(e) {
             totals.tools++;
@@ -609189,6 +609211,8 @@ var init_ProbeAgent = __esm({
                   input: u?.inputTokens ?? u?.promptTokens,
                   output: u?.outputTokens ?? u?.completionTokens,
                   cached: u?.inputTokenDetails?.cacheReadTokens ?? u?.cachedInputTokens,
+                  finish: step.finishReason,
+                  reasoning: u?.outputTokenDetails?.reasoningTokens ?? u?.reasoningTokens,
                   total: u?.totalTokens
                 });
                 return onStepFinish?.(step);
