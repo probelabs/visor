@@ -229,6 +229,25 @@ export class GitHubCheckService {
     reviewIssues: ReviewIssue[],
     executionError?: string
   ): { conclusion: CheckRunConclusion; summary: CheckRunSummary } {
+    // The engine can surface a provider error as a synthetic issue instead of
+    // a thrown exception. Neither path is a completed code review.
+    const cutoff = 'Incomplete response: output limit reached';
+    if (
+      executionError?.includes(cutoff) ||
+      reviewIssues.some(
+        issue => issue.file === 'system' && issue.line === 0 && issue.message?.includes(cutoff)
+      )
+    ) {
+      return {
+        conclusion: 'failure',
+        summary: {
+          title: 'Review incomplete',
+          summary:
+            'The model reached its output limit. No complete, validated review was available.',
+          text: 'Please rerun the review. This result cannot establish whether the change has issues.',
+        },
+      };
+    }
     // Handle execution errors first
     if (executionError) {
       return {

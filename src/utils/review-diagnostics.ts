@@ -134,7 +134,7 @@ export function startReviewMetrics(name: string, limiter?: Limiter) {
   const diagnostics = {
     onPass(e: { purpose: string }) {
       emit('pass', {
-        purpose: ['answer', 'schema-repair', 'completion'].includes(e.purpose)
+        purpose: ['answer', 'schema-repair', 'completion', 'length-retry'].includes(e.purpose)
           ? e.purpose
           : 'other',
       });

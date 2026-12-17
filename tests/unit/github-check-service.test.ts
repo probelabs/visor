@@ -273,6 +273,35 @@ describe('GitHubCheckService', () => {
       });
     });
 
+    it.each([true, false])(
+      'reports a cutoff as incomplete with or without a thrown error (%s)',
+      async thrown => {
+        const msg = 'Incomplete response: output limit reached';
+        const issue = {
+          file: 'system',
+          line: 0,
+          ruleId: 'system/ai-execution-error',
+          message: msg,
+          severity: 'error',
+        } as ReviewIssue;
+        await service.completeCheckRun(
+          'owner',
+          'repo',
+          123,
+          'quality',
+          [],
+          thrown ? [] : [issue],
+          thrown ? msg : undefined
+        );
+        expect(mockUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            conclusion: 'failure',
+            output: expect.objectContaining({ title: 'Review incomplete' }),
+          })
+        );
+      }
+    );
+
     it('should complete check run with failure when execution error occurs', async () => {
       mockUpdate.mockResolvedValue({});
 

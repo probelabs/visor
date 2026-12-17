@@ -1,5 +1,5 @@
 import { startReviewMetrics } from './utils/review-diagnostics';
-import { recoverReview } from './utils/recover-review';
+import { recoverReview, reviewAnswerOptions } from './utils/recover-review';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
@@ -2653,7 +2653,7 @@ ${this.escapeXml(processedFallbackDiff)}
       }
 
       // Pass schema in options object with 'schema' property
-      const schemaOptions = schemaString ? { schema: schemaString } : undefined;
+      const schemaOptions = reviewAnswerOptions(effectiveSchema, schemaString);
 
       // Store the exact schema options being passed to ProbeAgent in debug info
       if (debugInfo && schemaOptions) {
@@ -3520,7 +3520,7 @@ If you receive a message that the time limit has been reached or your operation 
 
       // ProbeAgent now handles schema formatting internally!
       // Pass schema in options object with 'schema' property
-      const schemaOptions = schemaString ? { schema: schemaString } : undefined;
+      const schemaOptions = reviewAnswerOptions(effectiveSchema, schemaString);
 
       // Store the exact schema options being passed to ProbeAgent in debug info
       if (debugInfo && schemaOptions) {
