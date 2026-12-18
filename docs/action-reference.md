@@ -31,6 +31,16 @@ The action supports multiple AI providers (Google Gemini, Anthropic Claude, Open
 | `tags` | Include checks with these tags (comma-separated). See [Tag Filtering](tag-filtering.md) | `github` |
 | `exclude-tags` | Exclude checks with these tags (comma-separated). See [Tag Filtering](tag-filtering.md) | |
 
+### Optional service tier for managed reviews
+
+Set `VISOR_REVIEW_SERVICE_TIER` on the action step if the `openai` or
+`fireworks` endpoint supports explicit service tiers. Supported values are
+`auto`, `default`, `priority` and `flex`. Check endpoint pricing first.
+On a gateway that already enforces Priority, explicitly requesting `priority`
+can avoid a gateway rewrite that changes the prompt cache key. Confirm the
+effect with `step.cached` in the review trace. Leave the variable unset to
+preserve the provider default. This setting is independent of search compaction.
+
 ### Outputs
 
 | Output | Description |

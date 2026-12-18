@@ -56,6 +56,7 @@ export function reviewSampling(
   model?: string
 ): {
   temperature?: number;
+  serviceTier?: 'auto' | 'default' | 'priority' | 'flex';
   thinkingEffort?: 'low' | 'medium' | 'high' | number;
 } {
   if (!env['INPUT_REVIEW-PROFILE'] || !model || model !== env.VISOR_MODEL) return {};
@@ -66,7 +67,14 @@ export function reviewSampling(
     (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
   )
     throw new Error('VISOR_REVIEW_TEMPERATURE must be between 0 and 2');
-  const options = temperature === undefined ? {} : { temperature };
+  const options: ReturnType<typeof reviewSampling> =
+    temperature === undefined ? {} : { temperature };
+  const tier = env.VISOR_REVIEW_SERVICE_TIER?.trim();
+  if (tier && ['openai', 'fireworks'].includes(env['INPUT_REVIEW-PROFILE'])) {
+    if (tier !== 'priority' && tier !== 'auto' && tier !== 'default' && tier !== 'flex')
+      throw Error('Invalid VISOR_REVIEW_SERVICE_TIER');
+    options.serviceTier = tier;
+  }
   const effort = env.VISOR_REVIEW_THINKING_EFFORT?.trim();
   if (!effort) return options;
   if (effort === 'low' || effort === 'medium' || effort === 'high')

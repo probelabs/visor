@@ -160,3 +160,22 @@ describe('managed review sampling', () => {
     }
   );
 });
+
+test('explicit chat tier stays on its managed OpenAI target', () => {
+  const env = {
+    'INPUT_REVIEW-PROFILE': 'openai',
+    VISOR_MODEL: 'sample',
+    VISOR_REVIEW_SERVICE_TIER: 'priority',
+    VISOR_REVIEW_THINKING_EFFORT: '16384',
+  };
+  expect(reviewSampling(env, 'sample')).toEqual({ serviceTier: 'priority', thinkingEffort: 16384 });
+  expect(reviewSampling(env, 'other')).toEqual({});
+  for (const profile of ['google', 'bedrock-proxy']) {
+    expect(reviewSampling({ ...env, 'INPUT_REVIEW-PROFILE': profile }, 'sample')).toEqual({
+      thinkingEffort: 16384,
+    });
+  }
+  expect(() =>
+    reviewSampling({ ...env, VISOR_REVIEW_SERVICE_TIER: 'invalid' }, 'sample')
+  ).toThrow();
+});

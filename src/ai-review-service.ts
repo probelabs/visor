@@ -3499,7 +3499,7 @@ If you receive a message that the time limit has been reached or your operation 
       }
       const sampling = reviewSampling(process.env, options.model ?? process.env.MODEL_NAME);
       Object.assign(options, sampling);
-      if (sampling.temperature != null || sampling.thinkingEffort != null) {
+      if (Object.keys(sampling).length) {
         console.log('[ReviewSampling] ' + JSON.stringify(sampling));
       }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
