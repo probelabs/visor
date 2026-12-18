@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 process.env.VISOR_VERSION = '0.1.202';
-process.env.PROBE_VERSION = '0.6.0-rc348+fcf1c2ca';
-process.env.VISOR_COMMIT_SHA = '9c6a617e59f55938e14c883e8b3a5370bc18e188';
-process.env.VISOR_COMMIT_SHORT = '9c6a617e';
+process.env.PROBE_VERSION = '0.6.0-rc348+3e6e1ea1';
+process.env.VISOR_COMMIT_SHA = 'f535dc85b7fce421438ac0380879d4fef408d966';
+process.env.VISOR_COMMIT_SHORT = 'f535dc85';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -322571,7 +322571,7 @@ If you receive a message that the time limit has been reached or your operation 
             }
             const sampling = (0, review_profile_1.reviewSampling)(process.env, options.model ?? process.env.MODEL_NAME);
             Object.assign(options, sampling);
-            if (sampling.temperature != null || sampling.thinkingEffort != null) {
+            if (Object.keys(sampling).length) {
                 console.log('[ReviewSampling] ' + JSON.stringify(sampling));
             }
             const agent = new probe_1.ProbeAgent(options);
@@ -417814,6 +417814,12 @@ function reviewSampling(env, model) {
         (!Number.isFinite(temperature) || temperature < 0 || temperature > 2))
         throw new Error('VISOR_REVIEW_TEMPERATURE must be between 0 and 2');
     const options = temperature === undefined ? {} : { temperature };
+    const tier = env.VISOR_REVIEW_SERVICE_TIER?.trim();
+    if (tier && ['openai', 'fireworks'].includes(env['INPUT_REVIEW-PROFILE'])) {
+        if (tier !== 'priority' && tier !== 'auto' && tier !== 'default' && tier !== 'flex')
+            throw Error('Invalid VISOR_REVIEW_SERVICE_TIER');
+        options.serviceTier = tier;
+    }
     const effort = env.VISOR_REVIEW_THINKING_EFFORT?.trim();
     if (!effort)
         return options;
@@ -608513,6 +608519,7 @@ var init_ProbeAgent = __esm({
        * @param {number} [options.maxOutputTokens] - Maximum tokens for tool output before truncation (default: 20000, can also be set via PROBE_MAX_OUTPUT_TOKENS env var)
        * @param {number} [options.requestTimeout] - Timeout in ms for AI requests (default: 120000 or REQUEST_TIMEOUT env var). `0` disables the per-request deadline; the Codex startup handshake remains bounded.
        * @param {number} [options.maxOperationTimeout] - Maximum timeout in ms for the entire operation including all retries and fallbacks (default: 300000 or MAX_OPERATION_TIMEOUT env var). `0` disables the overall operation deadline.
+       * @param {string} [options.serviceTier] - Optional OpenAI or OpenAI-compatible chat service tier.
        * @param {string|number} [options.thinkingEffort] - Native thinking/reasoning effort level: 'low', 'medium', 'high', or a number (budget tokens). When set, passes provider-specific thinking options to the LLM via providerOptions.
        */
       constructor(options = {}) {
@@ -608563,6 +608570,10 @@ var init_ProbeAgent = __esm({
           throw new RangeError("temperature must be a finite number between 0 and 2");
         }
         this.thinkingEffort = options.thinkingEffort || null;
+        if (options.serviceTier !== void 0 && !["auto", "default", "priority", "flex"].includes(options.serviceTier)) {
+          throw new RangeError("Invalid serviceTier");
+        }
+        this.serviceTier = options.serviceTier;
         if (options.governedCodexProfile !== void 0) {
           if (options.provider !== "codex") throw new TypeError("governedCodexProfile requires provider codex");
           const profile = validateGovernedCodexProfile(options.governedCodexProfile);
@@ -612272,7 +612283,14 @@ Double-check your response based on the criteria above. If everything looks good
                   }
                 }
               }
-              const providerOpts = this._buildThinkingProviderOptions(maxResponseTokens, streamOptions.model?.provider);
+              const sdkProvider = streamOptions.model?.provider;
+              let providerOpts = this._buildThinkingProviderOptions(maxResponseTokens, sdkProvider);
+              const adapter = sdkProvider?.split(".")[0];
+              if (this.serviceTier && this.apiType === "openai" && ["openai", "openai-compatible"].includes(adapter)) {
+                providerOpts ??= {};
+                const field = adapter === "openai" ? "serviceTier" : "service_tier";
+                providerOpts[adapter] = { ...providerOpts[adapter], [field]: this.serviceTier };
+              }
               if (providerOpts) {
                 streamOptions.providerOptions = providerOpts;
               }
@@ -613141,6 +613159,7 @@ The iteration limit was reached before the task could be completed. A follow-up 
           searchDelegate: this.searchDelegate,
           maxResponseTokens: this.maxResponseTokens,
           thinkingEffort: this.thinkingEffort,
+          serviceTier: this.serviceTier,
           temperature: this.temperature,
           maxIterations: this.maxIterations,
           disableMermaidValidation: this.disableMermaidValidation,
