@@ -1,9 +1,4 @@
 import {
-  ConfigMerger,
-  config_merger_exports,
-  init_config_merger
-} from "./chunk-KWTCTEFT.mjs";
-import {
   GOVERNED_PROOF_INSPECT_PROVIDER_TYPE,
   PROOF_ADMITTED_CATALOG_PROVIDER_TYPE,
   PROOF_ADMITTED_RECEIPT_CLAIM,
@@ -23,6 +18,11 @@ import {
   init_claim_kernel,
   init_instance_plan
 } from "./chunk-IMDOAAE2.mjs";
+import {
+  ConfigMerger,
+  config_merger_exports,
+  init_config_merger
+} from "./chunk-KWTCTEFT.mjs";
 import {
   init_sandbox,
   validateJsSyntax
@@ -779,6 +779,13 @@ var init_config_schema = __esm({
             hooks: {
               $ref: "#/definitions/Record%3Cstring%2Cunknown%3E"
             },
+            plugins: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/PluginSource"
+              },
+              description: "Plugin sources are honored only in the trusted host configuration."
+            },
             version: {
               type: "string",
               description: "Configuration version"
@@ -1017,6 +1024,103 @@ var init_config_schema = __esm({
         "Record<string,unknown>": {
           type: "object",
           additionalProperties: {}
+        },
+        PluginSource: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string"
+            },
+            source: {
+              type: "string"
+            },
+            ref: {
+              type: "string"
+            },
+            path: {
+              type: "string"
+            },
+            inventory: {
+              type: "string"
+            },
+            refresh_interval: {
+              type: "string",
+              description: "Follow a trusted Git branch instead of pinning a digest, e.g. 5m."
+            },
+            cache_strategy: {
+              type: "string",
+              enum: ["background", "fresh", "cache-only"],
+              description: "On use, refresh expired entries asynchronously, require a remote check, or stay offline."
+            },
+            sha256: {
+              type: "string"
+            },
+            skills: {
+              type: "array",
+              items: {
+                type: "string"
+              },
+              description: "Automatic skills authorized for the assistant."
+            },
+            reviews: {
+              $ref: "#/definitions/Record%3Cstring%2Cstructure-src_types_config.ts-59619-59851-src_types_config.ts-59599-59855-src_types_config.ts-59529-59856-src_types_config.ts-58979-59858-src_types_config.ts-0-68997%3E",
+              description: "Explicit Slack review actions keyed by skill ID."
+            }
+          },
+          required: ["name", "source"],
+          additionalProperties: false,
+          description: "A trusted Git distribution or local directory containing skills.",
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        "Record<string,structure-src_types_config.ts-59619-59851-src_types_config.ts-59599-59855-src_types_config.ts-59529-59856-src_types_config.ts-58979-59858-src_types_config.ts-0-68997>": {
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            properties: {
+              organization: {
+                type: "string"
+              },
+              jira: {
+                type: "string"
+              },
+              endpoint: {
+                type: "string"
+              },
+              model: {
+                type: "string"
+              },
+              command: {
+                type: "string"
+              },
+              aliases: {
+                type: "array",
+                items: {
+                  type: "string"
+                }
+              },
+              confirm: {
+                type: "string"
+              },
+              instruction: {
+                type: "string"
+              },
+              serviceTier: {
+                type: "string"
+              }
+            },
+            required: [
+              "organization",
+              "jira",
+              "endpoint",
+              "model",
+              "command",
+              "confirm",
+              "instruction"
+            ],
+            additionalProperties: false
+          }
         },
         "Record<string,CustomToolDefinition>": {
           type: "object",
@@ -1984,7 +2088,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2000,7 +2104,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2018,6 +2122,15 @@ var init_config_schema = __esm({
             fetch_depth: {
               type: "number",
               description: "Number of commits to fetch (0 for full history, default: 1)"
+            },
+            refresh_interval: {
+              type: "string",
+              description: "Serve the cached branch and refresh it in the background, e.g. 5m."
+            },
+            cache_strategy: {
+              type: "string",
+              enum: ["background", "fresh", "cache-only"],
+              description: "On use, refresh expired entries asynchronously, require a remote check, or stay offline."
             },
             fetch_tags: {
               type: "boolean",
@@ -2900,7 +3013,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -2915,13 +3028,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>": {
+        "Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997>": {
           type: "object",
           additionalProperties: false
         },
@@ -5425,7 +5538,12 @@ ${errors}`);
 ${errors}`);
         }
         logger.info(`Registered workflow '${workflowId}' for standalone execution`);
-        const workflowSteps = workflowData.steps || {};
+        const workflowSteps = Object.fromEntries(
+          Object.entries(workflowData.steps || {}).map(([id, step]) => [
+            id,
+            { ...step, _workflowId: workflowId, _stepId: id }
+          ])
+        );
         const visorConfig = {
           version: "1.0",
           steps: workflowSteps,
@@ -6745,4 +6863,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-7H7LPEZA.mjs.map
+//# sourceMappingURL=chunk-ZRV36B4R.mjs.map

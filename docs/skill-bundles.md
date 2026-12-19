@@ -120,3 +120,106 @@ Set `"requireToolSuccess": true` on a host binding when a result will
 authorize a downstream action. If Probe reports a failed tool call in
 that skill session, Visor fails the check even if the model later returns
 valid JSON. Leave it unset for exploratory work where failures are recoverable.
+
+## Assistant plugins in YAML
+
+Point `VISOR_SKILL_POLICY` at the absolute path of your trusted Visor YAML
+before starting the runner. Only this file can grant plugins. Imports,
+workflow arguments and check-level environment values cannot change the
+source. Keep that file outside untrusted checkouts.
+
+Declare the source once at the top level. This example uses two plugins.
+
+```yaml
+plugins:
+  - name: engineering
+    source: https://github.com/example/team-skills.git
+    ref: dist
+    path: plugins/engineering
+    sha256: "<reviewed bundle digest>"
+    skills: [reuse-first]
+  - name: writing
+    source: ./local/writing
+    skills: [copy-edit]
+```
+
+A source can be an HTTPS or SSH Git URL, an absolute directory, a directory
+relative to the YAML file, or a local file URL. Point it at a folder with
+`skills/<name>/SKILL.md` or a distribution containing named plugin folders.
+Use `path` to select a subdirectory and optional `inventory` for a
+source-relative capability file.
+
+For Git, supply a full commit SHA in `ref` or pin a branch or tag with
+`sha256`. A digest selects an immutable cache entry. To update it, review
+and replace the digest. Local sources are rechecked when loaded. Private
+GitHub HTTPS fetches use a repository-scoped GitHub App token or an
+operator-provided GitHub token. SSH uses the host's agent and known hosts.
+Visor fetches only when needed and retries failed installs on the next use.
+
+To follow a trusted publishing branch, replace the digest with
+`refresh_interval: 5m` and set `ref` to the branch name. Only do this if
+the branch's publishers may update the assistant's instructions. The
+loader verifies the inventory and configured skills before publishing a
+new immutable bundle. Existing runs keep their digest. A commit or digest
+pin never advances automatically.
+
+The [Git cache strategies](providers/git-checkout.md#refresh-a-branch-on-use)
+also apply to branch plugins. The default background check runs on the
+first access after expiry. Set `cache_strategy: fresh` to wait for a check,
+or `cache_strategy: cache-only` to require a populated offline cache.
+
+Register the assistant skills with the normal intent router.
+
+```yaml
+skills:
+  - id: reuse
+    description: Find an existing helper for a proposed change.
+    plugin: engineering
+    skill: reuse-first
+  - id: proofread
+    description: Proofread a draft.
+    plugin: writing
+    skill: copy-edit
+```
+
+The router sees descriptions. Only selected, authorized automatic skills
+supply instructions. Configure dependencies and tools as usual. An
+explicit-only skill cannot be selected by the model.
+
+## Optional Slack review action
+
+For explicit Jira and GitHub reviews, put a review entry under its plugin.
+In the assistant registry, use the same ID and skill name and set
+`review: true`. The reviewer receives a named document lookup only.
+
+```yaml
+plugins:
+  - name: engineering
+    source: /opt/engineering
+    reviews:
+      acceptance:
+        organization: example
+        jira: https://example.atlassian.net
+        endpoint: https://api.example.org/v1
+        model: review-model
+        command: check ticket
+        aliases: [review change]
+        confirm: send review
+        instruction: Compare each acceptance criterion to its tests.
+```
+
+The host needs a Slack bot, authenticated GitHub CLI, `JIRA_EMAIL`,
+`JIRA_API_TOKEN` and `OPENAI_API_KEY`. Match `MODEL_NAME`, `OPENAI_API_URL`
+and `OPENAI_BASE_URL` to the configured model and endpoint. Disable fallback.
+
+Send `check ticket PROJECT-123` or
+`review change https://github.com/example/api/pull/42` in a private,
+internal Slack conversation. Include the ticket key before the URL when
+ambiguous. A URL limits publication to that PR. Append `draft only` to
+suppress the confirmation option.
+
+Only complete private PR reviews offer a one-time confirmation. The
+requester must reply with the exact command in the same thread within
+20 minutes. Visor rechecks the heads and posts only the previewed comment.
+Restarting invalidates pending drafts. Check the PR before retrying an
+interrupted write.

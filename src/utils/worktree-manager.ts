@@ -435,6 +435,8 @@ export class WorktreeManager {
       workflowId?: string;
       sessionId?: string;
       fetchDepth?: number;
+      refreshInterval?: string;
+      cacheStrategy?: 'background' | 'fresh' | 'cache-only';
       cloneTimeoutMs?: number;
       persistWorktree?: boolean;
     } = {}
@@ -454,6 +456,33 @@ export class WorktreeManager {
     // Validate ref to prevent command injection
     this.validateRef(ref);
 
+    // Version the managed path too. Publishing a new commit must never reset
+    // the files of a run that is still reading the previous snapshot.
+    let snapshot: { dir: string; commit: string } | undefined;
+    const tracking = options.cacheStrategy !== undefined || options.refreshInterval !== undefined;
+    if (options.cacheStrategy === 'cache-only' && /^[a-f0-9]{40}$/i.test(ref)) {
+      throw Error('cache-only requires a branch or HEAD');
+    }
+    if (tracking && !/^[a-f0-9]{40}$/i.test(ref)) {
+      if (options.workingDirectory) throw Error('Background refresh needs a managed worktree');
+      const { gitSnapshot } = require('@probelabs/probe');
+      if (typeof gitSnapshot !== 'function') throw Error('Upgrade Probe to use Git refresh');
+      snapshot = await gitSnapshot({
+        cache: path.join(this.getReposDir(), 'snapshots'),
+        source: repoUrl,
+        ref,
+        refreshInterval: options.refreshInterval,
+        cacheStrategy: options.cacheStrategy,
+        depth: options.fetchDepth,
+        timeout: options.cloneTimeoutMs,
+        environment: () => WorktreeManager.getStableEnv(),
+        onError: () =>
+          logger.warn(
+            'Git refresh failed for ' + this.redactUrl(repoUrl) + '. Keeping the last checkout.'
+          ),
+      });
+    }
+
     let worktreePath = options.workingDirectory || '';
 
     // Validate path if user-provided
@@ -466,7 +495,7 @@ export class WorktreeManager {
     const worktreeId = this.generateWorktreeIdForDirectory(
       repository,
       ref,
-      options.sessionId,
+      snapshot ? JSON.stringify([options.sessionId, snapshot.commit]) : options.sessionId,
       options.workingDirectory ? worktreePath : undefined
     );
     if (!options.workingDirectory) {
@@ -489,13 +518,15 @@ export class WorktreeManager {
     }
 
     // Get or create bare repository
-    const bareRepoPath = await this.getOrCreateBareRepo(
-      repository,
-      repoUrl,
-      options.token,
-      options.fetchDepth,
-      options.cloneTimeoutMs
-    );
+    const bareRepoPath =
+      snapshot?.dir ??
+      (await this.getOrCreateBareRepo(
+        repository,
+        repoUrl,
+        options.token,
+        options.fetchDepth,
+        options.cloneTimeoutMs
+      ));
 
     if (explicitMetadata) {
       await this.assertExplicitWorktreeGitOwnership(worktreePath, bareRepoPath);
@@ -527,8 +558,7 @@ export class WorktreeManager {
                 options.fetchDepth,
                 options.cloneTimeoutMs
               ));
-            const fetched = await this.fetchRef(bareRepoPath, ref);
-            if (fetched) {
+            if (!snapshot && (await this.fetchRef(bareRepoPath, ref))) {
               const latestCommit = await this.getCommitShaForRef(bareRepoPath, ref);
               if (latestCommit && latestCommit !== metadata.commit) {
                 logger.info(
@@ -690,8 +720,7 @@ export class WorktreeManager {
     // We use the commit (detached HEAD) instead of the branch name so we
     // can have multiple worktrees for the same branch without git refusing
     // with "branch X is already checked out".
-    const fetched = await this.fetchRef(bareRepoPath, ref);
-    if (!fetched) {
+    if (!snapshot && !(await this.fetchRef(bareRepoPath, ref))) {
       const commonBranches = ['main', 'master', 'develop', 'dev'];
       if (commonBranches.includes(ref)) {
         logger.warn(
@@ -702,7 +731,7 @@ export class WorktreeManager {
         logger.warn(`Using cached ref ${ref}; fetch failed (non-default branch, proceeding)`);
       }
     }
-    const commit = await this.getCommitShaForRef(bareRepoPath, ref);
+    const commit = snapshot?.commit ?? (await this.getCommitShaForRef(bareRepoPath, ref));
 
     // Prune stale worktree entries before creating a new one.
     // This handles the case where a worktree directory was manually deleted

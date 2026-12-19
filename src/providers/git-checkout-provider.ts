@@ -208,6 +208,8 @@ export class GitCheckoutProvider extends CheckProvider {
           workflowId: (context as any)?.workflowId,
           sessionId: (context as any)?.sessionId || (context as any)?._parentContext?.sessionId,
           fetchDepth: checkoutConfig.fetch_depth,
+          refreshInterval: checkoutConfig.refresh_interval,
+          cacheStrategy: checkoutConfig.cache_strategy,
           cloneTimeoutMs: checkoutConfig.clone_timeout_ms,
           persistWorktree: checkoutConfig.persist_worktree,
         }
@@ -346,6 +348,8 @@ export class GitCheckoutProvider extends CheckProvider {
       'repository',
       'token',
       'fetch_depth',
+      'refresh_interval',
+      'cache_strategy',
       'fetch_tags',
       'submodules',
       'working_directory',

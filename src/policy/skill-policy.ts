@@ -1,6 +1,5 @@
-import { hostSkillPolicy } from './skill-host';
+import { hostSkillPolicy, installPlugin, readSkillPolicy } from './skill-host';
 import { isAbsolute } from 'node:path';
-import { readFile } from 'node:fs/promises';
 import type { AIReviewConfig } from '../ai-review-service';
 
 export interface SkillBundle {
@@ -48,11 +47,15 @@ export async function resolveSkillGrant(
   ) {
     throw new Error('Expected a named check and literal skill');
   }
-  const { root, sha256, bindings } = JSON.parse(await readFile(policyPath, 'utf8'));
-  if (typeof root !== 'string' || !isAbsolute(root) || !/^[a-f0-9]{64}$/.test(sha256)) {
-    throw new Error('Invalid skill bundle pin');
-  }
-  const binding = bindings && Object.hasOwn(bindings, check) && bindings[check];
+  const policy = await readSkillPolicy(policyPath);
+  const { bindings, plugins, reviews } = policy;
+  let binding = bindings && Object.hasOwn(bindings, check) && bindings[check];
+  const review = reviews.get(check);
+  const selected = selection.plugins?.[0];
+  const nameHint = review?.plugin ?? (typeof selected === 'string' ? selected : selected?.name);
+  const source = plugins.find(p => p.name === nameHint);
+  if (review) binding = { skill: review.skill, tools: ['readDocument'], requireToolSuccess: true };
+  else if (check === 'assistant' && source) binding = { catalog: source.skills ?? [] };
   const catalogue = binding?.catalog !== undefined;
   const name = binding?.skill ?? check;
   if (
@@ -74,6 +77,15 @@ export async function resolveSkillGrant(
   let allow = catalogue
     ? names(binding.catalog, 'catalogue')
     : [...new Set([name, ...names(binding.dependencies ?? [], 'skill dependencies')])];
+  const { root, sha256 } = source ? await installPlugin(source, policyPath) : policy;
+  if (
+    typeof root !== 'string' ||
+    !isAbsolute(root) ||
+    typeof sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(sha256)
+  ) {
+    throw new Error('Invalid skill bundle pin');
+  }
   if (selecting) {
     // Resolve against the verified index before capability evaluation. Only pass
     // the resulting finite list to the agent, never an unresolved plugin pattern.

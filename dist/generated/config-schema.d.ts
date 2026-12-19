@@ -9,6 +9,13 @@ export declare const configSchema: {
                 readonly hooks: {
                     readonly $ref: "#/definitions/Record%3Cstring%2Cunknown%3E";
                 };
+                readonly plugins: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly $ref: "#/definitions/PluginSource";
+                    };
+                    readonly description: "Plugin sources are honored only in the trusted host configuration.";
+                };
                 readonly version: {
                     readonly type: "string";
                     readonly description: "Configuration version";
@@ -235,6 +242,95 @@ export declare const configSchema: {
         readonly 'Record<string,unknown>': {
             readonly type: "object";
             readonly additionalProperties: {};
+        };
+        readonly PluginSource: {
+            readonly type: "object";
+            readonly properties: {
+                readonly name: {
+                    readonly type: "string";
+                };
+                readonly source: {
+                    readonly type: "string";
+                };
+                readonly ref: {
+                    readonly type: "string";
+                };
+                readonly path: {
+                    readonly type: "string";
+                };
+                readonly inventory: {
+                    readonly type: "string";
+                };
+                readonly refresh_interval: {
+                    readonly type: "string";
+                    readonly description: "Follow a trusted Git branch instead of pinning a digest, e.g. 5m.";
+                };
+                readonly cache_strategy: {
+                    readonly type: "string";
+                    readonly enum: readonly ["background", "fresh", "cache-only"];
+                    readonly description: "On use, refresh expired entries asynchronously, require a remote check, or stay offline.";
+                };
+                readonly sha256: {
+                    readonly type: "string";
+                };
+                readonly skills: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                    };
+                    readonly description: "Automatic skills authorized for the assistant.";
+                };
+                readonly reviews: {
+                    readonly $ref: "#/definitions/Record%3Cstring%2Cstructure-src_types_config.ts-59619-59851-src_types_config.ts-59599-59855-src_types_config.ts-59529-59856-src_types_config.ts-58979-59858-src_types_config.ts-0-68997%3E";
+                    readonly description: "Explicit Slack review actions keyed by skill ID.";
+                };
+            };
+            readonly required: readonly ["name", "source"];
+            readonly additionalProperties: false;
+            readonly description: "A trusted Git distribution or local directory containing skills.";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly 'Record<string,structure-src_types_config.ts-59619-59851-src_types_config.ts-59599-59855-src_types_config.ts-59529-59856-src_types_config.ts-58979-59858-src_types_config.ts-0-68997>': {
+            readonly type: "object";
+            readonly additionalProperties: {
+                readonly type: "object";
+                readonly properties: {
+                    readonly organization: {
+                        readonly type: "string";
+                    };
+                    readonly jira: {
+                        readonly type: "string";
+                    };
+                    readonly endpoint: {
+                        readonly type: "string";
+                    };
+                    readonly model: {
+                        readonly type: "string";
+                    };
+                    readonly command: {
+                        readonly type: "string";
+                    };
+                    readonly aliases: {
+                        readonly type: "array";
+                        readonly items: {
+                            readonly type: "string";
+                        };
+                    };
+                    readonly confirm: {
+                        readonly type: "string";
+                    };
+                    readonly instruction: {
+                        readonly type: "string";
+                    };
+                    readonly serviceTier: {
+                        readonly type: "string";
+                    };
+                };
+                readonly required: readonly ["organization", "jira", "endpoint", "model", "command", "confirm", "instruction"];
+                readonly additionalProperties: false;
+            };
         };
         readonly 'Record<string,CustomToolDefinition>': {
             readonly type: "object";
@@ -1159,7 +1255,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1175,7 +1271,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1193,6 +1289,15 @@ export declare const configSchema: {
                 readonly fetch_depth: {
                     readonly type: "number";
                     readonly description: "Number of commits to fetch (0 for full history, default: 1)";
+                };
+                readonly refresh_interval: {
+                    readonly type: "string";
+                    readonly description: "Serve the cached branch and refresh it in the background, e.g. 5m.";
+                };
+                readonly cache_strategy: {
+                    readonly type: "string";
+                    readonly enum: readonly ["background", "fresh", "cache-only"];
+                    readonly description: "On use, refresh expired entries asynchronously, require a remote check, or stay offline.";
                 };
                 readonly fetch_tags: {
                     readonly type: "boolean";
@@ -2023,7 +2128,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2038,13 +2143,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>': {
+        readonly 'Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

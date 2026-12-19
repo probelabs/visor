@@ -48,6 +48,55 @@ describe('WorktreeManager local sources and persistence', () => {
     fs.rmSync(basePath, { recursive: true, force: true });
   });
 
+  it('isolates published snapshots without fetching or rewriting the previous worktree', async () => {
+    const source = createCommittedRepository();
+    const dir = path.join(basePath, 'test.git');
+    const gitSnapshot = jest.fn();
+    jest.doMock('@probelabs/probe', () => ({ gitSnapshot }));
+    const checkout = () =>
+      manager.createWorktree(source.root, source.root, 'HEAD', {
+        refreshInterval: '5m',
+        cacheStrategy: 'background',
+        sessionId: 'one',
+        clean: true,
+      });
+    try {
+      fs.writeFileSync(path.join(source.root, 'proof-baseline.txt'), 'new revision');
+      execFileSync('git', ['-C', source.root, 'commit', '--no-gpg-sign', '-qam', 'next']);
+      const next = execFileSync('git', ['-C', source.root, 'rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+      }).trim();
+      execFileSync('git', ['clone', '-q', '--bare', source.root, dir]);
+      const legacy = jest.spyOn(manager, 'getOrCreateBareRepo');
+      const fetch = jest.spyOn(manager as any, 'fetchRef');
+      gitSnapshot.mockResolvedValue({ dir, commit: source.commit });
+      const first = await checkout();
+      expect((await checkout()).path).toBe(first.path);
+      gitSnapshot.mockResolvedValue({ dir, commit: next });
+      const second = await checkout();
+      expect(gitSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refreshInterval: '5m',
+          cacheStrategy: 'background',
+          ref: 'HEAD',
+        })
+      );
+      expect(legacy).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(second.path).not.toBe(first.path);
+      expect(fs.readFileSync(path.join(first.path, 'proof-baseline.txt'), 'utf8')).toBe(
+        'native baseline\n'
+      );
+      expect(fs.readFileSync(path.join(second.path, 'proof-baseline.txt'), 'utf8')).toBe(
+        'new revision'
+      );
+    } finally {
+      jest.restoreAllMocks();
+      jest.dontMock('@probelabs/probe');
+      source.cleanup();
+    }
+  });
+
   it('checks out a committed absolute or file URL source without a network remote', async () => {
     const source = createCommittedRepository();
     try {
