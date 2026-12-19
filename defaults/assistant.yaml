@@ -483,19 +483,20 @@ steps:
         log("⚠️ Unknown intent default_skills detected:", JSON.stringify(unknownDefaultSkills));
       }
 
-      // Expand selected skills to include their dependencies using array
-      const activatedSkillsArr = Array.isArray(rawSelectedSkills) ? rawSelectedSkills.slice() : [];
-      for (let i = 0; i < defaultSkillsForIntent.length; i++) {
+      // A user command selects its own dependencies. Router suggestions must
+      // not silently add other capabilities to the command.
+      const command = skillConfigs.find(s => s.plugin && (s.skill || s.id) === requestedSkill);
+      const activatedSkillsArr = command ? [command.id] : (Array.isArray(rawSelectedSkills) ? rawSelectedSkills.slice() : []);
+      for (let i = 0; !command && i < defaultSkillsForIntent.length; i++) {
         const skillId = defaultSkillsForIntent[i];
         if (activatedSkillsArr.indexOf(skillId) === -1) {
           activatedSkillsArr.push(skillId);
         }
       }
-      // Add always-on skills and explicit user commands
+      // Add always-on skills
       for (let i = 0; i < skillConfigs.length; i++) {
         const skill = skillConfigs[i];
-        const invoked = skill.plugin && (skill.skill || skill.id) === requestedSkill;
-        if ((skill.always === true || invoked) && skill.id && activatedSkillsArr.indexOf(skill.id) === -1) {
+        if (skill.always === true && skill.id && activatedSkillsArr.indexOf(skill.id) === -1) {
           activatedSkillsArr.push(skill.id);
         }
       }

@@ -64,9 +64,54 @@ describe('assistant skill activation', () => {
   it('only accepts a command at the start of the current user message', () => {
     const command = (text: string) => requestedSkill({ role: 'user', text });
     expect(command('<@U123> /my-skill item')).toBe('my-skill');
+    expect(command('publish my notes')).toBeUndefined();
+    expect(command('/publish my notes')).toBe('publish');
     expect(command('my-skill item')).toBe('my-skill');
     expect(command('please quote /my-skill')).not.toBe('my-skill');
     expect(command('/my-skill-extra')).not.toBe('my-skill');
     expect(requestedSkill({ role: 'assistant', text: '/my-skill' })).toBeUndefined();
   });
+});
+
+it('uses declared dependencies instead of inferred tools for a user command', async () => {
+  jest.doMock('../../src/policy/assistant-skills', () => ({
+    ...jest.requireActual('../../src/policy/assistant-skills'),
+    readAssistantSkill: jest.fn().mockResolvedValue('instructions'),
+  }));
+  const { ScriptCheckProvider } = await import('../../src/providers/script-check-provider');
+  const { readFileSync } = await import('node:fs');
+  const { load } = await import('js-yaml');
+  const workflow = load(
+    readFileSync(join(__dirname, '../../defaults/assistant.yaml'), 'utf8')
+  ) as any;
+  try {
+    const provider = new ScriptCheckProvider();
+    const result = await provider.execute(
+      { files: [] } as any,
+      {
+        ...workflow.steps['build-config'],
+        _workflowId: 'assistant',
+        _stepId: 'build-config',
+        eventContext: { conversation: { current: { role: 'user', text: '/inspect item' } } },
+        workflowInputs: {
+          intents: [{ id: 'chat', default_skills: ['write'] }],
+          skills: [
+            { id: 'inspect', plugin: 'example', requires: ['read'] },
+            { id: 'read' },
+            { id: 'write', tools: { bash: {} } },
+          ],
+        },
+      },
+      new Map([
+        ['route-intent', { issues: [], output: { intent: 'chat', skills: ['write'] } } as any],
+      ])
+    );
+    expect(result.output).toMatchObject({
+      activated_skills: ['inspect', 'read'],
+      knowledge_content: expect.stringContaining('instructions'),
+      bash_enabled: false,
+    });
+  } finally {
+    jest.dontMock('../../src/policy/assistant-skills');
+  }
 });
