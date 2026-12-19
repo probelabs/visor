@@ -120,3 +120,71 @@ Set `"requireToolSuccess": true` on a host binding when a result will
 authorize a downstream action. If Probe reports a failed tool call in
 that skill session, Visor fails the check even if the model later returns
 valid JSON. Leave it unset for exploratory work where failures are recoverable.
+
+## Assistant skills
+
+Add the skill name to the operator policy under `bindings.assistant.catalog`.
+Then register its description with the standard assistant workflow.
+
+```yaml
+skills:
+  - id: reuse
+    description: Find existing helpers that solve a proposed change.
+    plugin: engineering
+    skill: reuse-first
+```
+
+The intent router receives the ID, description and dependency names. The
+response step receives verified instructions for activated entries only.
+Omit `plugin` for a standalone skill. An imported skill grants no tools
+by itself. Use the assistant's normal `requires` and `tools` declarations.
+An explicit-only entry cannot be selected from the automatic catalogue.
+
+## Optional Slack review action
+
+Use this only for an explicit review skill with Jira and GitHub evidence.
+Set `review: true` on a registry entry with ID `acceptance`, plugin
+`engineering` and skill `acceptance`. Configure these policy sections
+alongside the usual root and digest.
+
+```json
+{
+  "bindings": {
+    "acceptance": { "skill": "acceptance", "tools": ["readDocument"] }
+  },
+  "reviews": {
+    "acceptance": {
+      "plugin": "engineering",
+      "skill": "acceptance",
+      "organization": "example",
+      "jira": "https://example.atlassian.net",
+      "endpoint": "https://api.example.org/v1",
+      "model": "review-model",
+      "command": "check ticket",
+      "aliases": ["review change"],
+      "confirm": "send review",
+      "instruction": "Compare each acceptance criterion to its tests."
+    }
+  }
+}
+```
+
+The runner needs a Slack bot, authenticated GitHub CLI, `JIRA_EMAIL`,
+`JIRA_API_TOKEN` and `OPENAI_API_KEY`. Pin `MODEL_NAME`, `OPENAI_API_URL`
+and `OPENAI_BASE_URL` to the configured model and endpoint and disable
+fallback. Use a trusted host. The reviewer only receives evidence and a
+read-only document tool. It cannot execute PR code or call service APIs.
+
+An internal user can send `check ticket PROJECT-123` or
+`review change https://github.com/example/api/pull/42` in a DM or private
+internal Slack channel. An explicit request is required. Classification
+alone offers guidance. If the ticket cannot be inferred from the PR,
+include the key before the URL. A URL limits the comment to that PR.
+Append `draft only` to suppress the confirmation option.
+
+Only a complete review of open private PRs can offer a confirmation code.
+The same user must reply with the exact command in the same thread within
+20 minutes. Visor checks the Slack event and PR heads, claims the draft
+once, then submits the previewed comment. It never approves or blocks.
+Use a single process for confirmations. Restarting invalidates pending
+drafts. Inspect the PR before retrying an interrupted post.

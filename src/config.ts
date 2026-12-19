@@ -537,7 +537,13 @@ export class ConfigManager {
 
     // For standalone workflow testing, use the workflow's steps as checks
     // This allows the test runner to execute the workflow steps directly
-    const workflowSteps = workflowData.steps || {};
+    // Standalone tests need the same step identity as nested workflows.
+    const workflowSteps = Object.fromEntries(
+      Object.entries(workflowData.steps || {}).map(([id, step]) => [
+        id,
+        { ...(step as Record<string, unknown>), _workflowId: workflowId, _stepId: id },
+      ])
+    ) as NonNullable<VisorConfig['checks']>;
 
     // Create a config that includes the workflow steps as checks,
     // plus the tests section and workflow metadata for output computation

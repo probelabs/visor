@@ -1,3 +1,5 @@
+import { selectReview, runReview } from '../assistant/review';
+import { readAssistantSkill } from '../policy/assistant-skills';
 import { CheckProvider, CheckProviderConfig, ExecutionContext } from './check-provider.interface';
 import { PRInfo } from '../pr-analyzer';
 import { ReviewSummary } from '../reviewer';
@@ -146,6 +148,34 @@ export class ScriptCheckProvider extends CheckProvider {
     try {
       // Collect all async function names (builtins + user tools)
       const asyncFunctionNames = new Set(builtinAsyncNames);
+      const event = (config as any).eventContext ?? (prInfo as any).eventContext;
+      const conversation =
+        event?.slack?.conversation ?? event?.conversation ?? (_sessionInfo as any)?.conversation;
+      if (
+        (config as any)._workflowId === 'assistant' &&
+        (config as any)._stepId === 'build-config'
+      ) {
+        (ctx as any).readAssistantSkill = (name: string, plugin?: string) =>
+          readAssistantSkill(name, plugin);
+        asyncFunctionNames.add('readAssistantSkill');
+        (ctx as any).selectReview = (skills: any[], selected: string[], text: string) =>
+          conversation?.transport === 'slack' && conversation.current?.role === 'user'
+            ? selectReview(skills, selected, conversation.current.text ?? text)
+            : null;
+        asyncFunctionNames.add('selectReview');
+      }
+      if ((config as any)._workflowId === 'assistant' && (config as any)._stepId === 'review') {
+        (ctx as any).runReview = async (id: string) => {
+          try {
+            return { text: await runReview(id, conversation) };
+          } catch {
+            return {
+              text: 'Review unavailable. Check service access and the skill configuration.',
+            };
+          }
+        };
+        asyncFunctionNames.add('runReview');
+      }
 
       if (hasTools) {
         // Resolve user-configured tools
