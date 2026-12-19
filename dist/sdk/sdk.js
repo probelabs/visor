@@ -71001,7 +71001,9 @@ ${snippet}`
 // src/policy/assistant-skills.ts
 function requestedSkill(current) {
   if (current?.role !== "user" || typeof current.text !== "string") return;
-  return current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?\/?([a-z0-9_-]+)(?=\s|$)/i)?.[1].toLowerCase();
+  const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+)(?=\s|$)/i);
+  if (!match || !match[1] && !/[-_]/.test(match[2])) return;
+  return match[2].toLowerCase();
 }
 async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
   const { ProbeAgent: ProbeAgent3 } = require("@probelabs/probe");

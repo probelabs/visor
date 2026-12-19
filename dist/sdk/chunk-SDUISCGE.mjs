@@ -5589,7 +5589,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-PPALHHDT.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-S4CU5QQB.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17201,7 +17201,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-CHDRASAD.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-GF2RRCT4.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17369,7 +17369,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-CHDRASAD.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-GF2RRCT4.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17427,7 +17427,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-D5CN2B37.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-SGFBDZSL.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -46375,7 +46375,9 @@ ${snippet}`
 // src/policy/assistant-skills.ts
 function requestedSkill(current) {
   if (current?.role !== "user" || typeof current.text !== "string") return;
-  return current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?\/?([a-z0-9_-]+)(?=\s|$)/i)?.[1].toLowerCase();
+  const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+)(?=\s|$)/i);
+  if (!match || !match[1] && !/[-_]/.test(match[2])) return;
+  return match[2].toLowerCase();
 }
 async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
   const { ProbeAgent: ProbeAgent2 } = __require("@probelabs/probe");
@@ -46682,8 +46684,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-25Y2DEEP.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-D5CN2B37.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-5X5Z3FDD.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-SGFBDZSL.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51172,4 +51174,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-MNJG2VCS.mjs.map
+//# sourceMappingURL=chunk-SDUISCGE.mjs.map
