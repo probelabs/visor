@@ -22,6 +22,7 @@ export class DefaultPolicyEngine implements PolicyEngine {
   async evaluateCapabilities(
     _checkId: string,
     _capabilities: {
+      skill?: { name: string; catalogue: boolean; digest: string; dependencies: string[] };
       allowEdit?: boolean;
       allowBash?: boolean;
       allowedTools?: string[];

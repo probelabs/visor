@@ -44,6 +44,7 @@ export interface PolicyEngine {
   evaluateCapabilities(
     checkId: string,
     capabilities: {
+      skill?: { name: string; catalogue: boolean; digest: string; dependencies: string[] };
       allowEdit?: boolean;
       allowBash?: boolean;
       allowedTools?: string[];

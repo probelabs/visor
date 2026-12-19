@@ -1,6 +1,7 @@
 import { CheckProvider, CheckProviderConfig } from './check-provider.interface';
 import { PRInfo } from '../pr-analyzer';
 import { ReviewSummary } from '../reviewer';
+import { resolveSkillGrant, applySkillCeiling, narrowSkillTools } from '../policy/skill-policy';
 import { AIReviewService, AIReviewConfig } from '../ai-review-service';
 import { EnvironmentResolver } from '../utils/env-resolver';
 import { IssueFilter } from '../issue-filter';
@@ -1578,27 +1579,78 @@ export class AICheckProvider extends CheckProvider {
       aiConfig.concurrencyLimiter = sharedLimiter;
     }
 
+    const { skill, skills, plugins } = config.ai ?? {};
+    const skillGrant =
+      skill === undefined && skills === undefined && plugins === undefined
+        ? undefined
+        : await resolveSkillGrant(exactStepName, skill, undefined, { skills, plugins });
+    let skillTools: string[] = [];
+    if (skillGrant) {
+      if (
+        aiConfig.codexExecutionProfile ||
+        governedCodexTransport ||
+        aiConfig.provider === 'codex' ||
+        aiConfig.provider === 'claude-code' ||
+        sessionInfo?.reuseSession ||
+        sessionInfo?.parentSessionId ||
+        (config as any).reuse_ai_session ||
+        (config as any).ai_extra_allowed_folders_js ||
+        (config as any).ai_mcp_servers_js ||
+        (config as any).ai_custom_tools_js ||
+        (config as any).ai_bash_config_js
+      ) {
+        throw new Error(
+          'A skill requires a fresh native Probe session, fixed workspace and static tool definitions'
+        );
+      }
+      aiConfig.skillBundle = skillGrant.bundle;
+      aiConfig.requireSkillToolSuccess = skillGrant.requireToolSuccess;
+      skillTools = narrowSkillTools(skillGrant.tools, aiConfig.allowedTools);
+      aiConfig.allowedTools = skillTools;
+    }
+
     // Policy engine: capability enforcement
     const policyEngine = (sessionInfo as any)?._parentContext?.policyEngine;
     if (policyEngine) {
       try {
         const checkName = (config as any).checkName || 'unknown';
         const decision = await policyEngine.evaluateCapabilities(checkName, {
+          ...(skillGrant
+            ? {
+                skill: {
+                  name: skillGrant.name,
+                  catalogue: !skillGrant.bundle.activate,
+                  digest: skillGrant.bundle.sha256,
+                  dependencies: skillGrant.bundle.allow.filter(
+                    n => n !== skillGrant.bundle.activate
+                  ),
+                },
+              }
+            : {}),
           allowEdit: aiConfig.allowEdit,
           allowBash: aiConfig.allowBash,
           allowedTools: aiConfig.allowedTools,
         });
+        if (skillGrant && decision.allowed !== true) {
+          throw new Error('Skill denied by capability policy');
+        }
         if (decision.capabilities) {
           if (decision.capabilities.allowEdit === false) aiConfig.allowEdit = false;
-          if (decision.capabilities.allowBash === false) aiConfig.allowBash = false;
+          if (decision.capabilities.allowBash === false) {
+            aiConfig.allowBash = false;
+            if (skillGrant) skillTools = skillTools.filter(name => name !== 'bash');
+          }
           if (decision.capabilities.allowedTools) {
-            aiConfig.allowedTools = AICheckProvider.intersectAllowedTools(
-              aiConfig.allowedTools,
-              decision.capabilities.allowedTools
-            );
+            aiConfig.allowedTools = skillGrant
+              ? narrowSkillTools(skillTools, decision.capabilities.allowedTools)
+              : AICheckProvider.intersectAllowedTools(
+                  aiConfig.allowedTools,
+                  decision.capabilities.allowedTools
+                );
           }
         }
       } catch (err) {
+        if (skillGrant) throw err;
         // Policy evaluation failed — continue without filtering
         try {
           const { logger } = require('../logger');
@@ -1630,6 +1682,8 @@ export class AICheckProvider extends CheckProvider {
       );
     }
 
+    // Resolve the ceiling once, before any dynamic selection.
+    const skillCeiling = skillGrant ? narrowSkillTools(skillTools, aiConfig.allowedTools) : [];
     // Setup MCP tools from multiple configuration levels
     const mcpServers: Record<string, import('../types/config').McpServerConfig> = {};
 
@@ -1649,6 +1703,10 @@ export class AICheckProvider extends CheckProvider {
     // 3. Add ai.mcpServers (overrides everything)
     if (config.ai?.mcpServers) {
       Object.assign(mcpServers, config.ai.mcpServers);
+    }
+
+    if (skillGrant && !skillCeiling.some(tool => tool.startsWith('mcp__'))) {
+      for (const server of Object.keys(mcpServers)) delete mcpServers[server];
     }
 
     // 4. Evaluate ai_mcp_servers_js for dynamic MCP server selection (overrides all static configs)
@@ -2321,6 +2379,7 @@ export class AICheckProvider extends CheckProvider {
           );
         }
       } catch (error) {
+        if (skillGrant) throw error;
         logger.error(
           `[AICheckProvider] Failed to evaluate ai_allowed_tools_js: ${error instanceof Error ? error.message : 'Unknown error'}`
         );
@@ -2359,6 +2418,7 @@ export class AICheckProvider extends CheckProvider {
       }
     }
 
+    if (skillGrant) applySkillCeiling(aiConfig, skillCeiling);
     // Build template context for state capture
     const templateContext = {
       pr: {
@@ -3221,6 +3281,9 @@ export class AICheckProvider extends CheckProvider {
       'ai.retry',
       'ai.fallback',
       'ai.allowEdit',
+      'ai.skill',
+      'ai.skills',
+      'ai.plugins',
       'ai.allowedTools',
       'ai.disableTools',
       'ai.allowBash',

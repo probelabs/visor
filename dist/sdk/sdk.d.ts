@@ -581,6 +581,15 @@ interface BashConfig {
  * AI provider configuration
  */
 interface AIProviderConfig {
+    /** Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY. */
+    skill?: string;
+    /** Discover these automatic skills within the host grant, including standalone skills. */
+    skills?: string[];
+    /** Discover authorized plugin skills, optionally selecting a subset by name. */
+    plugins?: Array<string | {
+        name: string;
+        skills: string[];
+    }>;
     /** AI provider to use */
     provider?: 'google' | 'anthropic' | 'openai' | 'bedrock' | 'mock';
     /** Model name to use */

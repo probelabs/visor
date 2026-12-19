@@ -1264,7 +1264,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-18762-35235-src_types_config.ts-0-67392%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1281,7 +1281,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-18762-35235-src_types_config.ts-0-67392%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1490,6 +1490,45 @@ export const configSchema = {
     AIProviderConfig: {
       type: 'object',
       properties: {
+        skill: {
+          type: 'string',
+          description: 'Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY.',
+        },
+        skills: {
+          type: 'array',
+          items: {
+            type: 'string',
+          },
+          description:
+            'Discover these automatic skills within the host grant, including standalone skills.',
+        },
+        plugins: {
+          type: 'array',
+          items: {
+            anyOf: [
+              {
+                type: 'string',
+              },
+              {
+                type: 'object',
+                properties: {
+                  name: {
+                    type: 'string',
+                  },
+                  skills: {
+                    type: 'array',
+                    items: {
+                      type: 'string',
+                    },
+                  },
+                },
+                required: ['name', 'skills'],
+                additionalProperties: false,
+              },
+            ],
+          },
+          description: 'Discover authorized plugin skills, optionally selecting a subset by name.',
+        },
         provider: {
           type: 'string',
           enum: ['google', 'anthropic', 'openai', 'bedrock', 'mock'],
@@ -2164,7 +2203,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-18762-35235-src_types_config.ts-0-67392%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2179,14 +2218,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-18762-35235-src_types_config.ts-0-67392>>':
+    'Record<string,Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-18762-35235-src_types_config.ts-0-67392%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-18762-35235-src_types_config.ts-0-67392>': {
+    'Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>': {
       type: 'object',
       additionalProperties: false,
     },
