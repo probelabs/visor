@@ -371,13 +371,27 @@ export async function runReview(id: string, event: any) {
   } catch {
     return 'Please request the review in a private Slack conversation as a workspace member.';
   }
+  const grant = await resolveSkillGrant(id, host.skill);
+  if (!req.code) {
+    // Only the review is unavailable on a cold cache. Do not fetch any
+    // private evidence while the operator is installing a new policy pin.
+    try {
+      const { ProbeAgent } = require('@probelabs/probe');
+      if (!ProbeAgent.readAutomaticSkill || !grant.tools.includes('readDocument')) throw Error();
+      await ProbeAgent.resolveSkillCatalog({
+        ...grant.bundle,
+        activate: host.plugin + ':' + host.skill,
+      });
+    } catch {
+      return 'The pinned review skill is not ready. Please retry after the next plugin sync.';
+    }
+  }
   const token = (
     await promisify(execFile)('gh', ['auth', 'token'], { timeout: 15000 })
   ).stdout.trim();
   const gh: Github = (path, diff, body) =>
     request('https://api.github.com/' + path, 'Bearer ' + token, signal, diff, body);
   if (req.code) return confirmReview(req.code, owner + '/' + id, gh);
-  const grant = await resolveSkillGrant(id, host.skill);
   let key = req.key;
   if (!key && req.url) {
     const path = req.url.slice('https://github.com/'.length).replace(/\/pull\/(\d+)$/, '/pulls/$1');
