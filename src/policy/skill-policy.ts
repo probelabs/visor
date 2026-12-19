@@ -48,14 +48,11 @@ export async function resolveSkillGrant(
     throw new Error('Expected a named check and literal skill');
   }
   const policy = await readSkillPolicy(policyPath);
-  const { bindings, plugins, reviews } = policy;
-  let binding = bindings && Object.hasOwn(bindings, check) && bindings[check];
-  const review = reviews.get(check);
+  const { bindings, plugins } = policy;
+  const binding = bindings && Object.hasOwn(bindings, check) && bindings[check];
   const selected = selection.plugins?.[0];
-  const nameHint = review?.plugin ?? (typeof selected === 'string' ? selected : selected?.name);
+  const nameHint = typeof selected === 'string' ? selected : selected?.name;
   const source = plugins.find(p => p.name === nameHint);
-  if (review) binding = { skill: review.skill, tools: ['readDocument'], requireToolSuccess: true };
-  else if (check === 'assistant' && source) binding = { catalog: source.skills ?? [] };
   const catalogue = binding?.catalog !== undefined;
   const name = binding?.skill ?? check;
   if (
