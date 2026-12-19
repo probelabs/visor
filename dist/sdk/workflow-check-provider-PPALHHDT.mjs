@@ -1,7 +1,7 @@
 import {
-  CheckProviderRegistry,
-  init_check_provider_registry
-} from "./chunk-KM6GZK3M.mjs";
+  WorkflowCheckProvider,
+  init_workflow_check_provider
+} from "./chunk-MNJG2VCS.mjs";
 import "./chunk-H2ZWNJJO.mjs";
 import "./chunk-VPPBOKBQ.mjs";
 import "./chunk-SJHBRMHX.mjs";
@@ -16,7 +16,7 @@ import "./chunk-B7BVQM5K.mjs";
 import "./chunk-77AKSSW2.mjs";
 import "./chunk-T6CSWCAM.mjs";
 import "./chunk-4ZLYHSN4.mjs";
-import "./chunk-HMHFMNB6.mjs";
+import "./chunk-GQMGODP6.mjs";
 import "./chunk-OEH4UJNW.mjs";
 import "./chunk-326JA6WQ.mjs";
 import "./chunk-KWTCTEFT.mjs";
@@ -31,8 +31,8 @@ import "./chunk-4MHHELVZ.mjs";
 import "./chunk-6E625R3C.mjs";
 import "./chunk-B2OUZAWY.mjs";
 import "./chunk-J7LXIPZS.mjs";
-init_check_provider_registry();
+init_workflow_check_provider();
 export {
-  CheckProviderRegistry
+  WorkflowCheckProvider
 };
-//# sourceMappingURL=check-provider-registry-GS4JXKYK.mjs.map
+//# sourceMappingURL=workflow-check-provider-PPALHHDT.mjs.map
