@@ -1,3 +1,4 @@
+import { guardSkillTools } from './policy/skill-policy';
 import { recoverReview } from './utils/recover-review';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
@@ -994,6 +995,7 @@ interface TracedProbeAgentOptions extends ProbeAgentOptions {
 export interface AIReviewConfig {
   /** Resolved by the host policy, never copied from YAML. */
   skillBundle?: import('./policy/skill-policy').SkillBundle;
+  requireSkillToolSuccess?: boolean;
   apiKey?: string; // From env: GOOGLE_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, CLAUDE_CODE_API_KEY, or AWS credentials
   model?: string; // From env: MODEL_NAME (e.g., gemini-2.5-pro-preview-06-05)
   timeout?: number; // Default: 1800000ms (30 minutes)
@@ -3490,6 +3492,10 @@ If you receive a message that the time limit has been reached or your operation 
         Object.assign(options, { skillBundle: this.config.skillBundle, searchDelegate: false });
       }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
+      const verifySkillTools =
+        this.config.skillBundle && this.config.requireSkillToolSuccess
+          ? guardSkillTools(agent.events)
+          : undefined;
       onAgentCreated?.(agent);
 
       // Initialize agent to enable CLI fallback detection (claude-code/codex)
@@ -3683,6 +3689,8 @@ If you receive a message that the time limit has been reached or your operation 
         schemaString,
         extender
       );
+
+      verifySkillTools?.();
 
       try {
         const { recordAiCall } = require('./telemetry/metrics');

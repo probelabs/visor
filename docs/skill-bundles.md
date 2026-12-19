@@ -113,3 +113,10 @@ instructions and the host-approved MCP readers in a fresh session. Checks
 requiring other tools, shell commands, file writes or delegated roles still
 need a native provider. Verify that the CLI supports strict MCP config,
 tool restrictions, model usage reporting and nonpersistent sessions.
+
+## Requiring complete tool evidence
+
+Set `"requireToolSuccess": true` on a host binding when a result will
+authorize a downstream action. If Probe reports a failed tool call in
+that skill session, Visor fails the check even if the model later returns
+valid JSON. Leave it unset for exploratory work where failures are recoverable.

@@ -17,6 +17,7 @@ export interface SkillGrant {
   name: string;
   bundle: SkillBundle;
   tools: string[];
+  requireToolSuccess: boolean;
 }
 
 function names(value: unknown, label: string): string[] {
@@ -64,6 +65,8 @@ export async function resolveSkillGrant(
     binding.tools === undefined ? ['listSkills', 'useSkill'] : names(binding.tools, 'skill tools');
   if (catalogue && (binding.resources !== undefined || binding.dependencies !== undefined))
     throw new Error('Catalogue cannot preload resources or dependencies');
+  if (binding.requireToolSuccess !== undefined && typeof binding.requireToolSuccess !== 'boolean')
+    throw new Error('Expected a boolean for requireToolSuccess');
   const resources = binding.resources ?? [];
   if (!Array.isArray(resources) || resources.some(s => typeof s !== 'string')) {
     throw new Error('Invalid pinned skill resources');
@@ -88,6 +91,7 @@ export async function resolveSkillGrant(
   }
   return {
     name,
+    requireToolSuccess: binding.requireToolSuccess === true,
     bundle: { root, sha256, allow, resources, ...(catalogue ? {} : { activate: name }) },
     tools,
   };
@@ -121,4 +125,16 @@ export function applySkillCeiling(config: AIReviewConfig, tools: string[]): void
   if (!has('execute_plan')) config.enableExecutePlan = false;
   if (!has('task')) config.enableTasks = false;
   if (!config.allowedTools.some(name => name.startsWith('mcp__'))) delete config.mcpServers;
+}
+
+// Skill sessions are never reused. Keep failures local to this one execution,
+// including errors during schema recovery. Never include raw tool arguments.
+export function guardSkillTools(events: import('node:events').EventEmitter): () => void {
+  let failed = false;
+  events.on('toolCall', event => {
+    if (event?.status === 'error') failed = true;
+  });
+  return () => {
+    if (failed) throw new Error('Required skill tool failed. The result is incomplete.');
+  };
 }

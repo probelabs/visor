@@ -1604,6 +1604,7 @@ export class AICheckProvider extends CheckProvider {
         );
       }
       aiConfig.skillBundle = skillGrant.bundle;
+      aiConfig.requireSkillToolSuccess = skillGrant.requireToolSuccess;
       skillTools = narrowSkillTools(skillGrant.tools, aiConfig.allowedTools);
       aiConfig.allowedTools = skillTools;
     }

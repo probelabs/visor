@@ -1,7 +1,9 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  guardSkillTools,
   resolveSkillGrant,
   narrowSkillTools,
   applySkillCeiling,
@@ -23,6 +25,8 @@ describe('trusted skill bindings', () => {
         bindings: {
           check: { skill: 'review', dependencies: ['lens'], tools: ['search', 'useSkill'] },
           help: { catalog: ['lens', 'other'] },
+          strict: { skill: 'review', requireToolSuccess: true },
+          invalid: { skill: 'review', requireToolSuccess: 'false' },
           closed: { skill: 'review', tools: [] },
           bad: { skill: 'review', tools: ['*'] },
         },
@@ -87,5 +91,18 @@ describe('trusted skill bindings', () => {
     expect(config.bashConfig).toBeUndefined();
     expect(narrowSkillTools(top, [])).toEqual([]);
     expect(narrowSkillTools(top, ['search'])).toEqual([]);
+  });
+  it('can require successful tool calls for one skill run without leaking failure to another', async () => {
+    expect((await resolveSkillGrant('check', 'review', policy)).requireToolSuccess).toBe(false);
+    expect((await resolveSkillGrant('strict', 'review', policy)).requireToolSuccess).toBe(true);
+    await expect(resolveSkillGrant('invalid', 'review', policy)).rejects.toThrow('boolean');
+    const events = new EventEmitter();
+    const verify = guardSkillTools(events);
+    events.emit('toolCall', { status: 'success' });
+    verify();
+    events.emit('toolCall', { status: 'error' });
+    events.emit('toolCall', { status: 'success' });
+    expect(verify).toThrow('incomplete');
+    guardSkillTools(new EventEmitter())();
   });
 });
