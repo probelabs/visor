@@ -70,3 +70,31 @@ Use the event ID to resume failed jobs without duplicate publication.
 Treat descriptions, comments, fetched diffs and links as data. Never let
 them choose the skill, model, policy, target or confirmation. Preserve
 interactive checkpoints. Starting refinement does not authorize publishing.
+
+## Select skills for discovery
+
+For a discovery-only check, bind its ID to an explicit list of automatic
+IDs with `{"catalog":["test-plan","reuse","local-style"]}` in the host policy.
+No synthetic entry skill is needed. Omitting `tools` grants just `listSkills`
+and `useSkill`. An explicit tool list replaces those defaults, including
+the empty list. Workflow restrictions and capability policy can narrow
+the list further.
+
+```yaml
+ai:
+  plugins:
+    - name: engineering
+      skills: [test-plan, reuse]
+  skills: [local-style]
+```
+
+Use `plugins: [engineering]` for every authorized automatic skill in that
+plugin. Use `skills: [local-style]` alone for individual skills with or
+without a plugin. A plugin subset verifies membership. Both arrays combine
+within the host's grant. Explicit-only entries cannot be discovered.
+A named skill outside the grant or plugin, an unknown plugin, or an empty
+selector fails the check. The policy engine receives the resolved names.
+
+Keep `skill` for a fixed entry point. With that entry point, selectors
+can also narrow which of its authorized dependencies are discoverable.
+The original named catalogue syntax remains supported.

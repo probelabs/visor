@@ -11,7 +11,10 @@ export interface SkillBundle {
   resources: string[];
 }
 
+type SkillSelection = Pick<import('../types/config').AIProviderConfig, 'plugins' | 'skills'>;
+
 export interface SkillGrant {
+  name: string;
   bundle: SkillBundle;
   tools: string[];
 }
@@ -31,11 +34,17 @@ function names(value: unknown, label: string): string[] {
 export async function resolveSkillGrant(
   check: string,
   skill: unknown,
-  policyPath = hostSkillPolicy
+  policyPath = hostSkillPolicy,
+  selection: SkillSelection = {}
 ): Promise<SkillGrant> {
   if (!policyPath || !isAbsolute(policyPath))
     throw new Error('Missing absolute VISOR_SKILL_POLICY');
-  if (!check || check === 'unknown' || typeof skill !== 'string' || !/^[a-z0-9-]+$/.test(skill)) {
+  const selecting = selection.skills !== undefined || selection.plugins !== undefined;
+  if (
+    !check ||
+    check === 'unknown' ||
+    (skill === undefined ? !selecting : typeof skill !== 'string' || !/^[a-z0-9-]+$/.test(skill))
+  ) {
     throw new Error('Expected a named check and literal skill');
   }
   const { root, sha256, bindings } = JSON.parse(await readFile(policyPath, 'utf8'));
@@ -43,23 +52,45 @@ export async function resolveSkillGrant(
     throw new Error('Invalid skill bundle pin');
   }
   const binding = bindings && Object.hasOwn(bindings, check) && bindings[check];
-  if (!binding || binding.skill !== skill)
+  const catalogue = binding?.catalog !== undefined;
+  const name = binding?.skill ?? check;
+  if (
+    !binding ||
+    typeof name !== 'string' ||
+    (skill === undefined ? !catalogue : binding.skill !== skill)
+  )
     throw new Error('Skill not authorized for check ' + check);
-  const tools = names(binding.tools, 'skill tools');
-  if (binding.catalog !== undefined) {
-    if (binding.resources || binding.dependencies)
-      throw new Error('Catalogue cannot preload resources or dependencies');
-    return {
-      bundle: { root, sha256, allow: names(binding.catalog, 'catalogue'), resources: [] },
-      tools,
-    };
-  }
+  const tools =
+    binding.tools === undefined ? ['listSkills', 'useSkill'] : names(binding.tools, 'skill tools');
+  if (catalogue && (binding.resources !== undefined || binding.dependencies !== undefined))
+    throw new Error('Catalogue cannot preload resources or dependencies');
   const resources = binding.resources ?? [];
   if (!Array.isArray(resources) || resources.some(s => typeof s !== 'string')) {
     throw new Error('Invalid pinned skill resources');
   }
-  const allow = [...new Set([skill, ...names(binding.dependencies ?? [], 'skill dependencies')])];
-  return { bundle: { root, sha256, activate: skill, allow, resources }, tools };
+  let allow = catalogue
+    ? names(binding.catalog, 'catalogue')
+    : [...new Set([name, ...names(binding.dependencies ?? [], 'skill dependencies')])];
+  if (selecting) {
+    // Resolve against the verified index before capability evaluation. Only pass
+    // the resulting finite list to the agent, never an unresolved plugin pattern.
+    const { ProbeAgent } = require('@probelabs/probe');
+    if (typeof ProbeAgent?.resolveSkillCatalog !== 'function')
+      throw new Error('This Probe installation does not support skill selection');
+    const resolved: string[] = await ProbeAgent.resolveSkillCatalog({
+      root,
+      sha256,
+      allow,
+      skills: selection.skills,
+      plugins: selection.plugins,
+    });
+    allow = catalogue ? resolved : [...new Set([name, ...resolved])];
+  }
+  return {
+    name,
+    bundle: { root, sha256, allow, resources, ...(catalogue ? {} : { activate: name }) },
+    tools,
+  };
 }
 
 // Expand only against the finite deployment grant, never against all Probe tools.

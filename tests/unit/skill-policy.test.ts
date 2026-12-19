@@ -22,6 +22,8 @@ describe('trusted skill bindings', () => {
         sha256: 'a'.repeat(64),
         bindings: {
           check: { skill: 'review', dependencies: ['lens'], tools: ['search', 'useSkill'] },
+          help: { catalog: ['lens', 'other'] },
+          closed: { skill: 'review', tools: [] },
           bad: { skill: 'review', tools: ['*'] },
         },
       })
@@ -38,6 +40,30 @@ describe('trusted skill bindings', () => {
     expect(() =>
       EnvironmentResolver.withTemporaryEnv({ VISOR_SKILL_POLICY: policy }, () => {})
     ).toThrow();
+  });
+  it('defaults to skill readers, honors explicit denials and requires an activation for explicit grants', async () => {
+    const runtime = { resolveSkillCatalog: jest.fn().mockResolvedValue(['lens']) };
+    jest.doMock('@probelabs/probe', () => ({ ProbeAgent: runtime }));
+    const selection = { plugins: [{ name: 'quality', skills: ['lens'] }] };
+    const grant = await resolveSkillGrant('help', undefined, policy, selection);
+    expect(runtime.resolveSkillCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...selection,
+        allow: ['lens', 'other'],
+        root: dir,
+        sha256: 'a'.repeat(64),
+      })
+    );
+    expect(grant.tools).toEqual(['listSkills', 'useSkill']);
+    expect(grant.bundle.allow).toEqual(['lens']);
+    expect(grant.bundle.activate).toBeUndefined();
+    expect((await resolveSkillGrant('closed', 'review', policy)).tools).toEqual([]);
+    await expect(resolveSkillGrant('check', undefined, policy, selection)).rejects.toThrow();
+    await expect(resolveSkillGrant('help', 'review', policy, selection)).rejects.toThrow();
+    runtime.resolveSkillCatalog.mockRejectedValueOnce(new Error('Unavailable plugin'));
+    await expect(
+      resolveSkillGrant('help', undefined, policy, { plugins: ['wrong'] })
+    ).rejects.toThrow('Unavailable');
   });
   it('intersects static, policy and dynamic tools including wildcard requests and exclusions', async () => {
     const grant = await resolveSkillGrant('check', 'review', policy);

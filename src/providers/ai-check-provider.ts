@@ -1579,11 +1579,11 @@ export class AICheckProvider extends CheckProvider {
       aiConfig.concurrencyLimiter = sharedLimiter;
     }
 
-    const requestedSkill = (config.ai as any)?.skill;
+    const { skill, skills, plugins } = config.ai ?? {};
     const skillGrant =
-      requestedSkill === undefined
+      skill === undefined && skills === undefined && plugins === undefined
         ? undefined
-        : await resolveSkillGrant(exactStepName, requestedSkill);
+        : await resolveSkillGrant(exactStepName, skill, undefined, { skills, plugins });
     let skillTools: string[] = [];
     if (skillGrant) {
       if (
@@ -1617,7 +1617,7 @@ export class AICheckProvider extends CheckProvider {
           ...(skillGrant
             ? {
                 skill: {
-                  name: requestedSkill,
+                  name: skillGrant.name,
                   catalogue: !skillGrant.bundle.activate,
                   digest: skillGrant.bundle.sha256,
                   dependencies: skillGrant.bundle.allow.filter(
@@ -3281,6 +3281,8 @@ export class AICheckProvider extends CheckProvider {
       'ai.fallback',
       'ai.allowEdit',
       'ai.skill',
+      'ai.skills',
+      'ai.plugins',
       'ai.allowedTools',
       'ai.disableTools',
       'ai.allowBash',
