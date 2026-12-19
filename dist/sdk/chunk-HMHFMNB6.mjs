@@ -17,7 +17,7 @@ import {
   immutableCanonicalValue,
   init_claim_kernel,
   init_instance_plan
-} from "./chunk-IMDOAAE2.mjs";
+} from "./chunk-OEH4UJNW.mjs";
 import {
   ConfigMerger,
   config_merger_exports,
@@ -62,6 +62,7 @@ var init_config_loader = __esm({
           ...options
         };
       }
+      options;
       cache = /* @__PURE__ */ new Map();
       loadedConfigs = /* @__PURE__ */ new Set();
       /**
@@ -6863,4 +6864,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-ZRV36B4R.mjs.map
+//# sourceMappingURL=chunk-HMHFMNB6.mjs.map

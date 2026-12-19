@@ -8,7 +8,7 @@ import {
   init_state_transitions,
   init_types,
   isTerminalState
-} from "./chunk-YSOIR46P.mjs";
+} from "./chunk-H2ZWNJJO.mjs";
 import {
   init_trace_helpers,
   withActiveSpan
@@ -751,6 +751,8 @@ var init_task_queue = __esm({
         this.config = { ...DEFAULT_CONFIG, ...config };
         this.workerId = workerId ?? crypto3.randomUUID();
       }
+      taskStore;
+      executor;
       running = false;
       timer = null;
       activeCount = 0;
@@ -1746,4 +1748,4 @@ export {
   messageToWorkflowInput,
   resultToArtifacts
 };
-//# sourceMappingURL=a2a-frontend-253ESSH7.mjs.map
+//# sourceMappingURL=a2a-frontend-ICWXSP4Y.mjs.map

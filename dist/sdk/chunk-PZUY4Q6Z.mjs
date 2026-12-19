@@ -68,7 +68,7 @@ import {
   validateProofComponentCandidateAdmissionBinding,
   validateProofComponentInvocationAuthority,
   validateProofCurrentCatalogAuthorityBytes
-} from "./chunk-IMDOAAE2.mjs";
+} from "./chunk-OEH4UJNW.mjs";
 import {
   CheckProvider,
   init_check_provider_interface
@@ -2451,7 +2451,7 @@ var init_proof_project_reconcile_check_provider = __esm({
     PROOF_PROJECT_RECONCILIATION_RECEIPT_VERSION = "proof.project-reconciliation-receipt/v1";
     PROOF_PROJECT_RECONCILIATION_INPUT_MAX_BYTES = 32 * 1024 * 1024;
     PROOF_PROJECT_RECONCILIATION_OUTPUT_MAX_BYTES = 8 * 1024 * 1024;
-    INTERNAL = Symbol("proof-project-reconcile-provider");
+    INTERNAL = /* @__PURE__ */ Symbol("proof-project-reconcile-provider");
     REQUEST_KEYS = [
       "version",
       "discovery_candidate",
@@ -3681,6 +3681,7 @@ var init_snapshot_store = __esm({
       constructor(claimPlan) {
         this.claimPlan = claimPlan;
       }
+      claimPlan;
       commit = 0;
       entries = [];
       runtimeEvents = [];
@@ -6012,6 +6013,11 @@ var init_snapshot_store = __esm({
         this.scope = scope;
         this.event = event;
       }
+      journal;
+      sessionId;
+      snapshotId;
+      scope;
+      event;
       /** Return the nearest result for a check in this scope (exact item → ancestor → latest). */
       get(checkId) {
         const visible = this.journal.readVisible(this.sessionId, this.snapshotId, this.event).filter((e) => e.checkId === checkId);
@@ -7495,4 +7501,4 @@ export {
   evaluateTransitions,
   init_routing
 };
-//# sourceMappingURL=chunk-UKFL3R6I.mjs.map
+//# sourceMappingURL=chunk-PZUY4Q6Z.mjs.map

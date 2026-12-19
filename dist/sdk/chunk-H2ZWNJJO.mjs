@@ -16,6 +16,8 @@ var init_types = __esm({
         this.toState = toState;
         this.name = "InvalidStateTransitionError";
       }
+      fromState;
+      toState;
     };
     TaskNotFoundError = class extends Error {
       constructor(taskId) {
@@ -23,6 +25,7 @@ var init_types = __esm({
         this.taskId = taskId;
         this.name = "TaskNotFoundError";
       }
+      taskId;
     };
     ContextMismatchError = class extends Error {
       constructor(providedContextId, existingContextId) {
@@ -33,6 +36,8 @@ var init_types = __esm({
         this.existingContextId = existingContextId;
         this.name = "ContextMismatchError";
       }
+      providedContextId;
+      existingContextId;
     };
     InvalidRequestError = class extends Error {
       constructor(message) {
@@ -53,6 +58,8 @@ var init_types = __esm({
         this.timeoutMs = timeoutMs;
         this.name = "A2ATimeoutError";
       }
+      taskId;
+      timeoutMs;
     };
     A2ARequestError = class extends Error {
       constructor(url, statusCode, body) {
@@ -62,6 +69,9 @@ var init_types = __esm({
         this.body = body;
         this.name = "A2ARequestError";
       }
+      url;
+      statusCode;
+      body;
     };
     A2AMaxTurnsExceededError = class extends Error {
       constructor(taskId, maxTurns) {
@@ -70,6 +80,8 @@ var init_types = __esm({
         this.maxTurns = maxTurns;
         this.name = "A2AMaxTurnsExceededError";
       }
+      taskId;
+      maxTurns;
     };
     A2AInputRequiredError = class extends Error {
       constructor(taskId, prompt) {
@@ -78,6 +90,8 @@ var init_types = __esm({
         this.prompt = prompt;
         this.name = "A2AInputRequiredError";
       }
+      taskId;
+      prompt;
     };
     A2AAuthRequiredError = class extends Error {
       constructor(taskId) {
@@ -85,6 +99,7 @@ var init_types = __esm({
         this.taskId = taskId;
         this.name = "A2AAuthRequiredError";
       }
+      taskId;
     };
     A2ATaskFailedError = class extends Error {
       constructor(taskId, detail) {
@@ -93,6 +108,8 @@ var init_types = __esm({
         this.detail = detail;
         this.name = "A2ATaskFailedError";
       }
+      taskId;
+      detail;
     };
     A2ATaskRejectedError = class extends Error {
       constructor(taskId, state) {
@@ -101,6 +118,8 @@ var init_types = __esm({
         this.state = state;
         this.name = "A2ATaskRejectedError";
       }
+      taskId;
+      state;
     };
     AgentCardFetchError = class extends Error {
       constructor(url, statusCode, statusText) {
@@ -110,6 +129,9 @@ var init_types = __esm({
         this.statusText = statusText;
         this.name = "AgentCardFetchError";
       }
+      url;
+      statusCode;
+      statusText;
     };
     InvalidAgentCardError = class extends Error {
       constructor(url, detail) {
@@ -118,6 +140,8 @@ var init_types = __esm({
         this.detail = detail;
         this.name = "InvalidAgentCardError";
       }
+      url;
+      detail;
     };
   }
 });
@@ -177,4 +201,4 @@ export {
   isTerminalState,
   init_state_transitions
 };
-//# sourceMappingURL=chunk-YSOIR46P.mjs.map
+//# sourceMappingURL=chunk-H2ZWNJJO.mjs.map

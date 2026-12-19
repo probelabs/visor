@@ -3535,7 +3535,7 @@ var init_proof_catalog_check_providers = __esm({
     init_proof_admission_cli_child();
     init_proof_wire();
     init_governed_proof_inspect_check_provider();
-    INTERNAL = Symbol("proof-catalog-provider");
+    INTERNAL = /* @__PURE__ */ Symbol("proof-catalog-provider");
     REVALIDATION_REQUEST_VERSION = "proof.catalog-revalidation-request/v2";
     STRUCTURAL_INVENTORY_VERSION = "proof.structural-inventory/v1";
     CATALOG_REVALIDATION_VERSION = "proof.catalog-revalidation/v2";
@@ -4252,7 +4252,7 @@ var init_governed_proof_inspect_check_provider = __esm({
     GRAPH = /* @__PURE__ */ new Set(["emits", "consumes", "depends_on", "expand"]);
     own = (v, k) => Object.prototype.hasOwnProperty.call(v, k);
     plain3 = (v) => !!v && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-    INTERNAL2 = Symbol("governed-proof-inspect-test-factory");
+    INTERNAL2 = /* @__PURE__ */ Symbol("governed-proof-inspect-test-factory");
     GovernedProofInspectCheckProvider = class extends CheckProvider {
       factory;
       capability;
@@ -6119,4 +6119,4 @@ export {
   GovernedProofInspectCheckProvider,
   init_governed_proof_inspect_check_provider
 };
-//# sourceMappingURL=chunk-IMDOAAE2.mjs.map
+//# sourceMappingURL=chunk-OEH4UJNW.mjs.map

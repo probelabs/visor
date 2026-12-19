@@ -396,6 +396,7 @@ Good update example:
           extractSkillMetadata: deps?.extractSkillMetadata || extractTraceSkillMetadata
         };
       }
+      ctx;
       deps;
       timer;
       firstTickTimer;
@@ -765,4 +766,4 @@ export {
   TaskLiveUpdateManager,
   init_task_live_updates
 };
-//# sourceMappingURL=chunk-5FPRJHXM.mjs.map
+//# sourceMappingURL=chunk-HF4QZYA3.mjs.map

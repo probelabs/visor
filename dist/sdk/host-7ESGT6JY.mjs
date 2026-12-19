@@ -27,13 +27,13 @@ var init_host = __esm({
             const { GitHubFrontend } = await import("./github-frontend-2SYIMUTS.mjs");
             this.frontends.push(new GitHubFrontend());
           } else if (spec.name === "slack") {
-            const { SlackFrontend } = await import("./slack-frontend-FXF6EUOW.mjs");
+            const { SlackFrontend } = await import("./slack-frontend-DHLVJOI3.mjs");
             this.frontends.push(new SlackFrontend(spec.config));
           } else if (spec.name === "tui") {
             const { TuiFrontend } = await import("./tui-frontend-T56PZB67.mjs");
             this.frontends.push(new TuiFrontend(spec.config));
           } else if (spec.name === "telegram") {
-            const { TelegramFrontend } = await import("./telegram-frontend-NCONF4JJ.mjs");
+            const { TelegramFrontend } = await import("./telegram-frontend-4EY44SDP.mjs");
             this.frontends.push(new TelegramFrontend(spec.config));
           } else if (spec.name === "email") {
             const { EmailFrontend } = await import("./email-frontend-ISIZF2VX.mjs");
@@ -42,10 +42,10 @@ var init_host = __esm({
             const { WhatsAppFrontend } = await import("./whatsapp-frontend-ITG6HNPX.mjs");
             this.frontends.push(new WhatsAppFrontend(spec.config));
           } else if (spec.name === "teams") {
-            const { TeamsFrontend } = await import("./teams-frontend-UIOL2FWK.mjs");
+            const { TeamsFrontend } = await import("./teams-frontend-HHKKLJPU.mjs");
             this.frontends.push(new TeamsFrontend(spec.config));
           } else if (spec.name === "a2a") {
-            const { A2AFrontend } = await import("./a2a-frontend-253ESSH7.mjs");
+            const { A2AFrontend } = await import("./a2a-frontend-ICWXSP4Y.mjs");
             this.frontends.push(new A2AFrontend(spec.config));
           } else {
             this.log.warn(`[FrontendsHost] Unknown frontend '${spec.name}', skipping`);
@@ -84,4 +84,4 @@ export {
   FrontendsHost,
   isActiveFrontend
 };
-//# sourceMappingURL=host-RXTYIPFN.mjs.map
+//# sourceMappingURL=host-7ESGT6JY.mjs.map
