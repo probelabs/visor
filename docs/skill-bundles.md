@@ -56,7 +56,7 @@ Check execution policy still applies. Capability policy receives
 the intersection of literal deployment grants, requested tools, policy and
 dynamic tool selection. Use exact `mcp__` names for MCP tools. Define
 servers and command restrictions statically. A grant alone never turns on
-edits, shell access or delegation. Session reuse, CLI-based agents, dynamic
+edits, shell access or delegation. Session reuse, dynamic
 tool definitions, dynamic extra folders and governed Codex profiles cannot
 be combined with this mode. Keep write actions in separate authorized steps.
 
@@ -98,3 +98,18 @@ selector fails the check. The policy engine receives the resolved names.
 Keep `skill` for a fixed entry point. With that entry point, selectors
 can also narrow which of its authorized dependencies are discoverable.
 The original named catalogue syntax remains supported.
+
+
+## Read-only Claude Code discovery
+
+With a Probe build supporting Claude Code skill readers, leave the provider
+unset, remove provider credentials from the runner environment, and specify
+a full Claude model ID via `ai.model` or `MODEL_NAME`. Probe can then detect
+the signed-in Claude Code CLI. A managed runner should use a trusted PATH
+and a dedicated CLI account. Configured API providers retain precedence.
+
+Use the default skill-reader grant or a subset. The CLI sees the pinned
+instructions and the host-approved MCP readers in a fresh session. Checks
+requiring other tools, shell commands, file writes or delegated roles still
+need a native provider. Verify that the CLI supports strict MCP config,
+tool restrictions, model usage reporting and nonpersistent sessions.
