@@ -64,6 +64,8 @@ describe('assistant skill activation', () => {
   it('only accepts a command at the start of the current user message', () => {
     const command = (text: string) => requestedSkill({ role: 'user', text });
     expect(command('<@U123> /my-skill item')).toBe('my-skill');
+    expect(command('publish my notes')).toBeUndefined();
+    expect(command('/publish my notes')).toBe('publish');
     expect(command('my-skill item')).toBe('my-skill');
     expect(command('please quote /my-skill')).not.toBe('my-skill');
     expect(command('/my-skill-extra')).not.toBe('my-skill');

@@ -184,6 +184,8 @@ skills:
 
 The router sees descriptions and can select automatic skills. For an
 explicit-only plugin skill, start the current message with the skill name,
-for example `/reuse-first find an HTTP client`. A bare name also works in
-clients that intercept slash commands. Only a user message can activate
+for example `/reuse-first find an HTTP client`. For clients that intercept slash
+commands, names with a hyphen or underscore also work without the slash.
+An explicit command uses its declared dependencies and always-on skills.
+Router suggestions and intent defaults cannot expand its tool access. Only a user message can activate
 the skill. Configure tool access through the usual skill dependencies.
