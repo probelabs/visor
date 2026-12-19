@@ -27,6 +27,7 @@ export interface OpaInput {
     transport?: string;
   };
   capability?: {
+    skill?: { name: string; catalogue: boolean; digest: string; dependencies: string[] };
     allowEdit?: boolean;
     allowBash?: boolean;
     allowedTools?: string[];
@@ -228,6 +229,7 @@ export class PolicyInputBuilder {
   forCapabilityResolve(
     checkId: string,
     capabilities: {
+      skill?: { name: string; catalogue: boolean; digest: string; dependencies: string[] };
       allowEdit?: boolean;
       allowBash?: boolean;
       allowedTools?: string[];

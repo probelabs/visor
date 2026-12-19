@@ -1173,3 +1173,5 @@ All workflows support:
 | `examples/code-talk-workflow.yaml` | Standalone code exploration |
 | `examples/code-talk-as-tool.yaml` | Code exploration as an AI tool |
 | `examples/intent-router-workflow.yaml` | Intent routing with conditional handlers |
+
+See [installed skill bundles](skill-bundles.md) for host-authorized SKILL.md packages, scoped tool permissions and event-driven invocation.

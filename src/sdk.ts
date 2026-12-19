@@ -4,6 +4,7 @@
  - Dual ESM/CJS bundle via tsup.
 */
 
+import './policy/skill-host';
 import { StateMachineExecutionEngine } from './state-machine-execution-engine';
 import { ConfigManager } from './config';
 import type { AnalysisResult } from './output-formatters';

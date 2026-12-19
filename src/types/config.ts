@@ -345,6 +345,8 @@ export interface BashConfig {
  * AI provider configuration
  */
 export interface AIProviderConfig {
+  /** Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY. */
+  skill?: string;
   /** AI provider to use */
   provider?: 'google' | 'anthropic' | 'openai' | 'bedrock' | 'mock';
   /** Model name to use */

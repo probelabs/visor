@@ -3,6 +3,7 @@
 // Register global handler for transient child-process I/O errors (EIO, EPIPE)
 // before any other code runs so broken pipes from MCP servers etc. don't crash
 // the process.
+import './policy/skill-host';
 import './utils/child-process-error-handler';
 
 // Load environment variables from .env file (override existing to allow .env to take precedence)

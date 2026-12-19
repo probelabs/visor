@@ -47,6 +47,8 @@ export class EnvironmentResolver {
     const resolved: EnvConfig = {};
 
     for (const [key, value] of Object.entries(envConfig)) {
+      if (key.toUpperCase() === 'VISOR_SKILL_POLICY')
+        throw new Error('VISOR_SKILL_POLICY is host-only');
       resolved[key] = this.resolveValue(value);
     }
 

@@ -992,6 +992,8 @@ interface TracedProbeAgentOptions extends ProbeAgentOptions {
 }
 
 export interface AIReviewConfig {
+  /** Resolved by the host policy, never copied from YAML. */
+  skillBundle?: import('./policy/skill-policy').SkillBundle;
   apiKey?: string; // From env: GOOGLE_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, CLAUDE_CODE_API_KEY, or AWS credentials
   model?: string; // From env: MODEL_NAME (e.g., gemini-2.5-pro-preview-06-05)
   timeout?: number; // Default: 1800000ms (30 minutes)
@@ -3477,6 +3479,15 @@ If you receive a message that the time limit has been reached or your operation 
           enableExecutePlan: false,
           allowedTools: localSearchTools(options.allowedTools),
         });
+      }
+      if (this.config.skillBundle) {
+        if (
+          (ProbeAgent as typeof ProbeAgent & { skillBundleVersion?: number }).skillBundleVersion !==
+          1
+        ) {
+          throw new Error('This Probe installation does not support pinned skill bundles');
+        }
+        Object.assign(options, { skillBundle: this.config.skillBundle, searchDelegate: false });
       }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
       onAgentCreated?.(agent);
