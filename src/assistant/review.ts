@@ -375,7 +375,7 @@ export async function runReview(id: string, event: any) {
       activate: host.plugin + ':' + host.skill,
     });
   } catch {
-    return 'Could not load the pinned review skill. Check the plugin source, access and digest.';
+    return 'Could not load the review skill. Check the plugin source, access and configured revision.';
   }
   let key = req.key;
   if (!key && req.url) {

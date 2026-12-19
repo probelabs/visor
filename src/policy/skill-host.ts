@@ -34,7 +34,7 @@ export async function readSkillPolicy(path: string) {
   return { ...policy, plugins, reviews };
 }
 
-// Only requested for canonical github.com HTTPS sources on a cache miss.
+// Only requested for canonical github.com HTTPS sources when checking Git.
 async function githubToken(_owner: string, repo: string) {
   const { resolveAuthFromEnvironment, resolvePrivateKey } = await import('../github-auth');
   const { appId, installationId, privateKey, token } = resolveAuthFromEnvironment();
@@ -69,5 +69,8 @@ export async function installPlugin(plugin: PluginSource, configPath: string) {
     inventory,
     cache,
     githubToken,
+    refreshInterval: plugin.refresh_interval,
+    cacheStrategy: plugin.cache_strategy,
+    requiredSkills: [...(plugin.skills ?? []), ...Object.keys(plugin.reviews ?? {})],
   }) as Promise<{ root: string; sha256: string }>;
 }

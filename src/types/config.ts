@@ -936,6 +936,10 @@ export interface CheckConfig {
   token?: string;
   /** Number of commits to fetch (0 for full history, default: 1) */
   fetch_depth?: number;
+  /** Serve the cached branch and refresh it in the background, e.g. 5m. */
+  refresh_interval?: string;
+  /** On use, refresh expired entries asynchronously, require a remote check, or stay offline. */
+  cache_strategy?: 'background' | 'fresh' | 'cache-only';
   /** Whether to fetch tags (default: false) */
   fetch_tags?: boolean;
   /** Checkout submodules: false, true, or 'recursive' */
@@ -1701,6 +1705,10 @@ export interface PluginSource {
   ref?: string;
   path?: string;
   inventory?: string;
+  /** Follow a trusted Git branch instead of pinning a digest, e.g. 5m. */
+  refresh_interval?: string;
+  /** On use, refresh expired entries asynchronously, require a remote check, or stay offline. */
+  cache_strategy?: 'background' | 'fresh' | 'cache-only';
   sha256?: string;
   /** Automatic skills authorized for the assistant. */
   skills?: string[];

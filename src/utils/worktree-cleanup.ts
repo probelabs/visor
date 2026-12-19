@@ -196,7 +196,8 @@ async function inspectWorkspaceEntry(
 
       const gitDir = match[1].trim();
       const resolvedGitDir = path.resolve(entryPath, gitDir);
-      const repoGitDir = resolvedGitDir.replace(/\/worktrees\/.*$/, '');
+      const repoPath = resolvedGitDir.replace(/\/worktrees\/.*$/, '');
+      const repoGitDir = await fsp.realpath(repoPath).catch(() => repoPath);
       return {
         protectWorkspace: preservePathPrefixes.some(prefix => isPathWithin(prefix, repoGitDir)),
       };
@@ -214,6 +215,9 @@ async function collectWorkspaceProtection(
   preserveRepositories: Set<string>,
   preservePathPrefixes: string[]
 ): Promise<{ protectedWorkspacePaths: Set<string>; protectedWorktreePaths: Set<string> }> {
+  // A workspace symlink resolves to a canonical path, including when the
+  // cache itself lives under an alias such as /tmp on macOS.
+  const prefixes = await Promise.all(preservePathPrefixes.map(p => fsp.realpath(p).catch(() => p)));
   const managedBasePath = worktreeManager.getConfig().base_path;
   const managedWorktreesDir = path.join(managedBasePath, 'worktrees');
   const managedReposDir = path.join(managedBasePath, 'repos');
@@ -239,7 +243,7 @@ async function collectWorkspaceProtection(
           managedWorktreesDir,
           managedReposDir,
           preserveRepositories,
-          preservePathPrefixes
+          prefixes
         );
 
         if (result.protectWorkspace) {
@@ -341,7 +345,8 @@ export async function cleanupStaleWorktreesPreservingRecentWorkspaces(options?: 
     if (!Number.isFinite(createdAt) || now - createdAt <= maxAgeMs) {
       continue;
     }
-    if (protectedWorktreePaths.has(worktree.path)) {
+    const target = await fsp.realpath(worktree.path).catch(() => worktree.path);
+    if (protectedWorktreePaths.has(target)) {
       continue;
     }
     if (preserveRepositories.has(worktree.metadata.repository)) {

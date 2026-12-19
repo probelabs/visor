@@ -14,6 +14,10 @@ export interface GitCheckoutConfig {
 
   // Fetch configuration
   fetch_depth?: number;
+  /** Serve the cached branch and refresh it in the background, e.g. 5m. */
+  refresh_interval?: string;
+  /** On use, refresh expired entries asynchronously, require a remote check, or stay offline. */
+  cache_strategy?: 'background' | 'fresh' | 'cache-only';
   fetch_tags?: boolean;
   submodules?: boolean | 'recursive';
   /** Timeout (ms) for cloning the bare repository; defaults to 300000 (5 minutes) */

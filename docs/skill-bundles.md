@@ -156,6 +156,18 @@ GitHub HTTPS fetches use a repository-scoped GitHub App token or an
 operator-provided GitHub token. SSH uses the host's agent and known hosts.
 Visor fetches only when needed and retries failed installs on the next use.
 
+To follow a trusted publishing branch, replace the digest with
+`refresh_interval: 5m` and set `ref` to the branch name. Only do this if
+the branch's publishers may update the assistant's instructions. The
+loader verifies the inventory and configured skills before publishing a
+new immutable bundle. Existing runs keep their digest. A commit or digest
+pin never advances automatically.
+
+The [Git cache strategies](providers/git-checkout.md#refresh-a-branch-on-use)
+also apply to branch plugins. The default background check runs on the
+first access after expiry. Set `cache_strategy: fresh` to wait for a check,
+or `cache_strategy: cache-only` to require a populated offline cache.
+
 Register the assistant skills with the normal intent router.
 
 ```yaml

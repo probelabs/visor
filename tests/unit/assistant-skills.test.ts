@@ -79,6 +79,25 @@ describe('assistant skill activation', () => {
       expect(runtime.installPlugin).toHaveBeenCalledWith(
         expect.objectContaining({ source: join(dir, 'local'), name: plugin })
       );
+      const { installPlugin } = await import('../../src/policy/skill-host');
+      await installPlugin(
+        {
+          name: plugin,
+          source: 'https://github.com/example/plugins.git',
+          ref: 'dist',
+          refresh_interval: '5m',
+          cache_strategy: 'background',
+          skills: ['help'],
+        },
+        policy
+      );
+      expect(runtime.installPlugin).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          refreshInterval: '5m',
+          cacheStrategy: 'background',
+          requiredSkills: ['help'],
+        })
+      );
       expect(runtime.resolveSkillCatalog).toHaveBeenCalledWith(
         expect.objectContaining({ plugins: [{ name: plugin, skills: ['help'] }] })
       );

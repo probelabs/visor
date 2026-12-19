@@ -68,6 +68,39 @@ steps:
     persist_worktree: false           # Keep worktree after workflow (default: false)
 ```
 
+### Refresh a branch on use
+
+For repositories you explore repeatedly, use a managed worktree and set
+`refresh_interval` or `cache_strategy`. Code Explorer uses this mode for
+documentation and project repositories. Its project checkout uses `HEAD`
+so it follows the remote default branch, including `master`.
+
+```yaml
+steps:
+  explore:
+    type: git-checkout
+    repository: owner/project
+    ref: HEAD
+    refresh_interval: 5m
+    cache_strategy: background
+```
+
+| Strategy | Behavior |
+| --- | --- |
+| `background` (default when tracking) | Wait on first use. After expiry return the cached commit immediately and check the remote in the background. |
+| `fresh` | Wait for a remote check on each use. Fail the request if it fails. |
+| `cache-only` | Never contact Git. Fail if no snapshot exists. |
+
+The interval defaults to five minutes and accepts positive integers with
+`s`, `m` or `h`. Idle repositories do no work. Concurrent readers share a
+refresh across processes using the same cache directory. An unchanged tip
+needs no fetch. A failed update keeps the last good snapshot for later reads.
+Publishing a new commit gives it a different worktree path so active runs
+can keep reading their original files.
+
+Use this mode for a branch name or `HEAD`. For tags, PR refs, or an explicit
+`working_directory`, omit both options to use the standard checkout path.
+
 ## Output
 
 The provider returns the following output structure:

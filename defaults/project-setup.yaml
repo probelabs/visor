@@ -197,6 +197,7 @@ steps:
       - "true"
     repository: "{{ inputs.docs_repo }}"
     ref: "{{ inputs.docs_ref }}"
+    refresh_interval: 5m
     fetch_depth: 1
     description: "Documentation"
 
@@ -392,7 +393,8 @@ steps:
     assume:
       - "output != null"
     repository: "{{ outputs['project-items'].repository }}"
-    ref: main
+    ref: HEAD
+    refresh_interval: 5m
     fetch_depth: 1
     description: "{{ outputs['project-items'].description }}"
 

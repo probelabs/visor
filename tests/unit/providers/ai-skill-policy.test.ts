@@ -7,6 +7,7 @@ import type { PRInfo } from '../../../src/pr-analyzer';
 import * as host from '../../../src/policy/skill-host';
 
 jest.mock('../../../src/policy/skill-host', () => ({
+  ...jest.requireActual('../../../src/policy/skill-host'),
   __esModule: true,
   hostSkillPolicy: undefined,
 }));
