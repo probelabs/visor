@@ -11,6 +11,13 @@ export const configSchema = {
         hooks: {
           $ref: '#/definitions/Record%3Cstring%2Cunknown%3E',
         },
+        plugins: {
+          type: 'array',
+          items: {
+            $ref: '#/definitions/PluginSource',
+          },
+          description: 'Plugin sources are honored only in the trusted host configuration.',
+        },
         version: {
           type: 'string',
           description: 'Configuration version',
@@ -259,6 +266,95 @@ export const configSchema = {
       type: 'object',
       additionalProperties: {},
     },
+    PluginSource: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+        },
+        source: {
+          type: 'string',
+        },
+        ref: {
+          type: 'string',
+        },
+        path: {
+          type: 'string',
+        },
+        inventory: {
+          type: 'string',
+        },
+        sha256: {
+          type: 'string',
+        },
+        skills: {
+          type: 'array',
+          items: {
+            type: 'string',
+          },
+          description: 'Automatic skills authorized for the assistant.',
+        },
+        reviews: {
+          $ref: '#/definitions/Record%3Cstring%2Cstructure-src_types_config.ts-59098-59330-src_types_config.ts-59078-59334-src_types_config.ts-59008-59335-src_types_config.ts-58718-59337-src_types_config.ts-0-68476%3E',
+          description: 'Explicit Slack review actions keyed by skill ID.',
+        },
+      },
+      required: ['name', 'source'],
+      additionalProperties: false,
+      description: 'A trusted Git distribution or local directory containing skills.',
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    'Record<string,structure-src_types_config.ts-59098-59330-src_types_config.ts-59078-59334-src_types_config.ts-59008-59335-src_types_config.ts-58718-59337-src_types_config.ts-0-68476>':
+      {
+        type: 'object',
+        additionalProperties: {
+          type: 'object',
+          properties: {
+            organization: {
+              type: 'string',
+            },
+            jira: {
+              type: 'string',
+            },
+            endpoint: {
+              type: 'string',
+            },
+            model: {
+              type: 'string',
+            },
+            command: {
+              type: 'string',
+            },
+            aliases: {
+              type: 'array',
+              items: {
+                type: 'string',
+              },
+            },
+            confirm: {
+              type: 'string',
+            },
+            instruction: {
+              type: 'string',
+            },
+            serviceTier: {
+              type: 'string',
+            },
+          },
+          required: [
+            'organization',
+            'jira',
+            'endpoint',
+            'model',
+            'command',
+            'confirm',
+            'instruction',
+          ],
+          additionalProperties: false,
+        },
+      },
     'Record<string,CustomToolDefinition>': {
       type: 'object',
       additionalProperties: {
@@ -1264,7 +1360,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-68476%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1281,7 +1377,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-68476%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -2203,7 +2299,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-68476%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2218,14 +2314,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>>':
+    'Record<string,Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-68476>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35596-src_types_config.ts-0-68476%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-67753>': {
+    'Partial<interface-src_types_config.ts-19123-35596-src_types_config.ts-0-68476>': {
       type: 'object',
       additionalProperties: false,
     },

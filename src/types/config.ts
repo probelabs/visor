@@ -1694,10 +1694,39 @@ export interface GracefulRestartConfig {
   restart_command?: string;
 }
 
+/** A trusted Git distribution or local directory containing skills. */
+export interface PluginSource {
+  name: string;
+  source: string;
+  ref?: string;
+  path?: string;
+  inventory?: string;
+  sha256?: string;
+  /** Automatic skills authorized for the assistant. */
+  skills?: string[];
+  /** Explicit Slack review actions keyed by skill ID. */
+  reviews?: Record<
+    string,
+    {
+      organization: string;
+      jira: string;
+      endpoint: string;
+      model: string;
+      command: string;
+      aliases?: string[];
+      confirm: string;
+      instruction: string;
+      serviceTier?: string;
+    }
+  >;
+}
+
 /**
  * Main Visor configuration
  */
 export interface VisorConfig {
+  /** Plugin sources are honored only in the trusted host configuration. */
+  plugins?: PluginSource[];
   /** Configuration version */
   version: string;
   /** Extends from other configurations - can be file path, HTTP(S) URL, or "default" */

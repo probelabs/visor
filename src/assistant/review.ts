@@ -1,23 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { hostSkillPolicy } from '../policy/skill-host';
+import { hostSkillPolicy, readSkillPolicy } from '../policy/skill-host';
 import { resolveSkillGrant, guardSkillTools } from '../policy/skill-policy';
 import { collectReview, Sources, Target } from './review-evidence';
 
-type Host = {
+type Host = NonNullable<import('../types/config').PluginSource['reviews']>[string] & {
   plugin: string;
   skill: string;
-  organization: string;
-  jira: string;
-  endpoint: string;
-  model: string;
-  command: string;
-  aliases?: string[];
-  confirm: string;
-  instruction: string;
-  serviceTier?: string;
 };
 type Request = { key?: string; url?: string; code?: string; dry: boolean };
 type Draft = { owner: string; targets: Target[]; body: string; expires: number };
@@ -279,9 +269,9 @@ export async function selectReview(
   const candidates = skills.filter(s => s.review === true);
   if (!candidates.length) return null;
   if (!policy) throw Error('Missing review policy');
-  const { reviews } = JSON.parse(await readFile(policy, 'utf8'));
+  const { reviews } = await readSkillPolicy(policy);
   for (const s of candidates) {
-    const host: Host = reviews?.[s.id];
+    const host = reviews.get(s.id);
     if (!host || host.skill !== s.skill || host.plugin !== s.plugin) throw Error('Unbound review');
     if (parseReview(question, host)) return s.id;
   }
@@ -296,7 +286,6 @@ export async function reviewDraft(
 ) {
   const { ProbeAgent } = require('@probelabs/probe');
   if (
-    !ProbeAgent.readAutomaticSkill ||
     !grant.tools.includes('readDocument') ||
     process.env.OPENAI_API_URL !== host.endpoint ||
     process.env.OPENAI_BASE_URL !== host.endpoint ||
@@ -358,8 +347,8 @@ export async function reviewDraft(
 export async function runReview(id: string, event: any) {
   if (!hostSkillPolicy || event?.transport !== 'slack' || event.current?.role !== 'user')
     return usage;
-  const { reviews } = JSON.parse(await readFile(hostSkillPolicy, 'utf8'));
-  const host: Host = reviews?.[id];
+  const { reviews } = await readSkillPolicy(hostSkillPolicy);
+  const host = reviews.get(id);
   if (!host || !event.current.text) return usage;
   const req = parseReview(event.current.text, host);
   if (!req) return 'To run this skill, say “' + host.command + ' PROJECT-123” or supply a PR link.';
@@ -371,27 +360,23 @@ export async function runReview(id: string, event: any) {
   } catch {
     return 'Please request the review in a private Slack conversation as a workspace member.';
   }
-  const grant = await resolveSkillGrant(id, host.skill);
-  if (!req.code) {
-    // Only the review is unavailable on a cold cache. Do not fetch any
-    // private evidence while the operator is installing a new policy pin.
-    try {
-      const { ProbeAgent } = require('@probelabs/probe');
-      if (!ProbeAgent.readAutomaticSkill || !grant.tools.includes('readDocument')) throw Error();
-      await ProbeAgent.resolveSkillCatalog({
-        ...grant.bundle,
-        activate: host.plugin + ':' + host.skill,
-      });
-    } catch {
-      return 'The pinned review skill is not ready. Please retry after the next plugin sync.';
-    }
-  }
   const token = (
     await promisify(execFile)('gh', ['auth', 'token'], { timeout: 15000 })
   ).stdout.trim();
   const gh: Github = (path, diff, body) =>
     request('https://api.github.com/' + path, 'Bearer ' + token, signal, diff, body);
   if (req.code) return confirmReview(req.code, owner + '/' + id, gh);
+  let grant: Awaited<ReturnType<typeof resolveSkillGrant>>;
+  try {
+    grant = await resolveSkillGrant(id, host.skill);
+    const { ProbeAgent } = require('@probelabs/probe');
+    await ProbeAgent.resolveSkillCatalog({
+      ...grant.bundle,
+      activate: host.plugin + ':' + host.skill,
+    });
+  } catch {
+    return 'Could not load the pinned review skill. Check the plugin source, access and digest.';
+  }
   let key = req.key;
   if (!key && req.url) {
     const path = req.url.slice('https://github.com/'.length).replace(/\/pull\/(\d+)$/, '/pulls/$1');

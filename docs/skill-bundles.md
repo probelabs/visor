@@ -121,70 +121,93 @@ authorize a downstream action. If Probe reports a failed tool call in
 that skill session, Visor fails the check even if the model later returns
 valid JSON. Leave it unset for exploratory work where failures are recoverable.
 
-## Assistant skills
+## Assistant plugins in YAML
 
-Add the skill name to the operator policy under `bindings.assistant.catalog`.
-Then register its description with the standard assistant workflow.
+Point `VISOR_SKILL_POLICY` at the absolute path of your trusted Visor YAML
+before starting the runner. Only this file can grant plugins. Imports,
+workflow arguments and check-level environment values cannot change the
+source. Keep that file outside untrusted checkouts.
+
+Declare the source once at the top level. This example uses two plugins.
+
+```yaml
+plugins:
+  - name: engineering
+    source: https://github.com/example/team-skills.git
+    ref: dist
+    path: plugins/engineering
+    sha256: "<reviewed bundle digest>"
+    skills: [reuse-first]
+  - name: writing
+    source: ./local/writing
+    skills: [copy-edit]
+```
+
+A source can be an HTTPS or SSH Git URL, an absolute directory, a directory
+relative to the YAML file, or a local file URL. Point it at a folder with
+`skills/<name>/SKILL.md` or a distribution containing named plugin folders.
+Use `path` to select a subdirectory and optional `inventory` for a
+source-relative capability file.
+
+For Git, supply a full commit SHA in `ref` or pin a branch or tag with
+`sha256`. A digest selects an immutable cache entry. To update it, review
+and replace the digest. Local sources are rechecked when loaded. Private
+GitHub HTTPS fetches use a repository-scoped GitHub App token or an
+operator-provided GitHub token. SSH uses the host's agent and known hosts.
+Visor fetches only when needed and retries failed installs on the next use.
+
+Register the assistant skills with the normal intent router.
 
 ```yaml
 skills:
   - id: reuse
-    description: Find existing helpers that solve a proposed change.
+    description: Find an existing helper for a proposed change.
     plugin: engineering
     skill: reuse-first
+  - id: proofread
+    description: Proofread a draft.
+    plugin: writing
+    skill: copy-edit
 ```
 
-The intent router receives the ID, description and dependency names. The
-response step receives verified instructions for activated entries only.
-Omit `plugin` for a standalone skill. An imported skill grants no tools
-by itself. Use the assistant's normal `requires` and `tools` declarations.
-An explicit-only entry cannot be selected from the automatic catalogue.
+The router sees descriptions. Only selected, authorized automatic skills
+supply instructions. Configure dependencies and tools as usual. An
+explicit-only skill cannot be selected by the model.
 
 ## Optional Slack review action
 
-Use this only for an explicit review skill with Jira and GitHub evidence.
-Set `review: true` on a registry entry with ID `acceptance`, plugin
-`engineering` and skill `acceptance`. Configure these policy sections
-alongside the usual root and digest.
+For explicit Jira and GitHub reviews, put a review entry under its plugin.
+In the assistant registry, use the same ID and skill name and set
+`review: true`. The reviewer receives a named document lookup only.
 
-```json
-{
-  "bindings": {
-    "acceptance": { "skill": "acceptance", "tools": ["readDocument"] }
-  },
-  "reviews": {
-    "acceptance": {
-      "plugin": "engineering",
-      "skill": "acceptance",
-      "organization": "example",
-      "jira": "https://example.atlassian.net",
-      "endpoint": "https://api.example.org/v1",
-      "model": "review-model",
-      "command": "check ticket",
-      "aliases": ["review change"],
-      "confirm": "send review",
-      "instruction": "Compare each acceptance criterion to its tests."
-    }
-  }
-}
+```yaml
+plugins:
+  - name: engineering
+    source: /opt/engineering
+    reviews:
+      acceptance:
+        organization: example
+        jira: https://example.atlassian.net
+        endpoint: https://api.example.org/v1
+        model: review-model
+        command: check ticket
+        aliases: [review change]
+        confirm: send review
+        instruction: Compare each acceptance criterion to its tests.
 ```
 
-The runner needs a Slack bot, authenticated GitHub CLI, `JIRA_EMAIL`,
-`JIRA_API_TOKEN` and `OPENAI_API_KEY`. Pin `MODEL_NAME`, `OPENAI_API_URL`
-and `OPENAI_BASE_URL` to the configured model and endpoint and disable
-fallback. Use a trusted host. The reviewer only receives evidence and a
-read-only document tool. It cannot execute PR code or call service APIs.
+The host needs a Slack bot, authenticated GitHub CLI, `JIRA_EMAIL`,
+`JIRA_API_TOKEN` and `OPENAI_API_KEY`. Match `MODEL_NAME`, `OPENAI_API_URL`
+and `OPENAI_BASE_URL` to the configured model and endpoint. Disable fallback.
 
-An internal user can send `check ticket PROJECT-123` or
-`review change https://github.com/example/api/pull/42` in a DM or private
-internal Slack channel. An explicit request is required. Classification
-alone offers guidance. If the ticket cannot be inferred from the PR,
-include the key before the URL. A URL limits the comment to that PR.
-Append `draft only` to suppress the confirmation option.
+Send `check ticket PROJECT-123` or
+`review change https://github.com/example/api/pull/42` in a private,
+internal Slack conversation. Include the ticket key before the URL when
+ambiguous. A URL limits publication to that PR. Append `draft only` to
+suppress the confirmation option.
 
-Only a complete review of open private PRs can offer a confirmation code.
-The same user must reply with the exact command in the same thread within
-20 minutes. Visor checks the Slack event and PR heads, claims the draft
-once, then submits the previewed comment. It never approves or blocks.
-Use a single process for confirmations. Restarting invalidates pending
-drafts. Inspect the PR before retrying an interrupted post.
+Only complete private PR reviews offer a one-time confirmation. The
+requester must reply with the exact command in the same thread within
+20 minutes. Visor rechecks the heads and posts only the previewed comment.
+Restarting invalidates pending drafts. Check the PR before retrying an
+interrupted write.

@@ -55,8 +55,9 @@ const draft = () => formatReview(value, ev, owner, false, confirm).match(/[a-f0-
 describe('assistant skill activation', () => {
   it('requires the assistant catalogue and passes only the selected grant', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'skills-'));
-    const policy = join(dir, 'policy.json');
+    const policy = join(dir, 'assistant.yaml');
     const runtime = {
+      installPlugin: jest.fn().mockResolvedValue({ root: dir, sha256: '1'.repeat(64) }),
       resolveSkillCatalog: jest.fn().mockResolvedValue(['help']),
       readAutomaticSkill: jest.fn().mockResolvedValue('guide'),
     };
@@ -64,20 +65,27 @@ describe('assistant skill activation', () => {
     try {
       await writeFile(
         policy,
-        JSON.stringify({
-          root: dir,
-          sha256: '1'.repeat(64),
-          bindings: { assistant: { catalog: ['help', 'other'] } },
-          reviews: { acceptance: host },
-        })
+        `plugins:
+  - name: example
+    source: ./local
+    skills: [help, other]
+    reviews:
+      acceptance:
+        command: compare ticket
+        confirm: send review
+`
       );
       expect(await readAssistantSkill('help', plugin, policy)).toBe('guide');
+      expect(runtime.installPlugin).toHaveBeenCalledWith(
+        expect.objectContaining({ source: join(dir, 'local'), name: plugin })
+      );
       expect(runtime.resolveSkillCatalog).toHaveBeenCalledWith(
         expect.objectContaining({ plugins: [{ name: plugin, skills: ['help'] }] })
       );
       expect(runtime.readAutomaticSkill).toHaveBeenCalledWith(
         expect.objectContaining({ allow: ['help'], plugin, name: 'help' })
       );
+      await expect(readAssistantSkill('help', 'missing', policy)).rejects.toThrow();
       const cfg = [{ id: skill, skill, plugin, review: true }];
       expect(await selectReview(cfg, [], 'compare ticket WORK-12', policy)).toBe(skill);
       expect(await selectReview(cfg, ['help'], 'hi', policy)).toBeNull();
