@@ -1710,23 +1710,8 @@ export interface PluginSource {
   /** On use, refresh expired entries asynchronously, require a remote check, or stay offline. */
   cache_strategy?: 'background' | 'fresh' | 'cache-only';
   sha256?: string;
-  /** Automatic skills authorized for the assistant. */
+  /** Skills authorized for the assistant. */
   skills?: string[];
-  /** Explicit Slack review actions keyed by skill ID. */
-  reviews?: Record<
-    string,
-    {
-      organization: string;
-      jira: string;
-      endpoint: string;
-      model: string;
-      command: string;
-      aliases?: string[];
-      confirm: string;
-      instruction: string;
-      serviceTier?: string;
-    }
-  >;
 }
 
 /**

@@ -302,11 +302,7 @@ export const configSchema = {
           items: {
             type: 'string',
           },
-          description: 'Automatic skills authorized for the assistant.',
-        },
-        reviews: {
-          $ref: '#/definitions/Record%3Cstring%2Cstructure-src_types_config.ts-59619-59851-src_types_config.ts-59599-59855-src_types_config.ts-59529-59856-src_types_config.ts-58979-59858-src_types_config.ts-0-68997%3E',
-          description: 'Explicit Slack review actions keyed by skill ID.',
+          description: 'Skills authorized for the assistant.',
         },
       },
       required: ['name', 'source'],
@@ -316,55 +312,6 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,structure-src_types_config.ts-59619-59851-src_types_config.ts-59599-59855-src_types_config.ts-59529-59856-src_types_config.ts-58979-59858-src_types_config.ts-0-68997>':
-      {
-        type: 'object',
-        additionalProperties: {
-          type: 'object',
-          properties: {
-            organization: {
-              type: 'string',
-            },
-            jira: {
-              type: 'string',
-            },
-            endpoint: {
-              type: 'string',
-            },
-            model: {
-              type: 'string',
-            },
-            command: {
-              type: 'string',
-            },
-            aliases: {
-              type: 'array',
-              items: {
-                type: 'string',
-              },
-            },
-            confirm: {
-              type: 'string',
-            },
-            instruction: {
-              type: 'string',
-            },
-            serviceTier: {
-              type: 'string',
-            },
-          },
-          required: [
-            'organization',
-            'jira',
-            'endpoint',
-            'model',
-            'command',
-            'confirm',
-            'instruction',
-          ],
-          additionalProperties: false,
-        },
-      },
     'Record<string,CustomToolDefinition>': {
       type: 'object',
       additionalProperties: {
@@ -1370,7 +1317,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1387,7 +1334,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -2319,7 +2266,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2334,14 +2281,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997>>':
+    'Record<string,Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68997>': {
+    'Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660>': {
       type: 'object',
       additionalProperties: false,
     },

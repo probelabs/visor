@@ -182,44 +182,8 @@ skills:
     skill: copy-edit
 ```
 
-The router sees descriptions. Only selected, authorized automatic skills
-supply instructions. Configure dependencies and tools as usual. An
-explicit-only skill cannot be selected by the model.
-
-## Optional Slack review action
-
-For explicit Jira and GitHub reviews, put a review entry under its plugin.
-In the assistant registry, use the same ID and skill name and set
-`review: true`. The reviewer receives a named document lookup only.
-
-```yaml
-plugins:
-  - name: engineering
-    source: /opt/engineering
-    reviews:
-      acceptance:
-        organization: example
-        jira: https://example.atlassian.net
-        endpoint: https://api.example.org/v1
-        model: review-model
-        command: check ticket
-        aliases: [review change]
-        confirm: send review
-        instruction: Compare each acceptance criterion to its tests.
-```
-
-The host needs a Slack bot, authenticated GitHub CLI, `JIRA_EMAIL`,
-`JIRA_API_TOKEN` and `OPENAI_API_KEY`. Match `MODEL_NAME`, `OPENAI_API_URL`
-and `OPENAI_BASE_URL` to the configured model and endpoint. Disable fallback.
-
-Send `check ticket PROJECT-123` or
-`review change https://github.com/example/api/pull/42` in a private,
-internal Slack conversation. Include the ticket key before the URL when
-ambiguous. A URL limits publication to that PR. Append `draft only` to
-suppress the confirmation option.
-
-Only complete private PR reviews offer a one-time confirmation. The
-requester must reply with the exact command in the same thread within
-20 minutes. Visor rechecks the heads and posts only the previewed comment.
-Restarting invalidates pending drafts. Check the PR before retrying an
-interrupted write.
+The router sees descriptions and can select automatic skills. For an
+explicit-only plugin skill, start the current message with the skill name,
+for example `/reuse-first find an HTTP client`. A bare name also works in
+clients that intercept slash commands. Only a user message can activate
+the skill. Configure tool access through the usual skill dependencies.

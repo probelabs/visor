@@ -21,17 +21,7 @@ export async function readSkillPolicy(path: string) {
   const plugins = policy.plugins ?? [];
   if (!Array.isArray(plugins) || new Set(plugins.map(p => p.name)).size !== plugins.length)
     throw Error('Expected unique plugin names');
-  const reviews = new Map<
-    string,
-    NonNullable<PluginSource['reviews']>[string] & { plugin: string; skill: string }
-  >();
-  for (const plugin of plugins) {
-    for (const [skill, review] of Object.entries(plugin.reviews ?? {})) {
-      if (reviews.has(skill)) throw Error('Ambiguous review skill');
-      reviews.set(skill, { ...review, plugin: plugin.name, skill });
-    }
-  }
-  return { ...policy, plugins, reviews };
+  return { ...policy, plugins };
 }
 
 // Only requested for canonical github.com HTTPS sources when checking Git.
@@ -71,6 +61,6 @@ export async function installPlugin(plugin: PluginSource, configPath: string) {
     githubToken,
     refreshInterval: plugin.refresh_interval,
     cacheStrategy: plugin.cache_strategy,
-    requiredSkills: [...(plugin.skills ?? []), ...Object.keys(plugin.reviews ?? {})],
+    requiredSkills: plugin.skills ?? [],
   }) as Promise<{ root: string; sha256: string }>;
 }
