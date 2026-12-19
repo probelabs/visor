@@ -13,14 +13,24 @@ describe('Slack socket de-duplicates duplicate events (message + app_mention sam
     return {
       type: 'events_api',
       envelope_id: `env-msg-${ts}`,
-      payload: { event: { type: 'message', channel: 'C1', ts, text: '<@UFAKEBOT> hello' } },
+      payload: {
+        event: { type: 'message', channel: 'D1', user: 'U_TEST', ts, text: '<@UFAKEBOT> hello' },
+      },
     };
   }
   function mkMention(ts: string) {
     return {
       type: 'events_api',
       envelope_id: `env-men-${ts}`,
-      payload: { event: { type: 'app_mention', channel: 'C1', ts, text: '<@UFAKEBOT> hello' } },
+      payload: {
+        event: {
+          type: 'app_mention',
+          channel: 'D1',
+          user: 'U_TEST',
+          ts,
+          text: '<@UFAKEBOT> hello',
+        },
+      },
     };
   }
 
@@ -45,5 +55,18 @@ describe('Slack socket de-duplicates duplicate events (message + app_mention sam
     await (runner as any).handleMessage(JSON.stringify(mkMsg('4800.1')));
     await (runner as any).handleMessage(JSON.stringify(mkMention('4800.1')));
     expect(spy).toHaveBeenCalledTimes(1);
+    // Socket reconnect can redeliver the same Slack timestamp in a new envelope.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 49000);
+    try {
+      await (runner as any).handleMessage(
+        JSON.stringify({ ...mkMsg('4800.1'), envelope_id: 'retry' })
+      );
+      expect(spy).toHaveBeenCalledTimes(1);
+      await (runner as any).handleMessage(JSON.stringify(mkMsg('4800.2')));
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      spy.mockRestore();
+    }
   });
 });
