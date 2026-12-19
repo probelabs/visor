@@ -134,6 +134,28 @@ describe('AIReviewService', () => {
       );
     });
 
+    it('uses the configured workspace as cwd for multi-repository searches', async () => {
+      const workspacePath = '/data/workspaces/session';
+      const allowedFolders = [workspacePath, '/data/worktrees/gateway'];
+      MockedProbeAgent.mockImplementation(
+        () =>
+          ({
+            initialize: jest.fn().mockResolvedValue(undefined),
+            answer: jest.fn().mockResolvedValue('{"issues":[]}'),
+          }) as any
+      );
+      const service = new AIReviewService({
+        provider: 'mock',
+        model: 'mock',
+        workspacePath,
+        allowedFolders,
+      });
+      await service.executeReview(mockPRInfo, 'security', 'code-review');
+      expect(MockedProbeAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ path: workspacePath, cwd: workspacePath, allowedFolders })
+      );
+    });
+
     it('should execute AI review when API key is available', async () => {
       process.env.GOOGLE_API_KEY = 'test-key';
 

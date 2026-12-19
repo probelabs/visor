@@ -518,6 +518,24 @@ export class SlackSocketRunner implements Runner {
     return info?.isGuest ?? false;
   }
 
+  // Slack can redeliver a message minutes later after a socket reconnect.
+  // Keep insertion order so pruning only visits expired entries, including
+  // on trigger-only traffic. A replay never extends the original deadline.
+  private firstDelivery(key: string): boolean {
+    const now = Date.now();
+    for (const [oldKey, timestamp] of this.processedKeys) {
+      if (now - timestamp < 10 * 60_000) break;
+      this.processedKeys.delete(oldKey);
+    }
+    if (this.processedKeys.has(key)) return false;
+    if (this.processedKeys.size >= 20_000) {
+      const oldest = this.processedKeys.keys().next().value;
+      if (oldest !== undefined) this.processedKeys.delete(oldest);
+    }
+    this.processedKeys.set(key, now);
+    return true;
+  }
+
   private async handleMessage(raw: string): Promise<void> {
     let env: any;
     try {
@@ -684,9 +702,9 @@ export class SlackSocketRunner implements Runner {
         for (const match of matches) {
           // Dedup: use trigger-specific key
           const triggerKey = `trigger:${match.id}:${String(ev.channel || '-')}:${String(ev.ts || ev.event_ts || '-')}`;
-          if (!this.processedKeys.has(triggerKey)) {
-            this.processedKeys.set(triggerKey, Date.now());
-            triggerMatched = true;
+          // Even a duplicate trigger must not fall through to normal chat.
+          triggerMatched = true;
+          if (this.firstDelivery(triggerKey)) {
             this.dispatchMessageTrigger(match, env.payload).catch(err => {
               logger.error(
                 `[SlackSocket] Message trigger dispatch failed (${match.id}): ${err instanceof Error ? err.message : err}`
@@ -760,20 +778,14 @@ export class SlackSocketRunner implements Runner {
       return;
     }
 
-    // Deduplicate duplicate events (e.g., message + app_mention with same ts)
-    try {
-      const key = `${String(ev.channel || '-')}:${String(ev.ts || ev.event_ts || '-')}`;
-      const now = Date.now();
-      for (const [k, t] of this.processedKeys.entries())
-        if (now - t > 10000) this.processedKeys.delete(k);
-      if (this.processedKeys.has(key)) {
-        if (process.env.VISOR_DEBUG === 'true') {
-          logger.debug(`[SlackSocket] Dropping duplicate event key=${key}`);
-        }
-        return;
+    // A message and an app_mention can describe the same Slack post.
+    const key = `${String(ev.channel || '-')}:${String(ev.ts || ev.event_ts || '-')}`;
+    if (!this.firstDelivery(key)) {
+      if (process.env.VISOR_DEBUG === 'true') {
+        logger.debug(`[SlackSocket] Dropping duplicate event key=${key}`);
       }
-      this.processedKeys.set(key, now);
-    } catch {}
+      return;
+    }
 
     // Prepare Slack conversation context (best-effort) for AI prompts and helpers
     let payloadForContext: any = env.payload;

@@ -79,6 +79,30 @@ describe('Slack socket message triggers', () => {
     });
   }
 
+  test('a redelivered trigger stays out of normal chat and old keys expire', async () => {
+    const runner = mkRunner() as any;
+    runner.botUserId = 'UFAKEBOT';
+    const dispatch = jest.spyOn(runner, 'dispatchMessageTrigger').mockResolvedValue(undefined);
+    const msg = JSON.stringify(
+      mkEnv({ channel: 'C0CICD', ts: '2000.005', text: '<@UFAKEBOT> build failed' })
+    );
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      await runner.handleMessage(msg);
+      clock.mockReturnValue(start + 49000);
+      await runner.handleMessage(msg);
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(spy).not.toHaveBeenCalled();
+      clock.mockReturnValue(start + 11 * 60_000);
+      await runner.handleMessage(msg);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test('dispatches workflow when message matches trigger', async () => {
     const runner = mkRunner();
     await (runner as any).handleMessage(

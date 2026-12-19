@@ -3342,6 +3342,10 @@ If you receive a message that the time limit has been reached or your operation 
           cfgAny.path;
         if (Array.isArray(allowedFolders) && allowedFolders.length > 0) {
           (options as any).allowedFolders = allowedFolders;
+          // Probe resolves relative searches from cwd. With multiple checkouts,
+          // path alone lets it default to the common parent of unrelated jobs.
+          const cwd = this.config.cwd || this.config.workspacePath;
+          if (cwd && allowedFolders.includes(cwd)) options.cwd = cwd;
           if (!options.path && preferredPath) {
             (options as any).path = preferredPath;
           }
