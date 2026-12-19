@@ -234,6 +234,15 @@ inputs:
           intent:
             type: string
             description: (Legacy) Specific intent that triggers this skill
+          review:
+            type: boolean
+            description: Route through the host-bound, isolated ticket review.
+          plugin:
+            type: string
+            description: Require this installed plugin to own the named skill.
+          skill:
+            type: string
+            description: Read a pinned skill from the assistant catalogue when activated.
           knowledge:
             type: string
             description: Knowledge content to inject when skill is active
@@ -338,7 +347,7 @@ outputs:
   - name: text
     description: The AI response text
     value_js: |
-      return outputs?.['generate-response']?.text ?? null;
+      return outputs?.review?.text ?? outputs?.['generate-response']?.text ?? null;
 
   - name: intent
     description: The classified intent
@@ -426,6 +435,11 @@ steps:
       const rawSelectedSkills = outputs['route-intent']?.skills ?? [];
       log('[build-config] Route-intent raw output:', JSON.stringify({ intent, skills: rawSelectedSkills, tags, topic: outputs['route-intent']?.topic ?? '' }));
       const skillConfigs = Array.isArray(inputs.skills) ? inputs.skills : [];
+
+      if (skillConfigs.some(s => s.review === true)) {
+        const review = selectReview(skillConfigs, rawSelectedSkills, question);
+        if (review) return { review_skill: review, activated_skills: [review] };
+      }
 
       // Build requires map for dependency expansion
       const requiresMap = {};
@@ -589,6 +603,10 @@ steps:
           parts.push('<skill>');
           parts.push('  <id>' + (skill.id || '') + '</id>');
           parts.push('  <description>' + (skill.description || '') + '</description>');
+          if (!skill.review && (skill.skill || skill.plugin)) {
+            const content = readAssistantSkill(skill.skill || skill.id, skill.plugin);
+            parts.push('  <knowledge>' + content + '</knowledge>');
+          }
           if (skill.knowledge) {
             parts.push('  <knowledge>' + skill.knowledge + '</knowledge>');
           }
@@ -767,7 +785,18 @@ steps:
   # -------------------------------------------------------------------------
   # Step 3: Generate response with dynamic tools and knowledge
   # -------------------------------------------------------------------------
+  review:
+    type: script
+    criticality: internal
+    depends_on: [build-config]
+    if: "!!outputs['build-config']?.review_skill"
+    timeout: 480000
+    guarantee: "output?.text != null"
+    content: |
+      return runReview(outputs['build-config'].review_skill);
+
   generate-response:
+    if: "!outputs['build-config']?.review_skill"
     type: ai
     criticality: internal
     depends_on: [route-intent, build-config]

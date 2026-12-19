@@ -1156,6 +1156,10 @@ interface CheckConfig {
     token?: string;
     /** Number of commits to fetch (0 for full history, default: 1) */
     fetch_depth?: number;
+    /** Serve the cached branch and refresh it in the background, e.g. 5m. */
+    refresh_interval?: string;
+    /** On use, refresh expired entries asynchronously, require a remote check, or stay offline. */
+    cache_strategy?: 'background' | 'fresh' | 'cache-only';
     /** Whether to fetch tags (default: false) */
     fetch_tags?: boolean;
     /** Checkout submodules: false, true, or 'recursive' */
@@ -1842,10 +1846,39 @@ interface GracefulRestartConfig {
      *  If not set, auto-detects: npx re-invokes npx, direct execution re-spawns same binary. */
     restart_command?: string;
 }
+/** A trusted Git distribution or local directory containing skills. */
+interface PluginSource {
+    name: string;
+    source: string;
+    ref?: string;
+    path?: string;
+    inventory?: string;
+    /** Follow a trusted Git branch instead of pinning a digest, e.g. 5m. */
+    refresh_interval?: string;
+    /** On use, refresh expired entries asynchronously, require a remote check, or stay offline. */
+    cache_strategy?: 'background' | 'fresh' | 'cache-only';
+    sha256?: string;
+    /** Automatic skills authorized for the assistant. */
+    skills?: string[];
+    /** Explicit Slack review actions keyed by skill ID. */
+    reviews?: Record<string, {
+        organization: string;
+        jira: string;
+        endpoint: string;
+        model: string;
+        command: string;
+        aliases?: string[];
+        confirm: string;
+        instruction: string;
+        serviceTier?: string;
+    }>;
+}
 /**
  * Main Visor configuration
  */
 interface VisorConfig {
+    /** Plugin sources are honored only in the trusted host configuration. */
+    plugins?: PluginSource[];
     /** Configuration version */
     version: string;
     /** Extends from other configurations - can be file path, HTTP(S) URL, or "default" */
