@@ -237,6 +237,12 @@ inputs:
           plugin:
             type: string
             description: Require this installed plugin to own the named skill.
+          require_slash:
+            type: boolean
+            description: Only activate this skill with a leading slash command from the user.
+          isolated:
+            type: boolean
+            description: Restrict this turn to isolated skills and their declared dependencies.
           skill:
             type: string
             description: Read a pinned skill from the assistant catalogue when activated.
@@ -386,7 +392,7 @@ steps:
           // If skills have descriptions, pass them for classification
           const skills = inputs.skills || [];
           // Extract id and description for classification
-          return skills.filter(s => s.description).map(s => ({
+          return skills.filter(s => s.description && !s.require_slash).map(s => ({
             id: s.id,
             description: s.description,
             requires: s.requires || []
@@ -483,50 +489,6 @@ steps:
         log("⚠️ Unknown intent default_skills detected:", JSON.stringify(unknownDefaultSkills));
       }
 
-      // A user command selects its own dependencies. Router suggestions must
-      // not silently add other capabilities to the command.
-      const commands = skillConfigs.filter(s => s.plugin && (
-        (s.skill || s.id) === requestedSkill || s.plugin + ':' + (s.skill || s.id) === requestedSkill
-      ));
-      if (commands.length > 1) throw new Error('Ambiguous skill command. Use /plugin:skill.');
-      const command = commands[0];
-      const activatedSkillsArr = command ? [command.id] : (Array.isArray(rawSelectedSkills) ? rawSelectedSkills.slice() : []);
-      for (let i = 0; !command && i < defaultSkillsForIntent.length; i++) {
-        const skillId = defaultSkillsForIntent[i];
-        if (activatedSkillsArr.indexOf(skillId) === -1) {
-          activatedSkillsArr.push(skillId);
-        }
-      }
-      // Add always-on skills
-      for (let i = 0; i < skillConfigs.length; i++) {
-        const skill = skillConfigs[i];
-        if (skill.always === true && skill.id && activatedSkillsArr.indexOf(skill.id) === -1) {
-          activatedSkillsArr.push(skill.id);
-        }
-      }
-      let changed = true;
-      while (changed) {
-        changed = false;
-        const currentSkills = activatedSkillsArr.slice();
-        for (let i = 0; i < currentSkills.length; i++) {
-          const skillId = currentSkills[i];
-          const deps = requiresMap[skillId] || [];
-          for (let j = 0; j < deps.length; j++) {
-            const dep = deps[j];
-            if (activatedSkillsArr.indexOf(dep) === -1) {
-              activatedSkillsArr.push(dep);
-              changed = true;
-            }
-          }
-        }
-      }
-
-      const activatedSkills = activatedSkillsArr;
-      const activatedSkillSet = {};
-      for (let i = 0; i < activatedSkills.length; i++) {
-        activatedSkillSet[activatedSkills[i]] = true;
-      }
-
       // Helper function to check if tags/intent match (for backwards compatibility)
       function shouldActivateByTagsOrIntent(itemTags, itemIntent) {
         // Check if any tag matches
@@ -542,6 +504,58 @@ steps:
           return true;
         }
         return false;
+      }
+
+      // Resolve explicit commands before trusting any classifier output.
+      const commands = skillConfigs.filter(s => (s.plugin || s.skill || s.require_slash) && (
+        (s.skill || s.id) === requestedSkill || (s.plugin && s.plugin + ':' + (s.skill || s.id) === requestedSkill)
+      ));
+      if (commands.length > 1) throw new Error('Ambiguous skill command. Use /plugin:skill.');
+      const command = commands[0];
+      const blocked = skillConfigs.filter(s => {
+        if (s.require_slash && (s !== command || !slashSkill)) return true;
+        // A qualified command cannot fall back to another owner via classification.
+        return s.plugin && requestedSkill.includes(':') && requestedSkill.endsWith(':' + (s.skill || s.id)) && s !== command;
+      }).map(s => s.id);
+      const selected = Array.isArray(rawSelectedSkills) ? rawSelectedSkills : [];
+      const roots = command ? [command.id] : selected.concat(defaultSkillsForIntent);
+      if (!command) {
+        skillConfigs.filter(s => (s.plugin || s.skill) && shouldActivateByTagsOrIntent(s.tags, s.intent))
+          .forEach(s => roots.push(s.id));
+      }
+      const isolated = skillConfigs.filter(s => s.isolated && roots.includes(s.id) && !blocked.includes(s.id));
+      const activatedSkillsArr = [];
+      function activate(id) {
+        if (id && !blocked.includes(id) && !activatedSkillsArr.includes(id)) activatedSkillsArr.push(id);
+      }
+      if (isolated.length) {
+        isolated.forEach(skill => activate(skill.id));
+      } else {
+        roots.forEach(activate);
+        skillConfigs.filter(s => s.always === true).forEach(s => activate(s.id));
+      }
+      let changed = true;
+      while (changed) {
+        changed = false;
+        const currentSkills = activatedSkillsArr.slice();
+        for (let i = 0; i < currentSkills.length; i++) {
+          const skillId = currentSkills[i];
+          const deps = requiresMap[skillId] || [];
+          for (let j = 0; j < deps.length; j++) {
+            const dep = deps[j];
+            if (blocked.includes(dep)) throw new Error('Required skill needs a slash command: ' + dep);
+            if (activatedSkillsArr.indexOf(dep) === -1) {
+              activatedSkillsArr.push(dep);
+              changed = true;
+            }
+          }
+        }
+      }
+
+      const activatedSkills = activatedSkillsArr;
+      const activatedSkillSet = {};
+      for (let i = 0; i < activatedSkills.length; i++) {
+        activatedSkillSet[activatedSkills[i]] = true;
       }
 
       // Build MCP servers, knowledge, and bash config from skills + standalone configs
@@ -571,7 +585,7 @@ steps:
           isActive = shouldActivateByTagsOrIntent(skillTags, skillIntent);
         }
 
-        if (isActive) {
+        if (isActive && !blocked.includes(skill.id)) {
           log('[build-config] Activating skill:', skill.id, 'hasTools:', !!skill.tools, 'hasKnowledge:', !!skill.knowledge);
 
           // Normalize skill.tools: support both object format and array-of-strings format
@@ -718,7 +732,7 @@ steps:
       // =========================================================================
       // Process standalone MCP servers (for backwards compatibility)
       // =========================================================================
-      const mcpConfigs = Array.isArray(inputs.mcp_servers) ? inputs.mcp_servers : [];
+      const mcpConfigs = isolated.length ? [] : (Array.isArray(inputs.mcp_servers) ? inputs.mcp_servers : []);
       for (const config of mcpConfigs) {
         const serverTags = Array.isArray(config.tags) ? config.tags : [];
         const serverIntent = config.intent;

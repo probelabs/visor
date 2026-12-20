@@ -180,15 +180,28 @@ skills:
     description: Proofread a draft.
     plugin: writing
     skill: copy-edit
+    require_slash: true
 ```
 
-The router sees descriptions and can select automatic skills. For an
-explicit-only plugin skill, start the current message with the skill name,
-for example `/reuse-first find an HTTP client`. Use `/engineering:reuse-first`
-to select a specific plugin if multiple plugins provide the same skill.
-A qualified command must match both the plugin and the skill.
-For clients that intercept slash commands, qualified names and names with
-a hyphen or underscore also work without the slash.
+When the assistant activates a named plugin skill it loads its instructions
+from the trusted deployment grant. A router match, intent default or
+dependency is enough. This also works for plugin entries marked
+`disable-model-invocation`. Probe still excludes those entries from autonomous
+discovery. Instructions cannot grant tools.
+
+Set `require_slash: true` on a skill to require a leading `/copy-edit` or
+`/writing:copy-edit` in the current user message, optionally after a Slack
+mention. The router, intent defaults, always-on selection and bare names
+cannot activate it. A dependency on a blocked skill fails closed.
+
+Ordinary skills also accept leading commands. For clients that intercept
+slash commands, qualified names and names with a hyphen or underscore
+work without the slash. Use the qualified name for ambiguous commands.
+
+Set `isolated: true` on a skill to limit a routed request to the selected
+isolated skills and their declared dependencies. This omits unrelated
+suggestions, always-on skills and standalone MCP servers. Use this for
+read-only stages that must not inherit general chat tools.
 
 Workflow input expressions can inspect `requestedSkill`, the leading command
 from the current user message without the slash. It is empty for ordinary

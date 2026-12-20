@@ -154,10 +154,10 @@ export class ScriptCheckProvider extends CheckProvider {
         const event = (config as any).eventContext ?? (prInfo as any).eventContext;
         const conversation =
           event?.slack?.conversation ?? event?.conversation ?? (_sessionInfo as any)?.conversation;
-        const requested = requestedSkill(conversation?.current);
-        (ctx as any).requestedSkill = requested ?? '';
+        (ctx as any).requestedSkill = requestedSkill(conversation?.current) ?? '';
+        (ctx as any).slashSkill = requestedSkill(conversation?.current, true) ?? '';
         (ctx as any).readAssistantSkill = (name: string, plugin?: string) =>
-          readAssistantSkill(name, plugin, undefined, requested);
+          readAssistantSkill(name, plugin);
         asyncFunctionNames.add('readAssistantSkill');
       }
 
