@@ -53,7 +53,11 @@ describe('assistant skill activation', () => {
       await expect(readAssistantSkill('missing', plugin, policy, 'missing')).rejects.toThrow();
       runtime.readSkillInstructions.mockResolvedValueOnce(null);
       expect(await readAssistantSkill('help', plugin, policy, 'other')).toContain('/help');
-      await readAssistantSkill('help', plugin, policy, 'help');
+      await readAssistantSkill('help', plugin, policy, 'other:help');
+      expect(runtime.readSkillInstructions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ activate: undefined })
+      );
+      await readAssistantSkill('help', plugin, policy, 'example:help');
       expect(runtime.readSkillInstructions).toHaveBeenLastCalledWith(
         expect.objectContaining({ name: 'help', activate: 'help', allow: ['help'] })
       );
@@ -64,6 +68,11 @@ describe('assistant skill activation', () => {
   it('only accepts a command at the start of the current user message', () => {
     const command = (text: string) => requestedSkill({ role: 'user', text });
     expect(command('<@U123> /my-skill item')).toBe('my-skill');
+    expect(command('<@U123> /example:publish item')).toBe('example:publish');
+    expect(command('example:publish item')).toBe('example:publish');
+    expect(command('/example:publish:other')).toBeUndefined();
+    expect(command('/example:')).toBeUndefined();
+    expect(requestedSkill({ role: 'bot', text: '/example:publish' })).toBeUndefined();
     expect(command('publish my notes')).toBeUndefined();
     expect(command('/publish my notes')).toBe('publish');
     expect(command('my-skill item')).toBe('my-skill');
@@ -73,45 +82,48 @@ describe('assistant skill activation', () => {
   });
 });
 
-it('uses declared dependencies instead of inferred tools for a user command', async () => {
-  jest.doMock('../../src/policy/assistant-skills', () => ({
-    ...jest.requireActual('../../src/policy/assistant-skills'),
-    readAssistantSkill: jest.fn().mockResolvedValue('instructions'),
-  }));
-  const { ScriptCheckProvider } = await import('../../src/providers/script-check-provider');
-  const { readFileSync } = await import('node:fs');
-  const { load } = await import('js-yaml');
-  const workflow = load(
-    readFileSync(join(__dirname, '../../defaults/assistant.yaml'), 'utf8')
-  ) as any;
-  try {
-    const provider = new ScriptCheckProvider();
-    const result = await provider.execute(
-      { files: [] } as any,
-      {
-        ...workflow.steps['build-config'],
-        _workflowId: 'assistant',
-        _stepId: 'build-config',
-        eventContext: { conversation: { current: { role: 'user', text: '/inspect item' } } },
-        workflowInputs: {
-          intents: [{ id: 'chat', default_skills: ['write'] }],
-          skills: [
-            { id: 'inspect', plugin: 'example', requires: ['read'] },
-            { id: 'read' },
-            { id: 'write', tools: { bash: {} } },
-          ],
+it.each(['/inspect', '/example:inspect', 'example:inspect'])(
+  'uses only declared dependencies for %s',
+  async command => {
+    jest.doMock('../../src/policy/assistant-skills', () => ({
+      ...jest.requireActual('../../src/policy/assistant-skills'),
+      readAssistantSkill: jest.fn().mockResolvedValue('instructions'),
+    }));
+    const { ScriptCheckProvider } = await import('../../src/providers/script-check-provider');
+    const { readFileSync } = await import('node:fs');
+    const { load } = await import('js-yaml');
+    const workflow = load(
+      readFileSync(join(__dirname, '../../defaults/assistant.yaml'), 'utf8')
+    ) as any;
+    try {
+      const provider = new ScriptCheckProvider();
+      const result = await provider.execute(
+        { files: [] } as any,
+        {
+          ...workflow.steps['build-config'],
+          _workflowId: 'assistant',
+          _stepId: 'build-config',
+          eventContext: { conversation: { current: { role: 'user', text: command + ' item' } } },
+          workflowInputs: {
+            intents: [{ id: 'chat', default_skills: ['write'] }],
+            skills: [
+              { id: 'inspect', plugin: 'example', requires: ['read'] },
+              { id: 'read' },
+              { id: 'write', tools: { bash: {} } },
+            ],
+          },
         },
-      },
-      new Map([
-        ['route-intent', { issues: [], output: { intent: 'chat', skills: ['write'] } } as any],
-      ])
-    );
-    expect(result.output).toMatchObject({
-      activated_skills: ['inspect', 'read'],
-      knowledge_content: expect.stringContaining('instructions'),
-      bash_enabled: false,
-    });
-  } finally {
-    jest.dontMock('../../src/policy/assistant-skills');
+        new Map([
+          ['route-intent', { issues: [], output: { intent: 'chat', skills: ['write'] } } as any],
+        ])
+      );
+      expect(result.output).toMatchObject({
+        activated_skills: ['inspect', 'read'],
+        knowledge_content: expect.stringContaining('instructions'),
+        bash_enabled: false,
+      });
+    } finally {
+      jest.dontMock('../../src/policy/assistant-skills');
+    }
   }
-});
+);
