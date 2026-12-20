@@ -28565,6 +28565,44 @@ var init_workflow_registry = __esm({
   }
 });
 
+// src/policy/assistant-skills.ts
+function requestedSkill(current) {
+  if (current?.role !== "user" || typeof current.text !== "string") return;
+  const match = current.text.match(
+    /^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i
+  );
+  if (!match || !match[1] && !/[-_:]/.test(match[2])) return;
+  return match[2].toLowerCase();
+}
+async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
+  const { ProbeAgent: ProbeAgent3 } = require("@probelabs/probe");
+  if (plugin === void 0) {
+    const { bundle: bundle2 } = await resolveSkillGrant("assistant", void 0, policy, { skills: [name] });
+    return ProbeAgent3.readAutomaticSkill({ ...bundle2, name });
+  }
+  if (!policy) throw new Error("Missing VISOR_SKILL_POLICY");
+  const { plugins } = await readSkillPolicy(policy);
+  const source = plugins.find((p) => p.name === plugin);
+  if (!source || !Array.isArray(source.skills) || !source.skills.includes(name)) {
+    throw new Error("Skill not authorized for assistant");
+  }
+  const bundle = await installPlugin(source, policy);
+  const options = { ...bundle, name, plugin, allow: [name] };
+  if (!ProbeAgent3.readSkillInstructions) return ProbeAgent3.readAutomaticSkill(options);
+  const body = await ProbeAgent3.readSkillInstructions({
+    ...options,
+    activate: requested === name || requested === `${plugin}:${name}` ? name : void 0
+  });
+  return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
+}
+var init_assistant_skills = __esm({
+  "src/policy/assistant-skills.ts"() {
+    "use strict";
+    init_skill_host();
+    init_skill_policy();
+  }
+});
+
 // src/workflow-executor.ts
 var WorkflowExecutor;
 var init_workflow_executor = __esm({
@@ -36080,6 +36118,7 @@ var init_workflow_check_provider = __esm({
   "src/providers/workflow-check-provider.ts"() {
     "use strict";
     init_check_provider_interface();
+    init_assistant_skills();
     init_workflow_registry();
     init_workflow_executor();
     init_logger();
@@ -36429,6 +36468,7 @@ var init_workflow_check_provider = __esm({
           env: process.env,
           slack,
           conversation,
+          requestedSkill: requestedSkill(conversation?.current) ?? "",
           outputs_history,
           // Include parent workflow inputs for templates like {{ inputs.question }}
           inputs: parentInputs,
@@ -70995,42 +71035,6 @@ ${snippet}`
         ];
       }
     };
-  }
-});
-
-// src/policy/assistant-skills.ts
-function requestedSkill(current) {
-  if (current?.role !== "user" || typeof current.text !== "string") return;
-  const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+)(?=\s|$)/i);
-  if (!match || !match[1] && !/[-_]/.test(match[2])) return;
-  return match[2].toLowerCase();
-}
-async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
-  const { ProbeAgent: ProbeAgent3 } = require("@probelabs/probe");
-  if (plugin === void 0) {
-    const { bundle: bundle2 } = await resolveSkillGrant("assistant", void 0, policy, { skills: [name] });
-    return ProbeAgent3.readAutomaticSkill({ ...bundle2, name });
-  }
-  if (!policy) throw new Error("Missing VISOR_SKILL_POLICY");
-  const { plugins } = await readSkillPolicy(policy);
-  const source = plugins.find((p) => p.name === plugin);
-  if (!source || !Array.isArray(source.skills) || !source.skills.includes(name)) {
-    throw new Error("Skill not authorized for assistant");
-  }
-  const bundle = await installPlugin(source, policy);
-  const options = { ...bundle, name, plugin, allow: [name] };
-  if (!ProbeAgent3.readSkillInstructions) return ProbeAgent3.readAutomaticSkill(options);
-  const body = await ProbeAgent3.readSkillInstructions({
-    ...options,
-    activate: requested === name ? name : void 0
-  });
-  return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
-}
-var init_assistant_skills = __esm({
-  "src/policy/assistant-skills.ts"() {
-    "use strict";
-    init_skill_host();
-    init_skill_policy();
   }
 });
 

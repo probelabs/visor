@@ -374,6 +374,44 @@ var init_skill_policy = __esm({
   }
 });
 
+// src/policy/assistant-skills.ts
+function requestedSkill(current) {
+  if (current?.role !== "user" || typeof current.text !== "string") return;
+  const match = current.text.match(
+    /^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i
+  );
+  if (!match || !match[1] && !/[-_:]/.test(match[2])) return;
+  return match[2].toLowerCase();
+}
+async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
+  const { ProbeAgent: ProbeAgent2 } = __require("@probelabs/probe");
+  if (plugin === void 0) {
+    const { bundle: bundle2 } = await resolveSkillGrant("assistant", void 0, policy, { skills: [name] });
+    return ProbeAgent2.readAutomaticSkill({ ...bundle2, name });
+  }
+  if (!policy) throw new Error("Missing VISOR_SKILL_POLICY");
+  const { plugins } = await readSkillPolicy(policy);
+  const source = plugins.find((p) => p.name === plugin);
+  if (!source || !Array.isArray(source.skills) || !source.skills.includes(name)) {
+    throw new Error("Skill not authorized for assistant");
+  }
+  const bundle = await installPlugin(source, policy);
+  const options = { ...bundle, name, plugin, allow: [name] };
+  if (!ProbeAgent2.readSkillInstructions) return ProbeAgent2.readAutomaticSkill(options);
+  const body = await ProbeAgent2.readSkillInstructions({
+    ...options,
+    activate: requested === name || requested === `${plugin}:${name}` ? name : void 0
+  });
+  return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
+}
+var init_assistant_skills = __esm({
+  "src/policy/assistant-skills.ts"() {
+    "use strict";
+    init_skill_host();
+    init_skill_policy();
+  }
+});
+
 // src/utils/recover-review.ts
 import Ajv from "ajv";
 async function recoverReview(agent, request, response, schema, cleanup, signal) {
@@ -5589,7 +5627,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-S4CU5QQB.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-V2W6INQB.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17201,7 +17239,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-GF2RRCT4.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-WNQS3ZUD.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17369,7 +17407,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-GF2RRCT4.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-WNQS3ZUD.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17427,7 +17465,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-SGFBDZSL.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-O53AWQAK.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -46372,42 +46410,6 @@ ${snippet}`
   }
 });
 
-// src/policy/assistant-skills.ts
-function requestedSkill(current) {
-  if (current?.role !== "user" || typeof current.text !== "string") return;
-  const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+)(?=\s|$)/i);
-  if (!match || !match[1] && !/[-_]/.test(match[2])) return;
-  return match[2].toLowerCase();
-}
-async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
-  const { ProbeAgent: ProbeAgent2 } = __require("@probelabs/probe");
-  if (plugin === void 0) {
-    const { bundle: bundle2 } = await resolveSkillGrant("assistant", void 0, policy, { skills: [name] });
-    return ProbeAgent2.readAutomaticSkill({ ...bundle2, name });
-  }
-  if (!policy) throw new Error("Missing VISOR_SKILL_POLICY");
-  const { plugins } = await readSkillPolicy(policy);
-  const source = plugins.find((p) => p.name === plugin);
-  if (!source || !Array.isArray(source.skills) || !source.skills.includes(name)) {
-    throw new Error("Skill not authorized for assistant");
-  }
-  const bundle = await installPlugin(source, policy);
-  const options = { ...bundle, name, plugin, allow: [name] };
-  if (!ProbeAgent2.readSkillInstructions) return ProbeAgent2.readAutomaticSkill(options);
-  const body = await ProbeAgent2.readSkillInstructions({
-    ...options,
-    activate: requested === name ? name : void 0
-  });
-  return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
-}
-var init_assistant_skills = __esm({
-  "src/policy/assistant-skills.ts"() {
-    "use strict";
-    init_skill_host();
-    init_skill_policy();
-  }
-});
-
 // src/utils/script-tool-environment.ts
 import * as acorn from "acorn";
 import * as walk from "acorn-walk";
@@ -46684,8 +46686,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-5X5Z3FDD.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-SGFBDZSL.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-3ZKBSMY6.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-O53AWQAK.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -50254,6 +50256,7 @@ var WorkflowCheckProvider;
 var init_workflow_check_provider = __esm({
   "src/providers/workflow-check-provider.ts"() {
     init_check_provider_interface();
+    init_assistant_skills();
     init_workflow_registry();
     init_workflow_executor();
     init_logger();
@@ -50601,6 +50604,7 @@ var init_workflow_check_provider = __esm({
           env: process.env,
           slack,
           conversation,
+          requestedSkill: requestedSkill(conversation?.current) ?? "",
           outputs_history,
           // Include parent workflow inputs for templates like {{ inputs.question }}
           inputs: parentInputs,
@@ -51174,4 +51178,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-SDUISCGE.mjs.map
+//# sourceMappingURL=chunk-LNSWDLKM.mjs.map

@@ -358892,8 +358892,8 @@ const skill_policy_1 = __nccwpck_require__(52368);
 function requestedSkill(current) {
     if (current?.role !== 'user' || typeof current.text !== 'string')
         return;
-    const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+)(?=\s|$)/i);
-    if (!match || (!match[1] && !/[-_]/.test(match[2])))
+    const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i);
+    if (!match || (!match[1] && !/[-_:]/.test(match[2])))
         return;
     return match[2].toLowerCase();
 }
@@ -358916,7 +358916,7 @@ async function readAssistantSkill(name, plugin, policy = skill_host_1.hostSkillP
         return ProbeAgent.readAutomaticSkill(options);
     const body = await ProbeAgent.readSkillInstructions({
         ...options,
-        activate: requested === name ? name : undefined,
+        activate: requested === name || requested === `${plugin}:${name}` ? name : undefined,
     });
     return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
 }
@@ -378327,6 +378327,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.WorkflowCheckProvider = void 0;
 const check_provider_interface_1 = __nccwpck_require__(95445);
+const assistant_skills_1 = __nccwpck_require__(5911);
 const workflow_registry_1 = __nccwpck_require__(21546);
 const workflow_executor_1 = __nccwpck_require__(51600);
 const logger_1 = __nccwpck_require__(62465);
@@ -378778,6 +378779,7 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
             env: process.env,
             slack,
             conversation,
+            requestedSkill: (0, assistant_skills_1.requestedSkill)(conversation?.current) ?? '',
             outputs_history,
             // Include parent workflow inputs for templates like {{ inputs.question }}
             inputs: parentInputs,
@@ -694729,8 +694731,8 @@ const actionsInto = {
  * nested array/set/map.
  *
  * @param value - A representative value (the kind to copy structurally).
- * @returns A fresh `Array` / `Set` / `Map` / `Record` (or `value` itself if it
- * is not one of those types).
+ * @returns A fresh `Array` / `Set` / `Map` / `Record` (`{}` for any other
+ * object), or `value` itself for non-objects.
  */
 function emptyLike(value) {
     if (Array.isArray(value)) {
@@ -694887,7 +694889,11 @@ function mergeArraysInto$1(mut_target, values) {
     // applies) or a clone we made ourselves, so the source can never be
     // touched through this assignment.
     const target = mut_target.value;
-    target.splice(0, target.length, ...result);
+    target.length = result.length;
+    // eslint-disable-next-line unicorn/no-for-loop -- Index assignment avoids push overhead on large arrays.
+    for (let mut_index = 0; mut_index < result.length; mut_index++) {
+        target[mut_index] = result[mut_index];
+    }
 }
 /**
  * The default strategy to merge sets into a target set.
@@ -694962,8 +694968,7 @@ function getObjectType(object) {
     return ObjectType.OTHER;
 }
 /**
- * Get the keys of the given object(s) including symbol keys.
- * If an array is given, the keys of all the objects within the array are returned.
+ * Get the keys of the given objects including symbol keys.
  *
  * Note: Only keys to enumerable properties are returned.
  *
@@ -695012,11 +695017,11 @@ function getKeysOfObject(object) {
     return [...Object.keys(object), ...symbols];
 }
 /**
- * Does the given object have the given property.
+ * Does the given object have the given own enumerable property.
  *
  * @param object - The object to test.
  * @param property - The property to test.
- * @returns Whether the object has the property.
+ * @returns Whether the object has the own enumerable property.
  */
 function objectHasProperty(object, property) {
     return typeof object === "object" && Object.prototype.propertyIsEnumerable.call(object, property);
