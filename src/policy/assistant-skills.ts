@@ -5,8 +5,10 @@ import { resolveSkillGrant } from './skill-policy';
 // Accept a bare name too, since some chat clients intercept slash commands.
 export function requestedSkill(current?: { role?: string; text?: string }): string | undefined {
   if (current?.role !== 'user' || typeof current.text !== 'string') return;
-  const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+)(?=\s|$)/i);
-  if (!match || (!match[1] && !/[-_]/.test(match[2]))) return;
+  const match = current.text.match(
+    /^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i
+  );
+  if (!match || (!match[1] && !/[-_:]/.test(match[2]))) return;
   return match[2].toLowerCase();
 }
 
@@ -32,7 +34,7 @@ export async function readAssistantSkill(
   if (!ProbeAgent.readSkillInstructions) return ProbeAgent.readAutomaticSkill(options);
   const body = await ProbeAgent.readSkillInstructions({
     ...options,
-    activate: requested === name ? name : undefined,
+    activate: requested === name || requested === `${plugin}:${name}` ? name : undefined,
   });
   return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
 }

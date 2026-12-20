@@ -485,7 +485,11 @@ steps:
 
       // A user command selects its own dependencies. Router suggestions must
       // not silently add other capabilities to the command.
-      const command = skillConfigs.find(s => s.plugin && (s.skill || s.id) === requestedSkill);
+      const commands = skillConfigs.filter(s => s.plugin && (
+        (s.skill || s.id) === requestedSkill || s.plugin + ':' + (s.skill || s.id) === requestedSkill
+      ));
+      if (commands.length > 1) throw new Error('Ambiguous skill command. Use /plugin:skill.');
+      const command = commands[0];
       const activatedSkillsArr = command ? [command.id] : (Array.isArray(rawSelectedSkills) ? rawSelectedSkills.slice() : []);
       for (let i = 0; !command && i < defaultSkillsForIntent.length; i++) {
         const skillId = defaultSkillsForIntent[i];

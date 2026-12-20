@@ -3,6 +3,7 @@
  */
 
 import { CheckProvider, CheckProviderConfig, ExecutionContext } from './check-provider.interface';
+import { requestedSkill } from '../policy/assistant-skills';
 import { PRInfo } from '../pr-analyzer';
 import { ReviewSummary } from '../reviewer';
 import { WorkflowRegistry } from '../workflow-registry';
@@ -538,6 +539,7 @@ export class WorkflowCheckProvider extends CheckProvider {
       env: process.env,
       slack,
       conversation,
+      requestedSkill: requestedSkill(conversation?.current) ?? '',
       outputs_history,
       // Include parent workflow inputs for templates like {{ inputs.question }}
       inputs: parentInputs,

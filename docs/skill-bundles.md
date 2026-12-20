@@ -184,8 +184,15 @@ skills:
 
 The router sees descriptions and can select automatic skills. For an
 explicit-only plugin skill, start the current message with the skill name,
-for example `/reuse-first find an HTTP client`. For clients that intercept slash
-commands, names with a hyphen or underscore also work without the slash.
-An explicit command uses its declared dependencies and always-on skills.
-Router suggestions and intent defaults cannot expand its tool access. Only a user message can activate
-the skill. Configure tool access through the usual skill dependencies.
+for example `/reuse-first find an HTTP client`. Use `/engineering:reuse-first`
+to select a specific plugin if multiple plugins provide the same skill.
+A qualified command must match both the plugin and the skill.
+For clients that intercept slash commands, qualified names and names with
+a hyphen or underscore also work without the slash.
+
+Workflow input expressions can inspect `requestedSkill`, the leading command
+from the current user message without the slash. It is empty for ordinary
+prose and bot messages. A qualified command keeps its plugin prefix.
+The assistant still checks the host grant and plugin ownership. An explicit
+command uses its declared dependencies and always-on skills. Router
+suggestions and intent defaults cannot expand its tool access.
