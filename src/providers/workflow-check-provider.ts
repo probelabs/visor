@@ -837,6 +837,8 @@ export class WorkflowCheckProvider extends CheckProvider {
       sessionId: generateHumanId(),
       event: parentContext?.event || prInfo.eventType,
       debug: parentContext?.debug || false,
+      // Isolate history, but charge child model calls to the original session's fair queue.
+      sharedConcurrencyLimiter: parentContext?.sharedConcurrencyLimiter,
       maxParallelism: parentContext?.maxParallelism,
       failFast: parentContext?.failFast,
       // Propagate wrapped execution hooks (mocks, octokit, etc.) into the child so
