@@ -28566,15 +28566,15 @@ var init_workflow_registry = __esm({
 });
 
 // src/policy/assistant-skills.ts
-function requestedSkill(current) {
+function requestedSkill(current, requireSlash = false) {
   if (current?.role !== "user" || typeof current.text !== "string") return;
   const match = current.text.match(
     /^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i
   );
-  if (!match || !match[1] && !/[-_:]/.test(match[2])) return;
+  if (!match || !match[1] && (requireSlash || !/[-_:]/.test(match[2]))) return;
   return match[2].toLowerCase();
 }
-async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
+async function readAssistantSkill(name, plugin, policy = hostSkillPolicy) {
   const { ProbeAgent: ProbeAgent3 } = require("@probelabs/probe");
   if (plugin === void 0) {
     const { bundle: bundle2 } = await resolveSkillGrant("assistant", void 0, policy, { skills: [name] });
@@ -28589,11 +28589,9 @@ async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, reques
   const bundle = await installPlugin(source, policy);
   const options = { ...bundle, name, plugin, allow: [name] };
   if (!ProbeAgent3.readSkillInstructions) return ProbeAgent3.readAutomaticSkill(options);
-  const body = await ProbeAgent3.readSkillInstructions({
-    ...options,
-    activate: requested === name || requested === `${plugin}:${name}` ? name : void 0
-  });
-  return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
+  const body = await ProbeAgent3.readSkillInstructions({ ...options, activate: name });
+  if (body == null) throw new Error("Unavailable assistant skill: " + name);
+  return body;
 }
 var init_assistant_skills = __esm({
   "src/policy/assistant-skills.ts"() {
@@ -71626,9 +71624,9 @@ var init_script_check_provider = __esm({
           if (config._workflowId === "assistant" && config._stepId === "build-config") {
             const event = config.eventContext ?? prInfo.eventContext;
             const conversation = event?.slack?.conversation ?? event?.conversation ?? _sessionInfo?.conversation;
-            const requested = requestedSkill(conversation?.current);
-            ctx.requestedSkill = requested ?? "";
-            ctx.readAssistantSkill = (name, plugin) => readAssistantSkill(name, plugin, void 0, requested);
+            ctx.requestedSkill = requestedSkill(conversation?.current) ?? "";
+            ctx.slashSkill = requestedSkill(conversation?.current, true) ?? "";
+            ctx.readAssistantSkill = (name, plugin) => readAssistantSkill(name, plugin);
             asyncFunctionNames.add("readAssistantSkill");
           }
           if (hasTools) {

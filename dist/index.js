@@ -358887,17 +358887,17 @@ exports.requestedSkill = requestedSkill;
 exports.readAssistantSkill = readAssistantSkill;
 const skill_host_1 = __nccwpck_require__(48504);
 const skill_policy_1 = __nccwpck_require__(52368);
-// Only the current user's leading command can activate a manual skill.
+// Parse only the current user’s leading command.
 // Accept a bare name too, since some chat clients intercept slash commands.
-function requestedSkill(current) {
+function requestedSkill(current, requireSlash = false) {
     if (current?.role !== 'user' || typeof current.text !== 'string')
         return;
     const match = current.text.match(/^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i);
-    if (!match || (!match[1] && !/[-_:]/.test(match[2])))
+    if (!match || (!match[1] && (requireSlash || !/[-_:]/.test(match[2]))))
         return;
     return match[2].toLowerCase();
 }
-async function readAssistantSkill(name, plugin, policy = skill_host_1.hostSkillPolicy, requested) {
+async function readAssistantSkill(name, plugin, policy = skill_host_1.hostSkillPolicy) {
     const { ProbeAgent } = __nccwpck_require__(44965);
     if (plugin === undefined) {
         const { bundle } = await (0, skill_policy_1.resolveSkillGrant)('assistant', undefined, policy, { skills: [name] });
@@ -358914,11 +358914,12 @@ async function readAssistantSkill(name, plugin, policy = skill_host_1.hostSkillP
     const options = { ...bundle, name, plugin, allow: [name] };
     if (!ProbeAgent.readSkillInstructions)
         return ProbeAgent.readAutomaticSkill(options);
-    const body = await ProbeAgent.readSkillInstructions({
-        ...options,
-        activate: requested === name || requested === `${plugin}:${name}` ? name : undefined,
-    });
-    return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
+    // Visor has selected this named entry from the deployment grant. This
+    // doesn't make the skill discoverable through Probe's own catalogue.
+    const body = await ProbeAgent.readSkillInstructions({ ...options, activate: name });
+    if (body == null)
+        throw new Error('Unavailable assistant skill: ' + name);
+    return body;
 }
 
 
@@ -377452,9 +377453,9 @@ class ScriptCheckProvider extends check_provider_interface_1.CheckProvider {
                 config._stepId === 'build-config') {
                 const event = config.eventContext ?? prInfo.eventContext;
                 const conversation = event?.slack?.conversation ?? event?.conversation ?? _sessionInfo?.conversation;
-                const requested = (0, assistant_skills_1.requestedSkill)(conversation?.current);
-                ctx.requestedSkill = requested ?? '';
-                ctx.readAssistantSkill = (name, plugin) => (0, assistant_skills_1.readAssistantSkill)(name, plugin, undefined, requested);
+                ctx.requestedSkill = (0, assistant_skills_1.requestedSkill)(conversation?.current) ?? '';
+                ctx.slashSkill = (0, assistant_skills_1.requestedSkill)(conversation?.current, true) ?? '';
+                ctx.readAssistantSkill = (name, plugin) => (0, assistant_skills_1.readAssistantSkill)(name, plugin);
                 asyncFunctionNames.add('readAssistantSkill');
             }
             if (hasTools) {

@@ -375,15 +375,15 @@ var init_skill_policy = __esm({
 });
 
 // src/policy/assistant-skills.ts
-function requestedSkill(current) {
+function requestedSkill(current, requireSlash = false) {
   if (current?.role !== "user" || typeof current.text !== "string") return;
   const match = current.text.match(
     /^\s*(?:<@[A-Z0-9]+>\s+)?(\/?)([a-z0-9_-]+(?::[a-z0-9_-]+)?)(?=\s|$)/i
   );
-  if (!match || !match[1] && !/[-_:]/.test(match[2])) return;
+  if (!match || !match[1] && (requireSlash || !/[-_:]/.test(match[2]))) return;
   return match[2].toLowerCase();
 }
-async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, requested) {
+async function readAssistantSkill(name, plugin, policy = hostSkillPolicy) {
   const { ProbeAgent: ProbeAgent2 } = __require("@probelabs/probe");
   if (plugin === void 0) {
     const { bundle: bundle2 } = await resolveSkillGrant("assistant", void 0, policy, { skills: [name] });
@@ -398,11 +398,9 @@ async function readAssistantSkill(name, plugin, policy = hostSkillPolicy, reques
   const bundle = await installPlugin(source, policy);
   const options = { ...bundle, name, plugin, allow: [name] };
   if (!ProbeAgent2.readSkillInstructions) return ProbeAgent2.readAutomaticSkill(options);
-  const body = await ProbeAgent2.readSkillInstructions({
-    ...options,
-    activate: requested === name || requested === `${plugin}:${name}` ? name : void 0
-  });
-  return body ?? `Ask the user to start their message with /${name} to invoke this skill.`;
+  const body = await ProbeAgent2.readSkillInstructions({ ...options, activate: name });
+  if (body == null) throw new Error("Unavailable assistant skill: " + name);
+  return body;
 }
 var init_assistant_skills = __esm({
   "src/policy/assistant-skills.ts"() {
@@ -5627,7 +5625,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-V2W6INQB.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-XYOSD5MY.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17239,7 +17237,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-WNQS3ZUD.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-L2J6LGUH.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17407,7 +17405,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-WNQS3ZUD.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-L2J6LGUH.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17465,7 +17463,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-O53AWQAK.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-5K4QWBFT.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -46686,8 +46684,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-3ZKBSMY6.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-O53AWQAK.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-MHKKD4GJ.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-5K4QWBFT.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -46998,9 +46996,9 @@ var init_script_check_provider = __esm({
           if (config._workflowId === "assistant" && config._stepId === "build-config") {
             const event = config.eventContext ?? prInfo.eventContext;
             const conversation = event?.slack?.conversation ?? event?.conversation ?? _sessionInfo?.conversation;
-            const requested = requestedSkill(conversation?.current);
-            ctx.requestedSkill = requested ?? "";
-            ctx.readAssistantSkill = (name, plugin) => readAssistantSkill(name, plugin, void 0, requested);
+            ctx.requestedSkill = requestedSkill(conversation?.current) ?? "";
+            ctx.slashSkill = requestedSkill(conversation?.current, true) ?? "";
+            ctx.readAssistantSkill = (name, plugin) => readAssistantSkill(name, plugin);
             asyncFunctionNames.add("readAssistantSkill");
           }
           if (hasTools) {
@@ -51178,4 +51176,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-LNSWDLKM.mjs.map
+//# sourceMappingURL=chunk-RAY46XVF.mjs.map
