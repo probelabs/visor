@@ -640,6 +640,13 @@ export class SlackFrontend implements Frontend {
         return;
       }
 
+      // A provider can emit a tool request as ordinary text. Never forward
+      // that internal protocol to the scheduled destination.
+      if (isScheduledReminder && /^\s*<tool_call(?:\s|>)/i.test(text)) {
+        ctx.logger.error(`[slack-frontend] suppressed unexecuted tool call for ${checkId}`);
+        return;
+      }
+
       // Allow scheduled jobs to suppress output by responding with [SILENT]
       if (/^\[SILENT\]/i.test(text.trim())) {
         ctx.logger.info(

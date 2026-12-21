@@ -683,6 +683,8 @@ export class Scheduler {
         this.cancelSchedule(schedule.id);
         return;
       }
+      // The cron callback can outlive edits to the stored workflow or destination.
+      schedule = fresh;
     } catch {
       // If we can't check the DB, log and proceed (don't block execution on DB errors)
       logger.warn(
@@ -867,6 +869,17 @@ export class Scheduler {
     );
   }
 
+  // The engine can resolve with terminal failures. Throw inside trackExecution
+  // so the task and the schedule agree. A recovered attempt is not a failure.
+  private checkScheduledResult(result: import('../output-formatters').AnalysisResult) {
+    const failures = result?.executionStatistics?.unresolvedFailures;
+    if (failures?.length) {
+      const checks = [...new Set(failures.map(f => f.checkName))];
+      throw new Error(`Scheduled checks failed: ${checks.join(', ')}`);
+    }
+    return result;
+  }
+
   private async runWorkflow(schedule: Schedule): Promise<unknown> {
     // Handle simple reminders (no workflow set) - run through default chat workflow
     if (!schedule.workflow) {
@@ -937,8 +950,8 @@ export class Scheduler {
     }
 
     // Execute the workflow
-    const schedExecFn = () =>
-      runEngine.executeChecks({
+    const schedExecFn = async () => {
+      const result = await runEngine.executeChecks({
         checks: checksToRun,
         showDetails: true,
         outputFormat: 'json',
@@ -947,6 +960,8 @@ export class Scheduler {
         debug: process.env.VISOR_DEBUG === 'true',
         inputs,
       } as any);
+      return this.checkScheduledResult(result);
+    };
     if (this.taskStore) {
       const { trackExecution } = await import('../agent-protocol/track-execution');
       await trackExecution(
@@ -1034,8 +1049,8 @@ export class Scheduler {
     const conversationCtx = syntheticPayload.conversation as Record<string, unknown>;
     const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
 
-    const schedExecFn = () =>
-      runEngine.executeChecks({
+    const schedExecFn = async () => {
+      const result = await runEngine.executeChecks({
         checks: allChecks,
         showDetails: true,
         outputFormat: 'json',
@@ -1044,6 +1059,8 @@ export class Scheduler {
         debug: process.env.VISOR_DEBUG === 'true',
         inputs: { ...schedule.workflowInputs, text: message },
       } as any);
+      return this.checkScheduledResult(result);
+    };
 
     if (this.taskStore) {
       const { trackExecution } = await import('../agent-protocol/track-execution');
