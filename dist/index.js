@@ -387053,7 +387053,7 @@ class Scheduler {
             'visor.scheduler.recurring': schedule.isRecurring,
             // Stable across firings without sending user-supplied names or reminder text.
             'visor.scheduler.job_hash': (0, node_crypto_1.createHash)('sha256').update(schedule.id).digest('hex').slice(0, 16),
-        }, { source, workflowId, root: true }, () => this.runWorkflow(schedule));
+        }, { source, workflowId, root: true }, () => this.runWorkflow(schedule, test));
     }
     // The engine can resolve with terminal failures. Throw inside trackExecution
     // so the task and the schedule agree. A recovered attempt is not a failure.
@@ -387065,7 +387065,7 @@ class Scheduler {
         }
         return result;
     }
-    async runWorkflow(schedule) {
+    async runWorkflow(schedule, test = false) {
         // Handle simple reminders (no workflow set) - run through default chat workflow
         if (!schedule.workflow) {
             return this.executeSimpleReminder(schedule);
@@ -387090,6 +387090,7 @@ class Scheduler {
                 type: 'schedule_triggered',
                 schedule_id: schedule.id,
                 workflow: schedule.workflow,
+                test,
                 creator_id: schedule.creatorId,
                 creator_context: schedule.creatorContext,
                 channel: schedule.outputContext?.target,

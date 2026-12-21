@@ -42672,7 +42672,7 @@ var init_scheduler = __esm({
             "visor.scheduler.job_hash": (0, import_node_crypto2.createHash)("sha256").update(schedule.id).digest("hex").slice(0, 16)
           },
           { source, workflowId, root: true },
-          () => this.runWorkflow(schedule)
+          () => this.runWorkflow(schedule, test)
         );
       }
       // The engine can resolve with terminal failures. Throw inside trackExecution
@@ -42685,7 +42685,7 @@ var init_scheduler = __esm({
         }
         return result;
       }
-      async runWorkflow(schedule) {
+      async runWorkflow(schedule, test = false) {
         if (!schedule.workflow) {
           return this.executeSimpleReminder(schedule);
         }
@@ -42707,6 +42707,7 @@ var init_scheduler = __esm({
             type: "schedule_triggered",
             schedule_id: schedule.id,
             workflow: schedule.workflow,
+            test,
             creator_id: schedule.creatorId,
             creator_context: schedule.creatorContext,
             channel: schedule.outputContext?.target,

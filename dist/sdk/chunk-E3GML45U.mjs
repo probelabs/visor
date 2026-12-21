@@ -5625,7 +5625,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-VABZLVAG.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-G7PLUIGR.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17237,7 +17237,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-NTRX4WCN.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-HWGJUX37.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17405,7 +17405,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-NTRX4WCN.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-HWGJUX37.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17463,7 +17463,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-JLJJKTT4.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-Y4QPBEZT.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -18968,7 +18968,7 @@ var init_scheduler = __esm({
             "visor.scheduler.job_hash": createHash2("sha256").update(schedule.id).digest("hex").slice(0, 16)
           },
           { source, workflowId, root: true },
-          () => this.runWorkflow(schedule)
+          () => this.runWorkflow(schedule, test)
         );
       }
       // The engine can resolve with terminal failures. Throw inside trackExecution
@@ -18981,7 +18981,7 @@ var init_scheduler = __esm({
         }
         return result;
       }
-      async runWorkflow(schedule) {
+      async runWorkflow(schedule, test = false) {
         if (!schedule.workflow) {
           return this.executeSimpleReminder(schedule);
         }
@@ -19003,6 +19003,7 @@ var init_scheduler = __esm({
             type: "schedule_triggered",
             schedule_id: schedule.id,
             workflow: schedule.workflow,
+            test,
             creator_id: schedule.creatorId,
             creator_context: schedule.creatorContext,
             channel: schedule.outputContext?.target,
@@ -46701,8 +46702,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-7B2VT2KR.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-JLJJKTT4.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-PL2S5BKF.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-Y4QPBEZT.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51195,4 +51196,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-O57T647X.mjs.map
+//# sourceMappingURL=chunk-E3GML45U.mjs.map
