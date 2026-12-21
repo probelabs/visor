@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.206';
+process.env.VISOR_VERSION = '0.1.207';
 process.env.PROBE_VERSION = '0.6.0-rc352';
-process.env.VISOR_COMMIT_SHA = 'bfc60f8e6152151be2074571241c1ad2ec0abf0f';
-process.env.VISOR_COMMIT_SHORT = 'bfc60f8e';
+process.env.VISOR_COMMIT_SHA = '895dea6665d48eadd74c71716489b7a35e59a42f';
+process.env.VISOR_COMMIT_SHORT = '895dea66';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -313243,7 +313243,7 @@ function normalizeProgressSummary(text) {
     }
     // Strip anything that looks like task checkboxes, metadata, or non-progress content
     const withoutNoise = lines.filter(line => !/^-?\s*(Timing|Metadata|Trace|Tasks?)\s*:/i.test(line) &&
-        !/^\[?[x~! -]\]?\s/i.test(line) &&
+        !/^(?:[-•]\s*)?\[[x~! -]\]\s/i.test(line) &&
         !/^•\s*\[/i.test(line));
     return withoutNoise.join('\n');
 }
@@ -319421,6 +319421,24 @@ async function trackExecution(opts, executor) {
             catch {
                 // best-effort — don't fail the task over metadata
             }
+            const failure = (0, user_facing_error_1.executionFailureMessage)(result?.reviewSummary?.issues);
+            if (failure) {
+                // Preserve the engine result for callers. Throwing here can cause a
+                // second notification or a replay of an already executed workflow.
+                try {
+                    taskStore.updateTaskState(task.id, 'failed', {
+                        message_id: crypto_1.default.randomUUID(),
+                        role: 'agent',
+                        parts: [{ text: failure }],
+                    });
+                }
+                catch (err) {
+                    logger_1.logger.warn(`[TaskTracking] Could not mark task ${task.id} failed: ${err}`);
+                }
+                logger_1.logger.info(`[TaskTracking] Task ${task.id} failed`);
+                await liveUpdateManager?.fail(`:warning: ${failure}`);
+                return { task, result };
+            }
             // Extract response text via multi-pass extraction.
             let responseText = 'Execution completed';
             try {
@@ -322929,6 +322947,15 @@ ${'='.repeat(60)}
             const handledGovernedFailure = warnGovernedRawItemFailure(error, _checkName, nodeGenerationId);
             if (handledGovernedFailure)
                 throw error;
+            const reason = (0, user_facing_error_1.toolStreamFailureReason)(error instanceof Error ? error.message : String(error));
+            if (reason) {
+                // Record the observed decoder failure, never tool arguments or raw provider frames.
+                const { addEvent } = __nccwpck_require__(68900);
+                addEvent('probe.tool_stream_failed', {
+                    reason,
+                    recovery_configured: !!this.config.responseRecovery,
+                });
+            }
             console.error('❌ ProbeAgent failed:', error);
             throw new Error((0, user_facing_error_1.formatUserFacingExecutionError)(error));
         }
@@ -333908,6 +333935,7 @@ class SlackFrontend {
     ackName = 'eyes';
     doneName = 'thumbsup';
     errorNotified = false;
+    executionFailed = false;
     cachedTraceInfo = null;
     constructor(config) {
         this.cfg = config || {};
@@ -333954,6 +333982,9 @@ class SlackFrontend {
         // Listen to check lifecycle; we only post on completion/error (no queued placeholders)
         this.subs.push(bus.on('CheckCompleted', async (env) => {
             const ev = (env && env.payload) || env;
+            // Record the outcome before any async posts, including live-update mode.
+            if ((0, user_facing_error_1.executionFailureMessage)(ev.result?.issues))
+                this.executionFailed = true;
             // For chat-style AI checks, post direct replies into the Slack thread
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => { });
             // Post execution failure notices when a check completes with fatal issues
@@ -333961,6 +333992,7 @@ class SlackFrontend {
         }));
         this.subs.push(bus.on('CheckErrored', async (env) => {
             const ev = (env && env.payload) || env;
+            this.executionFailed = true;
             const message = ev?.error?.message || 'Execution error';
             await this.maybePostError(ctx, 'Check failed', message, ev?.checkId).catch(() => { });
         }));
@@ -333973,6 +334005,7 @@ class SlackFrontend {
                 await this.finalizeReactions(ctx).catch(() => { });
             }
             else if (ev && ev.to === 'Error') {
+                this.executionFailed = true;
                 if (!this.errorNotified) {
                     await this.maybePostError(ctx, 'Run failed', 'Workflow finished with errors').catch(() => { });
                 }
@@ -334294,6 +334327,8 @@ class SlackFrontend {
                 });
             }
             catch { }
+            if (this.executionFailed || this.errorNotified)
+                return;
             await slack.reactions.add({
                 channel: this.ackRef.channel,
                 timestamp: this.ackRef.ts,
@@ -336592,7 +336627,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -336608,7 +336643,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -336980,6 +337015,10 @@ exports.configSchema = {
                         {
                             type: 'object',
                             properties: {
+                                mode: {
+                                    type: 'string',
+                                    const: 'text',
+                                },
                                 required_sections: {
                                     type: 'array',
                                     items: {
@@ -336993,7 +337032,6 @@ exports.configSchema = {
                                     },
                                 },
                             },
-                            required: ['required_sections'],
                             additionalProperties: false,
                             patternProperties: {
                                 '^x-': {},
@@ -337547,7 +337585,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -337562,13 +337600,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845>>': {
+        'Record<string,Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845>': {
+        'Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -368348,17 +368386,20 @@ exports.responseRecoveryOptions = responseRecoveryOptions;
 function responseRecoveryOptions(value) {
     if (!value)
         return undefined;
-    const { required_sections: sections, read_only_tools: reads = [] } = value;
+    const { mode, required_sections, read_only_tools: reads = [] } = value;
+    const sections = required_sections ?? [];
     if (!Array.isArray(sections) ||
-        !sections.length ||
+        (mode === 'text' ? required_sections !== undefined : mode !== undefined || !sections.length) ||
         !sections.every(s => typeof s === 'string' && s.trim()) ||
         !Array.isArray(reads) ||
         !reads.every(s => typeof s === 'string' && /^[a-zA-Z0-9_-]+$/.test(s))) {
         throw new Error('Invalid response_recovery configuration');
     }
     return {
-        instruction: 'Return the requested JSON with a complete text field including these sections: ' +
-            sections.join(', '),
+        instruction: mode === 'text'
+            ? 'Return a complete answer to the original question in the requested text field.'
+            : 'Return the requested JSON with a complete text field including these sections: ' +
+                sections.join(', '),
         readOnlyTools: reads,
         validate(raw) {
             if (typeof raw !== 'string' || !raw.trim())
@@ -368372,10 +368413,10 @@ function responseRecoveryOptions(value) {
             }
             catch {
                 // Probe can wrap a plain assistant answer in its text schema.
-                if (/^\s*[{\[]/.test(raw))
+                if (/^\s*(?:```json\b|[{\[])/i.test(raw))
                     return false;
             }
-            if (typeof text !== 'string' || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text))
+            if (typeof text !== 'string' || !text.trim() || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text))
                 return false;
             const normalized = text.toLowerCase();
             return sections.every(section => normalized.includes(section.toLowerCase()));
@@ -419638,8 +419679,10 @@ function deriveExecutedCheckNames(groupedResults) {
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.toolStreamFailureReason = toolStreamFailureReason;
 exports.formatUserFacingExecutionError = formatUserFacingExecutionError;
 exports.formatUserFacingExecutionMessage = formatUserFacingExecutionMessage;
+exports.executionFailureMessage = executionFailureMessage;
 exports.summarizeUserFacingIssues = summarizeUserFacingIssues;
 function normalizeWhitespace(text) {
     return text.replace(/\s+/g, ' ').trim();
@@ -419699,7 +419742,24 @@ function collectErrorStrings(value, seen = new WeakSet(), depth = 0, out = []) {
     }
     return out;
 }
+function toolStreamFailureReason(raw) {
+    if (/Expected 'function\.name' to be a string/i.test(raw))
+        return 'missing-name';
+    if (/tool call even though tool choice was none/i.test(raw))
+        return 'tools-disabled';
+    if (/Incomplete response: unable to recover a verified final answer/i.test(raw))
+        return 'incomplete-recovery';
+    return undefined;
+}
 function matchUserFacingErrorMessage(raw) {
+    switch (toolStreamFailureReason(raw)) {
+        case 'missing-name':
+            return 'A tool request was missing its name. I could not finish the answer. Please retry.';
+        case 'tools-disabled':
+            return 'The model requested another tool after tools were disabled. Please retry.';
+        case 'incomplete-recovery':
+            return 'I could not finish the answer after a recovery attempt. Please retry.';
+    }
     if (/no api key provided and neither claude nor codex command found/i.test(raw)) {
         return 'No API key provided and neither claude nor codex command found.';
     }
@@ -419755,6 +419815,23 @@ function formatUserFacingExecutionError(error) {
 function formatUserFacingExecutionMessage(message) {
     return formatUserFacingExecutionError(message);
 }
+// A resolved engine promise can still contain a failed execution. Ordinary
+// review findings and human-input pauses are not execution failures.
+function executionFailureMessage(issues) {
+    if (!Array.isArray(issues))
+        return null;
+    const failures = issues.filter(issue => issue?.severity === 'error' &&
+        !/awaiting human input/i.test(String(issue.message)) &&
+        ([
+            'system/error',
+            'system/ai-execution-error',
+            'system/execution_error',
+            'system/timeout',
+            'system/sandbox_runner_error',
+        ].includes(String(issue.ruleId).split('/').slice(-2).join('/')) ||
+            formatGuaranteeFailureMessage(issue) !== null));
+    return summarizeUserFacingIssues(failures);
+}
 function issuePriority(issue) {
     const ruleId = String(issue.ruleId || '');
     const message = String(issue.message || '');
@@ -419786,7 +419863,9 @@ function summarizeUserFacingIssues(issues) {
         String(issue.severity || '').toLowerCase() === 'error');
     if (candidates.length === 0)
         return null;
-    const prioritized = [...candidates].sort((a, b) => issuePriority(a) - issuePriority(b));
+    // A missing text guarantee is a consequence of the underlying error.
+    const actionable = candidates.filter(issue => !formatGuaranteeFailureMessage(issue));
+    const prioritized = (actionable.length ? actionable : candidates).sort((a, b) => issuePriority(a) - issuePriority(b));
     const seen = new Set();
     const messages = [];
     for (const issue of prioritized) {
@@ -684762,7 +684841,7 @@ function getUserAgent() {
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.206","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc352","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.207","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc352","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ }),
 
