@@ -5625,7 +5625,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-XYOSD5MY.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-4QICX32S.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17237,7 +17237,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-L2J6LGUH.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-2Z3YZE6X.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17405,7 +17405,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-L2J6LGUH.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-2Z3YZE6X.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17463,7 +17463,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-5K4QWBFT.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-XEMNAZYP.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -46684,8 +46684,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-MHKKD4GJ.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-5K4QWBFT.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-6L7JU3CR.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-XEMNAZYP.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -50820,6 +50820,8 @@ var init_workflow_check_provider = __esm({
           sessionId: generateHumanId(),
           event: parentContext?.event || prInfo.eventType,
           debug: parentContext?.debug || false,
+          // Isolate history, but charge child model calls to the original session's fair queue.
+          sharedConcurrencyLimiter: parentContext?.sharedConcurrencyLimiter,
           maxParallelism: parentContext?.maxParallelism,
           failFast: parentContext?.failFast,
           // Propagate wrapped execution hooks (mocks, octokit, etc.) into the child so
@@ -51176,4 +51178,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-RAY46XVF.mjs.map
+//# sourceMappingURL=chunk-SKCUZ6FE.mjs.map
