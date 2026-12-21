@@ -27,7 +27,7 @@ var init_host = __esm({
             const { GitHubFrontend } = await import("./github-frontend-2SYIMUTS.mjs");
             this.frontends.push(new GitHubFrontend());
           } else if (spec.name === "slack") {
-            const { SlackFrontend } = await import("./slack-frontend-DHLVJOI3.mjs");
+            const { SlackFrontend } = await import("./slack-frontend-VDOUIQQG.mjs");
             this.frontends.push(new SlackFrontend(spec.config));
           } else if (spec.name === "tui") {
             const { TuiFrontend } = await import("./tui-frontend-T56PZB67.mjs");
@@ -84,4 +84,4 @@ export {
   FrontendsHost,
   isActiveFrontend
 };
-//# sourceMappingURL=host-7ESGT6JY.mjs.map
+//# sourceMappingURL=host-7W2GQCB2.mjs.map

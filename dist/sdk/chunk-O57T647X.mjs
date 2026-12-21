@@ -5625,7 +5625,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-4QICX32S.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-VABZLVAG.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17237,7 +17237,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-2Z3YZE6X.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-NTRX4WCN.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17405,7 +17405,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-2Z3YZE6X.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-NTRX4WCN.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17463,7 +17463,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-XEMNAZYP.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-JLJJKTT4.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -17494,7 +17494,7 @@ var init_state_machine_execution_engine = __esm({
         if (Array.isArray(configWithTagFilter.frontends) && configWithTagFilter.frontends.length > 0) {
           try {
             const { EventBus } = await import("./event-bus-5K3Y2FCS.mjs");
-            const { FrontendsHost } = await import("./host-7ESGT6JY.mjs");
+            const { FrontendsHost } = await import("./host-7W2GQCB2.mjs");
             const bus = new EventBus();
             context2.eventBus = bus;
             frontendsHost = new FrontendsHost(bus, logger);
@@ -18833,6 +18833,7 @@ var init_scheduler = __esm({
             this.cancelSchedule(schedule.id);
             return;
           }
+          schedule = fresh;
         } catch {
           logger.warn(
             `[Scheduler] Could not verify schedule ${schedule.id} freshness, proceeding with execution`
@@ -18970,6 +18971,16 @@ var init_scheduler = __esm({
           () => this.runWorkflow(schedule)
         );
       }
+      // The engine can resolve with terminal failures. Throw inside trackExecution
+      // so the task and the schedule agree. A recovered attempt is not a failure.
+      checkScheduledResult(result) {
+        const failures = result?.executionStatistics?.unresolvedFailures;
+        if (failures?.length) {
+          const checks = [...new Set(failures.map((f) => f.checkName))];
+          throw new Error(`Scheduled checks failed: ${checks.join(", ")}`);
+        }
+        return result;
+      }
       async runWorkflow(schedule) {
         if (!schedule.workflow) {
           return this.executeSimpleReminder(schedule);
@@ -19022,15 +19033,18 @@ var init_scheduler = __esm({
         if (!schedule.requireOutput) {
           inputs._silentHint = "If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else \u2014 no message will be posted.";
         }
-        const schedExecFn = () => runEngine.executeChecks({
-          checks: checksToRun,
-          showDetails: true,
-          outputFormat: "json",
-          config: cfgForRun,
-          webhookContext: { webhookData, eventType: "schedule" },
-          debug: process.env.VISOR_DEBUG === "true",
-          inputs
-        });
+        const schedExecFn = async () => {
+          const result = await runEngine.executeChecks({
+            checks: checksToRun,
+            showDetails: true,
+            outputFormat: "json",
+            config: cfgForRun,
+            webhookContext: { webhookData, eventType: "schedule" },
+            debug: process.env.VISOR_DEBUG === "true",
+            inputs
+          });
+          return this.checkScheduledResult(result);
+        };
         if (this.taskStore) {
           const { trackExecution } = await import("./track-execution-6KV3OYYK.mjs");
           await trackExecution(
@@ -19111,15 +19125,18 @@ ${schedule.previousResponse}` : message
         webhookData.set("/bots/slack/support", syntheticPayload);
         const conversationCtx = syntheticPayload.conversation;
         const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
-        const schedExecFn = () => runEngine.executeChecks({
-          checks: allChecks,
-          showDetails: true,
-          outputFormat: "json",
-          config: cfgForRun,
-          webhookContext: { webhookData, eventType: "schedule" },
-          debug: process.env.VISOR_DEBUG === "true",
-          inputs: { ...schedule.workflowInputs, text: message }
-        });
+        const schedExecFn = async () => {
+          const result = await runEngine.executeChecks({
+            checks: allChecks,
+            showDetails: true,
+            outputFormat: "json",
+            config: cfgForRun,
+            webhookContext: { webhookData, eventType: "schedule" },
+            debug: process.env.VISOR_DEBUG === "true",
+            inputs: { ...schedule.workflowInputs, text: message }
+          });
+          return this.checkScheduledResult(result);
+        };
         if (this.taskStore) {
           const { trackExecution } = await import("./track-execution-6KV3OYYK.mjs");
           await trackExecution(
@@ -46684,8 +46701,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-6L7JU3CR.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-XEMNAZYP.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-7B2VT2KR.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-JLJJKTT4.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51178,4 +51195,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-SKCUZ6FE.mjs.map
+//# sourceMappingURL=chunk-O57T647X.mjs.map

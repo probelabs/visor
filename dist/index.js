@@ -345825,6 +345825,12 @@ class SlackFrontend {
                 ctx.logger.info(`[slack-frontend] skip posting AI reply for ${checkId}: no renderable text in check output`);
                 return;
             }
+            // A provider can emit a tool request as ordinary text. Never forward
+            // that internal protocol to the scheduled destination.
+            if (isScheduledReminder && /^\s*<tool_call(?:\s|>)/i.test(text)) {
+                ctx.logger.error(`[slack-frontend] suppressed unexecuted tool call for ${checkId}`);
+                return;
+            }
             // Allow scheduled jobs to suppress output by responding with [SILENT]
             if (/^\[SILENT\]/i.test(text.trim())) {
                 ctx.logger.info(`[slack-frontend] suppressing AI reply for ${checkId}: [SILENT] marker detected`);
@@ -386900,6 +386906,8 @@ class Scheduler {
                 this.cancelSchedule(schedule.id);
                 return;
             }
+            // The cron callback can outlive edits to the stored workflow or destination.
+            schedule = fresh;
         }
         catch {
             // If we can't check the DB, log and proceed (don't block execution on DB errors)
@@ -387047,6 +387055,16 @@ class Scheduler {
             'visor.scheduler.job_hash': (0, node_crypto_1.createHash)('sha256').update(schedule.id).digest('hex').slice(0, 16),
         }, { source, workflowId, root: true }, () => this.runWorkflow(schedule));
     }
+    // The engine can resolve with terminal failures. Throw inside trackExecution
+    // so the task and the schedule agree. A recovered attempt is not a failure.
+    checkScheduledResult(result) {
+        const failures = result?.executionStatistics?.unresolvedFailures;
+        if (failures?.length) {
+            const checks = [...new Set(failures.map(f => f.checkName))];
+            throw new Error(`Scheduled checks failed: ${checks.join(', ')}`);
+        }
+        return result;
+    }
     async runWorkflow(schedule) {
         // Handle simple reminders (no workflow set) - run through default chat workflow
         if (!schedule.workflow) {
@@ -387109,15 +387127,18 @@ class Scheduler {
                 'If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted.';
         }
         // Execute the workflow
-        const schedExecFn = () => runEngine.executeChecks({
-            checks: checksToRun,
-            showDetails: true,
-            outputFormat: 'json',
-            config: cfgForRun,
-            webhookContext: { webhookData, eventType: 'schedule' },
-            debug: process.env.VISOR_DEBUG === 'true',
-            inputs,
-        });
+        const schedExecFn = async () => {
+            const result = await runEngine.executeChecks({
+                checks: checksToRun,
+                showDetails: true,
+                outputFormat: 'json',
+                config: cfgForRun,
+                webhookContext: { webhookData, eventType: 'schedule' },
+                debug: process.env.VISOR_DEBUG === 'true',
+                inputs,
+            });
+            return this.checkScheduledResult(result);
+        };
         if (this.taskStore) {
             const { trackExecution } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(25838)));
             await trackExecution({
@@ -387192,15 +387213,18 @@ class Scheduler {
         webhookData.set('/bots/slack/support', syntheticPayload);
         const conversationCtx = syntheticPayload.conversation;
         const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
-        const schedExecFn = () => runEngine.executeChecks({
-            checks: allChecks,
-            showDetails: true,
-            outputFormat: 'json',
-            config: cfgForRun,
-            webhookContext: { webhookData, eventType: 'schedule' },
-            debug: process.env.VISOR_DEBUG === 'true',
-            inputs: { ...schedule.workflowInputs, text: message },
-        });
+        const schedExecFn = async () => {
+            const result = await runEngine.executeChecks({
+                checks: allChecks,
+                showDetails: true,
+                outputFormat: 'json',
+                config: cfgForRun,
+                webhookContext: { webhookData, eventType: 'schedule' },
+                debug: process.env.VISOR_DEBUG === 'true',
+                inputs: { ...schedule.workflowInputs, text: message },
+            });
+            return this.checkScheduledResult(result);
+        };
         if (this.taskStore) {
             const { trackExecution } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(25838)));
             await trackExecution({

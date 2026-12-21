@@ -42537,6 +42537,7 @@ var init_scheduler = __esm({
             this.cancelSchedule(schedule.id);
             return;
           }
+          schedule = fresh;
         } catch {
           logger.warn(
             `[Scheduler] Could not verify schedule ${schedule.id} freshness, proceeding with execution`
@@ -42674,6 +42675,16 @@ var init_scheduler = __esm({
           () => this.runWorkflow(schedule)
         );
       }
+      // The engine can resolve with terminal failures. Throw inside trackExecution
+      // so the task and the schedule agree. A recovered attempt is not a failure.
+      checkScheduledResult(result) {
+        const failures = result?.executionStatistics?.unresolvedFailures;
+        if (failures?.length) {
+          const checks = [...new Set(failures.map((f) => f.checkName))];
+          throw new Error(`Scheduled checks failed: ${checks.join(", ")}`);
+        }
+        return result;
+      }
       async runWorkflow(schedule) {
         if (!schedule.workflow) {
           return this.executeSimpleReminder(schedule);
@@ -42726,15 +42737,18 @@ var init_scheduler = __esm({
         if (!schedule.requireOutput) {
           inputs._silentHint = "If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else \u2014 no message will be posted.";
         }
-        const schedExecFn = () => runEngine.executeChecks({
-          checks: checksToRun,
-          showDetails: true,
-          outputFormat: "json",
-          config: cfgForRun,
-          webhookContext: { webhookData, eventType: "schedule" },
-          debug: process.env.VISOR_DEBUG === "true",
-          inputs
-        });
+        const schedExecFn = async () => {
+          const result = await runEngine.executeChecks({
+            checks: checksToRun,
+            showDetails: true,
+            outputFormat: "json",
+            config: cfgForRun,
+            webhookContext: { webhookData, eventType: "schedule" },
+            debug: process.env.VISOR_DEBUG === "true",
+            inputs
+          });
+          return this.checkScheduledResult(result);
+        };
         if (this.taskStore) {
           const { trackExecution: trackExecution2 } = await Promise.resolve().then(() => (init_track_execution(), track_execution_exports));
           await trackExecution2(
@@ -42815,15 +42829,18 @@ ${schedule.previousResponse}` : message
         webhookData.set("/bots/slack/support", syntheticPayload);
         const conversationCtx = syntheticPayload.conversation;
         const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
-        const schedExecFn = () => runEngine.executeChecks({
-          checks: allChecks,
-          showDetails: true,
-          outputFormat: "json",
-          config: cfgForRun,
-          webhookContext: { webhookData, eventType: "schedule" },
-          debug: process.env.VISOR_DEBUG === "true",
-          inputs: { ...schedule.workflowInputs, text: message }
-        });
+        const schedExecFn = async () => {
+          const result = await runEngine.executeChecks({
+            checks: allChecks,
+            showDetails: true,
+            outputFormat: "json",
+            config: cfgForRun,
+            webhookContext: { webhookData, eventType: "schedule" },
+            debug: process.env.VISOR_DEBUG === "true",
+            inputs: { ...schedule.workflowInputs, text: message }
+          });
+          return this.checkScheduledResult(result);
+        };
         if (this.taskStore) {
           const { trackExecution: trackExecution2 } = await Promise.resolve().then(() => (init_track_execution(), track_execution_exports));
           await trackExecution2(
@@ -85259,6 +85276,10 @@ ${errorMessages}`;
             ctx.logger.info(
               `[slack-frontend] skip posting AI reply for ${checkId}: no renderable text in check output`
             );
+            return;
+          }
+          if (isScheduledReminder && /^\s*<tool_call(?:\s|>)/i.test(text2)) {
+            ctx.logger.error(`[slack-frontend] suppressed unexecuted tool call for ${checkId}`);
             return;
           }
           if (/^\[SILENT\]/i.test(text2.trim())) {

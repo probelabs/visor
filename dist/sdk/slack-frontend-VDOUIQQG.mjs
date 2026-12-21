@@ -877,6 +877,10 @@ ${errorMessages}`;
             );
             return;
           }
+          if (isScheduledReminder && /^\s*<tool_call(?:\s|>)/i.test(text)) {
+            ctx.logger.error(`[slack-frontend] suppressed unexecuted tool call for ${checkId}`);
+            return;
+          }
           if (/^\[SILENT\]/i.test(text.trim())) {
             ctx.logger.info(
               `[slack-frontend] suppressing AI reply for ${checkId}: [SILENT] marker detected`
@@ -1085,4 +1089,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-DHLVJOI3.mjs.map
+//# sourceMappingURL=slack-frontend-VDOUIQQG.mjs.map
