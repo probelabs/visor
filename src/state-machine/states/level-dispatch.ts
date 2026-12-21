@@ -794,7 +794,7 @@ async function evaluateIfCondition(
       baseBranch: (context.prInfo as any)?.baseBranch,
       filesChanged: context.prInfo?.files?.map(f => f.filename),
       environment: envSnapshot,
-      workflowInputs: (context.config as any).workflow_inputs || {},
+      workflowInputs: resolveWorkflowInputs(checkConfig, context) || {},
     };
 
     const shouldRun = await evaluator.evaluateIfCondition(checkId, ifExpression, contextData);

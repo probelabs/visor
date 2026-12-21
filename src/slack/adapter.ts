@@ -69,7 +69,7 @@ export class SlackAdapter {
       files: currentMessage.files,
       attachments: currentMessage.attachments,
     });
-    return this.buildConversationContext(
+    return SlackAdapter.buildConversationContext(
       channel,
       threadTs,
       messages,
@@ -160,7 +160,7 @@ export class SlackAdapter {
     return normalized;
   }
 
-  private buildConversationContext(
+  static buildConversationContext(
     channel: string,
     threadTs: string,
     messages: NormalizedMessage[],

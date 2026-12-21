@@ -275,7 +275,7 @@ describe('Slack socket message triggers', () => {
       JSON.stringify(
         mkEnv({
           channel: 'C0CICD',
-          ts: '2000.007',
+          ts: '2000.007000',
           text: 'build failed',
           subtype: 'bot_message',
         })
@@ -288,6 +288,13 @@ describe('Slack socket message triggers', () => {
     );
     expect(triggerCalls.length).toBe(1);
 
+    const event = (triggerCalls[0][0] as any).webhookContext.webhookData.get('/bots/slack/support');
+    expect(event.slack_conversation).toMatchObject({
+      current: { timestamp: '2000.007000', role: 'bot' },
+      attributes: { thread_ts: '2000.007000', channel: 'C0CICD' },
+      thread: { id: 'C0CICD:2000.007000', url: 'https://slack.com/archives/C0CICD/p2000007000' },
+    });
+
     spy.mockClear();
 
     // Thread reply should NOT trigger
@@ -296,7 +303,7 @@ describe('Slack socket message triggers', () => {
         mkEnv({
           channel: 'C0CICD',
           ts: '2000.008',
-          threadTs: '2000.007',
+          threadTs: '2000.007000',
           text: 'build also failed',
           subtype: 'bot_message',
         })
