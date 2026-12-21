@@ -831,7 +831,9 @@ For ordinary chat, use `response_recovery: { mode: text }` instead of specifying
 headings. An answer must contain nonempty text. The same exact-name allowlist
 applies in this mode. A missing tool name alone never authorizes a write.
 The correction uses completed tool results. It cannot restart a task, rerun a
-partially dispatched batch, or recover a first turn with no results.
+partially dispatched batch or grant access to a tool outside this turn. If the
+first request has no tool name and no tool started, the correction must complete
+one allowlisted read before the answer can be accepted.
 
 Probe can request one correction from the last completed tool results. An incomplete
 answer or a tool request when tools were disabled gets a text-only correction.
