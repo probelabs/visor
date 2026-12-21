@@ -25,6 +25,19 @@ describe('scheduler result tracking', () => {
     ).rejects.toThrow(/^Scheduled checks failed: report$/);
   });
 
+  it.each([true, false])(
+    'exposes the scheduler test flag (%s) independently of inputs',
+    async test => {
+      const { scheduler, executeChecks } = setup([]);
+      const job = { id: 'job', workflow: 'report', workflowInputs: { test: !test } };
+      scheduler.store.getAsync.mockResolvedValue(job);
+      if (test) await scheduler.testSchedule('job');
+      else await scheduler.executeWorkflow(job);
+      const data = executeChecks.mock.calls[0][0].webhookContext.webhookData;
+      expect(data.get('/scheduler/trigger').event.test).toBe(test);
+    }
+  );
+
   it('uses the current workflow and accepts a recovered attempt', async () => {
     const { scheduler, executeChecks } = setup([]);
     const stored = {
