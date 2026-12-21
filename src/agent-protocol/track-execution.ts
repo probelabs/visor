@@ -23,7 +23,7 @@ import {
   type TaskLiveUpdateSink,
 } from './task-live-updates';
 import { resolveTaskTraceReference } from './task-trace-resolution';
-import { summarizeUserFacingIssues } from '../utils/user-facing-error';
+import { executionFailureMessage, summarizeUserFacingIssues } from '../utils/user-facing-error';
 
 /**
  * If `text` looks like a JSON object with a `.text` field, extract it.
@@ -341,6 +341,24 @@ export async function trackExecution<T>(
         }
       } catch {
         // best-effort — don't fail the task over metadata
+      }
+
+      const failure = executionFailureMessage((result as any)?.reviewSummary?.issues);
+      if (failure) {
+        // Preserve the engine result for callers. Throwing here can cause a
+        // second notification or a replay of an already executed workflow.
+        try {
+          taskStore.updateTaskState(task.id, 'failed', {
+            message_id: crypto.randomUUID(),
+            role: 'agent',
+            parts: [{ text: failure }],
+          });
+        } catch (err) {
+          logger.warn(`[TaskTracking] Could not mark task ${task.id} failed: ${err}`);
+        }
+        logger.info(`[TaskTracking] Task ${task.id} failed`);
+        await liveUpdateManager?.fail(`:warning: ${failure}`);
+        return { task, result };
       }
 
       // Extract response text via multi-pass extraction.

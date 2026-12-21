@@ -69,7 +69,23 @@ function collectErrorStrings(
   return out;
 }
 
+export function toolStreamFailureReason(raw: string) {
+  if (/Expected 'function\.name' to be a string/i.test(raw)) return 'missing-name';
+  if (/tool call even though tool choice was none/i.test(raw)) return 'tools-disabled';
+  if (/Incomplete response: unable to recover a verified final answer/i.test(raw))
+    return 'incomplete-recovery';
+  return undefined;
+}
+
 function matchUserFacingErrorMessage(raw: string): string | null {
+  switch (toolStreamFailureReason(raw)) {
+    case 'missing-name':
+      return 'A tool request was missing its name. I could not finish the answer. Please retry.';
+    case 'tools-disabled':
+      return 'The model requested another tool after tools were disabled. Please retry.';
+    case 'incomplete-recovery':
+      return 'I could not finish the answer after a recovery attempt. Please retry.';
+  }
   if (/no api key provided and neither claude nor codex command found/i.test(raw)) {
     return 'No API key provided and neither claude nor codex command found.';
   }
@@ -163,6 +179,26 @@ type IssueLike = {
   severity?: string;
 };
 
+// A resolved engine promise can still contain a failed execution. Ordinary
+// review findings and human-input pauses are not execution failures.
+export function executionFailureMessage(issues: unknown): string | null {
+  if (!Array.isArray(issues)) return null;
+  const failures = issues.filter(
+    issue =>
+      issue?.severity === 'error' &&
+      !/awaiting human input/i.test(String(issue.message)) &&
+      ([
+        'system/error',
+        'system/ai-execution-error',
+        'system/execution_error',
+        'system/timeout',
+        'system/sandbox_runner_error',
+      ].includes(issue.ruleId) ||
+        formatGuaranteeFailureMessage(issue) !== null)
+  );
+  return summarizeUserFacingIssues(failures);
+}
+
 function issuePriority(issue: IssueLike): number {
   const ruleId = String(issue.ruleId || '');
   const message = String(issue.message || '');
@@ -199,7 +235,11 @@ export function summarizeUserFacingIssues(issues: unknown): string | null {
   );
   if (candidates.length === 0) return null;
 
-  const prioritized = [...candidates].sort((a, b) => issuePriority(a) - issuePriority(b));
+  // A missing text guarantee is a consequence of the underlying error.
+  const actionable = candidates.filter(issue => !formatGuaranteeFailureMessage(issue));
+  const prioritized = (actionable.length ? actionable : candidates).sort(
+    (a, b) => issuePriority(a) - issuePriority(b)
+  );
   const seen = new Set<string>();
   const messages: string[] = [];
 

@@ -124,3 +124,28 @@ describe('user-facing execution errors', () => {
     );
   });
 });
+
+it('identifies rejected tool streams once without echoing arguments', () => {
+  for (const [message, expected] of [
+    ["Expected 'function.name' to be a string.", 'missing its name'],
+    [
+      'Model response contained a tool call even though tool choice was none.',
+      'tools were disabled',
+    ],
+  ]) {
+    const summary = summarizeUserFacingIssues([
+      {
+        ruleId: 'contract/guarantee_failed',
+        severity: 'error',
+        message: 'Guarantee failed: output?.text != null',
+      },
+      {
+        ruleId: 'system/error',
+        severity: 'error',
+        message: 'Failed to get response from AI model. ' + message + ' private-arguments',
+      },
+    ]);
+    expect(summary).toContain(expected);
+    expect(summary).not.toMatch(/private-arguments|limit|outage/);
+  }
+});

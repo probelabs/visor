@@ -1,15 +1,17 @@
 /** Opt-in contract for a structured assistant response with a text field. */
 export interface ResponseRecovery {
-  required_sections: string[];
+  mode?: 'text';
+  required_sections?: string[];
   read_only_tools?: string[];
 }
 
 export function responseRecoveryOptions(value: unknown) {
   if (!value) return undefined;
-  const { required_sections: sections, read_only_tools: reads = [] } = value as ResponseRecovery;
+  const { mode, required_sections, read_only_tools: reads = [] } = value as ResponseRecovery;
+  const sections = required_sections ?? [];
   if (
     !Array.isArray(sections) ||
-    !sections.length ||
+    (mode === 'text' ? required_sections !== undefined : mode !== undefined || !sections.length) ||
     !sections.every(s => typeof s === 'string' && s.trim()) ||
     !Array.isArray(reads) ||
     !reads.every(s => typeof s === 'string' && /^[a-zA-Z0-9_-]+$/.test(s))
@@ -18,8 +20,10 @@ export function responseRecoveryOptions(value: unknown) {
   }
   return {
     instruction:
-      'Return the requested JSON with a complete text field including these sections: ' +
-      sections.join(', '),
+      mode === 'text'
+        ? 'Return a complete answer to the original question in the requested text field.'
+        : 'Return the requested JSON with a complete text field including these sections: ' +
+          sections.join(', '),
     readOnlyTools: reads,
     validate(raw: string): boolean {
       if (typeof raw !== 'string' || !raw.trim()) return false;
@@ -33,9 +37,10 @@ export function responseRecoveryOptions(value: unknown) {
         ).text;
       } catch {
         // Probe can wrap a plain assistant answer in its text schema.
-        if (/^\s*[{\[]/.test(raw)) return false;
+        if (/^\s*(?:```json\b|[{\[])/i.test(raw)) return false;
       }
-      if (typeof text !== 'string' || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text)) return false;
+      if (typeof text !== 'string' || !text.trim() || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text))
+        return false;
       const normalized = text.toLowerCase();
       return sections.every(section => normalized.includes(section.toLowerCase()));
     },

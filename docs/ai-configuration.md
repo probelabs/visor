@@ -827,6 +827,12 @@ response_recovery:
   read_only_tools: [catalog_lookup]
 ```
 
+For ordinary chat, use `response_recovery: { mode: text }` instead of specifying
+headings. An answer must contain nonempty text. The same exact-name allowlist
+applies in this mode. A missing tool name alone never authorizes a write.
+The correction uses completed tool results. It cannot restart a task, rerun a
+partially dispatched batch, or recover a first turn with no results.
+
 Probe can request one correction from the last completed tool results. An incomplete
 answer or a tool request when tools were disabled gets a text-only correction.
 Only a missing function name can allow a new read. Omit `read_only_tools` to

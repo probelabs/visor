@@ -16,7 +16,7 @@ import { emitNdjsonFullSpan } from './telemetry/fallback-ndjson';
 import { initializeTracer } from './utils/tracer-init';
 import { processDiffWithOutline } from './utils/diff-processor';
 import { shouldFilterVisorReviewComment } from './utils/comment-metadata';
-import { formatUserFacingExecutionError } from './utils/user-facing-error';
+import { formatUserFacingExecutionError, toolStreamFailureReason } from './utils/user-facing-error';
 import { extractFileSections, replaceFileSections } from './slack/markdown';
 import { sanitizeGovernedAnswerFailure } from './providers/governed-probe-runner';
 
@@ -3908,6 +3908,17 @@ ${'='.repeat(60)}
         nodeGenerationId
       );
       if (handledGovernedFailure) throw error;
+      const reason = toolStreamFailureReason(
+        error instanceof Error ? error.message : String(error)
+      );
+      if (reason) {
+        // Record the observed decoder failure, never tool arguments or raw provider frames.
+        const { addEvent } = require('./telemetry/trace-helpers');
+        addEvent('probe.tool_stream_failed', {
+          reason,
+          recovery_configured: !!this.config.responseRecovery,
+        });
+      }
       console.error('❌ ProbeAgent failed:', error);
       throw new Error(formatUserFacingExecutionError(error));
     } finally {

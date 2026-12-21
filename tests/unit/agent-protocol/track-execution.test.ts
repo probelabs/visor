@@ -49,6 +49,42 @@ describe('trackExecution', () => {
     }
   });
 
+  it.each([
+    ['system/error', "Expected 'function.name' to be a string.", 'failed'],
+    ['system/ai-execution-error', 'No output generated', 'failed'],
+    ['contract/guarantee_failed', 'Guarantee failed: output?.text != null', 'failed'],
+    ['review/security', 'User code has a finding', 'completed'],
+    ['system/error', 'Awaiting human input', 'completed'],
+  ])('tracks %s (%s) as %s', async (ruleId, message, expected) => {
+    const sink = {
+      kind: 'slack',
+      start: jest.fn(),
+      update: jest.fn(),
+      complete: jest.fn(),
+      fail: jest.fn(),
+    };
+    const response = {
+      reviewSummary: {
+        issues: [{ ruleId, message, severity: 'error' }],
+        history: { classify: [{ text: 'Intermediate' }] },
+      },
+    };
+    const { task, result } = await trackExecution(
+      {
+        taskStore: store,
+        source: 'slack',
+        messageText: 'Question',
+        liveUpdates: { config: true, sink },
+      },
+      async () => response
+    );
+    expect(result).toBe(response);
+    expect(store.getTask(task.id)?.status.state).toBe(expected);
+    expect(sink.fail).toHaveBeenCalledTimes(expected === 'failed' ? 1 : 0);
+    expect(sink.complete).toHaveBeenCalledTimes(expected === 'failed' ? 0 : 1);
+    if (expected === 'failed') expect(sink.fail.mock.calls[0][0]).not.toContain('Intermediate');
+  });
+
   it('should create task and mark as completed on success', async () => {
     const { task, result } = await trackExecution(
       {

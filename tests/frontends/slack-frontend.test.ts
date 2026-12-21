@@ -622,3 +622,61 @@ describe('SlackFrontend (event-bus)', () => {
     expect(slack.chat.postMessage).not.toHaveBeenCalled();
   });
 });
+
+describe('Slack terminal reactions', () => {
+  test.each(['ok', 'failed reply', 'engine error', 'check exception'])('%s', async outcome => {
+    const bus = new EventBus();
+    const slack = makeFakeSlack();
+    slack.reactions = { add: jest.fn(), remove: jest.fn() };
+    const fe = new SlackFrontend();
+    const event = { type: 'app_mention', channel: 'C1', ts: '100.1', text: 'question' };
+    fe.start({
+      eventBus: bus,
+      logger: console,
+      config: {
+        task_live_updates: true,
+        slack: { endpoint: '/bots/slack/support' },
+        checks: { chat: { type: 'workflow', workflow: 'assistant' } },
+      },
+      run: { runId: 'terminal' },
+      webhookContext: { webhookData: new Map([['/bots/slack/support', { event }]]) },
+    } as any);
+    (fe as any).getSlack = () => slack;
+    await bus.emit({ type: 'CheckScheduled', checkId: 'chat', scope: [] } as any);
+    if (outcome === 'check exception') {
+      await bus.emit({
+        type: 'CheckErrored',
+        checkId: 'chat',
+        scope: [],
+        error: new Error('failed'),
+      } as any);
+    } else {
+      const issues =
+        outcome === 'failed reply'
+          ? [
+              {
+                severity: 'error',
+                ruleId: 'system/error',
+                message: 'The AI request returned no usable response. Please retry.',
+              },
+            ]
+          : [];
+      await bus.emit({
+        type: 'CheckCompleted',
+        checkId: 'chat',
+        scope: [],
+        result: { issues, output: { text: issues.length ? null : 'Done' } },
+      } as any);
+    }
+    await bus.emit({
+      type: 'StateTransition',
+      from: 'WavePlanning',
+      to: outcome === 'engine error' ? 'Error' : 'Completed',
+    } as any);
+    expect(slack.reactions.remove).toHaveBeenCalledWith(expect.objectContaining({ name: 'eyes' }));
+    expect(slack.reactions.add.mock.calls.map(([req]: any[]) => req.name)).toEqual(
+      outcome === 'ok' ? ['eyes', 'thumbsup'] : ['eyes']
+    );
+    expect(slack.chat.postMessage).not.toHaveBeenCalled();
+  });
+});
