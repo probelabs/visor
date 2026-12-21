@@ -34,6 +34,7 @@ import { context as otContext, trace } from '../telemetry/lazy-otel';
 import { isFrontendLiveUpdatesEnabled } from '../agent-protocol/task-live-updates';
 import { logger as sharedLogger } from '../logger';
 import {
+  executionFailureMessage,
   formatUserFacingExecutionMessage,
   summarizeUserFacingIssues,
 } from '../utils/user-facing-error';
@@ -59,6 +60,7 @@ export class SlackFrontend implements Frontend {
   private ackName: string = 'eyes';
   private doneName: string = 'thumbsup';
   private errorNotified: boolean = false;
+  private executionFailed = false;
   private cachedTraceInfo: { traceId: string; spanId: string } | null = null;
 
   constructor(config?: SlackFrontendConfig) {
@@ -114,6 +116,8 @@ export class SlackFrontend implements Frontend {
     this.subs.push(
       bus.on('CheckCompleted', async (env: any) => {
         const ev = (env && env.payload) || env;
+        // Record the outcome before any async posts, including live-update mode.
+        if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
         // For chat-style AI checks, post direct replies into the Slack thread
         await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});
         // Post execution failure notices when a check completes with fatal issues
@@ -123,6 +127,7 @@ export class SlackFrontend implements Frontend {
     this.subs.push(
       bus.on('CheckErrored', async (env: any) => {
         const ev = (env && env.payload) || env;
+        this.executionFailed = true;
         const message = ev?.error?.message || 'Execution error';
         await this.maybePostError(ctx, 'Check failed', message, ev?.checkId).catch(() => {});
       })
@@ -137,6 +142,7 @@ export class SlackFrontend implements Frontend {
         if (ev && ev.to === 'Completed') {
           await this.finalizeReactions(ctx).catch(() => {});
         } else if (ev && ev.to === 'Error') {
+          this.executionFailed = true;
           if (!this.errorNotified) {
             await this.maybePostError(ctx, 'Run failed', 'Workflow finished with errors').catch(
               () => {}
@@ -491,6 +497,7 @@ export class SlackFrontend implements Frontend {
           name: this.ackName,
         });
       } catch {}
+      if (this.executionFailed || this.errorNotified) return;
       await slack.reactions.add({
         channel: this.ackRef.channel,
         timestamp: this.ackRef.ts,

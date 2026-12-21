@@ -323,13 +323,18 @@ inputs:
     schema:
       type: object
       properties:
+        mode:
+          type: string
+          enum: [text]
         required_sections:
           type: array
           items: { type: string }
         read_only_tools:
           type: array
           items: { type: string }
-      required: [required_sections]
+      oneOf:
+        - required: [required_sections]
+        - required: [mode]
 
   - name: enableTasks
     required: false

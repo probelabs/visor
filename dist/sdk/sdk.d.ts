@@ -651,7 +651,8 @@ interface AIProviderConfig {
     completion_prompt?: string;
     /** Contract for bounded assistant response recovery. Only name side-effect-free reads. */
     response_recovery?: {
-        required_sections: string[];
+        mode?: 'text';
+        required_sections?: string[];
         read_only_tools?: string[];
     } | string;
     /** Enable the schedule tool for scheduling workflow executions (requires scheduler configuration) */

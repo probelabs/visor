@@ -27,3 +27,33 @@ describe('response recovery', () => {
     expect(responseRecoveryOptions({ required_sections: ['ok'] })?.readOnlyTools).toEqual([]);
   });
 });
+
+describe('free-form response recovery', () => {
+  it('accepts chat answers without requiring security-report headings', () => {
+    const policy = responseRecoveryOptions({ mode: 'text', read_only_tools: ['lookup'] })!;
+    expect(policy.readOnlyTools).toEqual(['lookup']);
+    expect(policy.validate('{"text":"The change shipped in July."}')).toBe(true);
+    expect(policy.validate('The change shipped in July.')).toBe(true);
+    for (const raw of [
+      '{}',
+      '{"text":"  "}',
+      'INCOMPLETE',
+      '<tool_call>abc',
+      '{"text":',
+      '```json\n{"text":',
+    ]) {
+      expect(policy.validate(raw)).toBe(false);
+    }
+  });
+  it('keeps reads opt-in and rejects ambiguous or misspelled contracts', () => {
+    expect(responseRecoveryOptions({ mode: 'text' })?.readOnlyTools).toEqual([]);
+    for (const value of [
+      {},
+      { mode: 'text', required_sections: ['Required'] },
+      { mode: 'txt' },
+      { mode: 'text', read_only_tools: ['*'] },
+    ]) {
+      expect(() => responseRecoveryOptions(value)).toThrow();
+    }
+  });
+});

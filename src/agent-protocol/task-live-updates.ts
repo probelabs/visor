@@ -728,7 +728,7 @@ function normalizeProgressSummary(text: string): string {
   const withoutNoise = lines.filter(
     line =>
       !/^-?\s*(Timing|Metadata|Trace|Tasks?)\s*:/i.test(line) &&
-      !/^\[?[x~! -]\]?\s/i.test(line) &&
+      !/^(?:[-•]\s*)?\[[x~! -]\]\s/i.test(line) &&
       !/^•\s*\[/i.test(line)
   );
   return withoutNoise.join('\n');

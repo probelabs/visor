@@ -1773,7 +1773,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.206",
+      version: "0.1.207",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -22005,12 +22005,13 @@ var init_stats_manager = __esm({
 // src/response-recovery.ts
 function responseRecoveryOptions(value) {
   if (!value) return void 0;
-  const { required_sections: sections, read_only_tools: reads = [] } = value;
-  if (!Array.isArray(sections) || !sections.length || !sections.every((s) => typeof s === "string" && s.trim()) || !Array.isArray(reads) || !reads.every((s) => typeof s === "string" && /^[a-zA-Z0-9_-]+$/.test(s))) {
+  const { mode, required_sections, read_only_tools: reads = [] } = value;
+  const sections = required_sections ?? [];
+  if (!Array.isArray(sections) || (mode === "text" ? required_sections !== void 0 : mode !== void 0 || !sections.length) || !sections.every((s) => typeof s === "string" && s.trim()) || !Array.isArray(reads) || !reads.every((s) => typeof s === "string" && /^[a-zA-Z0-9_-]+$/.test(s))) {
     throw new Error("Invalid response_recovery configuration");
   }
   return {
-    instruction: "Return the requested JSON with a complete text field including these sections: " + sections.join(", "),
+    instruction: mode === "text" ? "Return a complete answer to the original question in the requested text field." : "Return the requested JSON with a complete text field including these sections: " + sections.join(", "),
     readOnlyTools: reads,
     validate(raw) {
       if (typeof raw !== "string" || !raw.trim()) return false;
@@ -22020,9 +22021,10 @@ function responseRecoveryOptions(value) {
           raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
         ).text;
       } catch {
-        if (/^\s*[{\[]/.test(raw)) return false;
+        if (/^\s*(?:```json\b|[{\[])/i.test(raw)) return false;
       }
-      if (typeof text2 !== "string" || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text2)) return false;
+      if (typeof text2 !== "string" || !text2.trim() || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text2))
+        return false;
       const normalized = text2.toLowerCase();
       return sections.every((section) => normalized.includes(section.toLowerCase()));
     }
@@ -22629,7 +22631,22 @@ function collectErrorStrings(value, seen = /* @__PURE__ */ new WeakSet(), depth 
   }
   return out;
 }
+function toolStreamFailureReason(raw) {
+  if (/Expected 'function\.name' to be a string/i.test(raw)) return "missing-name";
+  if (/tool call even though tool choice was none/i.test(raw)) return "tools-disabled";
+  if (/Incomplete response: unable to recover a verified final answer/i.test(raw))
+    return "incomplete-recovery";
+  return void 0;
+}
 function matchUserFacingErrorMessage(raw) {
+  switch (toolStreamFailureReason(raw)) {
+    case "missing-name":
+      return "A tool request was missing its name. I could not finish the answer. Please retry.";
+    case "tools-disabled":
+      return "The model requested another tool after tools were disabled. Please retry.";
+    case "incomplete-recovery":
+      return "I could not finish the answer after a recovery attempt. Please retry.";
+  }
   if (/no api key provided and neither claude nor codex command found/i.test(raw)) {
     return "No API key provided and neither claude nor codex command found.";
   }
@@ -22687,6 +22704,19 @@ function formatUserFacingExecutionError(error) {
 function formatUserFacingExecutionMessage(message) {
   return formatUserFacingExecutionError(message);
 }
+function executionFailureMessage(issues) {
+  if (!Array.isArray(issues)) return null;
+  const failures = issues.filter(
+    (issue) => issue?.severity === "error" && !/awaiting human input/i.test(String(issue.message)) && ([
+      "system/error",
+      "system/ai-execution-error",
+      "system/execution_error",
+      "system/timeout",
+      "system/sandbox_runner_error"
+    ].includes(String(issue.ruleId).split("/").slice(-2).join("/")) || formatGuaranteeFailureMessage(issue) !== null)
+  );
+  return summarizeUserFacingIssues(failures);
+}
 function issuePriority(issue) {
   const ruleId = String(issue.ruleId || "");
   const message = String(issue.message || "");
@@ -22712,7 +22742,10 @@ function summarizeUserFacingIssues(issues) {
     (issue) => !!issue && typeof issue === "object" && String(issue.severity || "").toLowerCase() === "error"
   );
   if (candidates.length === 0) return null;
-  const prioritized = [...candidates].sort((a, b) => issuePriority(a) - issuePriority(b));
+  const actionable = candidates.filter((issue) => !formatGuaranteeFailureMessage(issue));
+  const prioritized = (actionable.length ? actionable : candidates).sort(
+    (a, b) => issuePriority(a) - issuePriority(b)
+  );
   const seen = /* @__PURE__ */ new Set();
   const messages = [];
   for (const issue of prioritized) {
@@ -26018,6 +26051,16 @@ ${"=".repeat(60)}
             nodeGenerationId
           );
           if (handledGovernedFailure) throw error;
+          const reason = toolStreamFailureReason(
+            error instanceof Error ? error.message : String(error)
+          );
+          if (reason) {
+            const { addEvent: addEvent3 } = (init_trace_helpers(), __toCommonJS(trace_helpers_exports));
+            addEvent3("probe.tool_stream_failed", {
+              reason,
+              recovery_configured: !!this.config.responseRecovery
+            });
+          }
           console.error("\u274C ProbeAgent failed:", error);
           throw new Error(formatUserFacingExecutionError(error));
         } finally {
@@ -31369,7 +31412,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -31385,7 +31428,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -31757,6 +31800,10 @@ var init_config_schema = __esm({
                 {
                   type: "object",
                   properties: {
+                    mode: {
+                      type: "string",
+                      const: "text"
+                    },
                     required_sections: {
                       type: "array",
                       items: {
@@ -31770,7 +31817,6 @@ var init_config_schema = __esm({
                       }
                     }
                   },
-                  required: ["required_sections"],
                   additionalProperties: false,
                   patternProperties: {
                     "^x-": {}
@@ -32324,7 +32370,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -32339,13 +32385,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845>": {
+        "Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>": {
           type: "object",
           additionalProperties: false
         },
@@ -40907,7 +40953,7 @@ function normalizeProgressSummary(text2) {
     return wantedLabels.filter((label) => matched.has(label)).map((label) => `- ${label}: ${matched.get(label)}`).join("\n");
   }
   const withoutNoise = lines.filter(
-    (line) => !/^-?\s*(Timing|Metadata|Trace|Tasks?)\s*:/i.test(line) && !/^\[?[x~! -]\]?\s/i.test(line) && !/^•\s*\[/i.test(line)
+    (line) => !/^-?\s*(Timing|Metadata|Trace|Tasks?)\s*:/i.test(line) && !/^(?:[-•]\s*)?\[[x~! -]\]\s/i.test(line) && !/^•\s*\[/i.test(line)
   );
   return withoutNoise.join("\n");
 }
@@ -42024,6 +42070,21 @@ async function trackExecution(opts, executor) {
           taskStore.updateMetadata(task.id, { trace_id: persistedTraceId });
         }
       } catch {
+      }
+      const failure = executionFailureMessage(result?.reviewSummary?.issues);
+      if (failure) {
+        try {
+          taskStore.updateTaskState(task.id, "failed", {
+            message_id: import_crypto13.default.randomUUID(),
+            role: "agent",
+            parts: [{ text: failure }]
+          });
+        } catch (err) {
+          logger.warn(`[TaskTracking] Could not mark task ${task.id} failed: ${err}`);
+        }
+        logger.info(`[TaskTracking] Task ${task.id} failed`);
+        await liveUpdateManager?.fail(`:warning: ${failure}`);
+        return { task, result };
       }
       let responseText = "Execution completed";
       try {
@@ -84861,6 +84922,7 @@ var init_slack_frontend = __esm({
       ackName = "eyes";
       doneName = "thumbsup";
       errorNotified = false;
+      executionFailed = false;
       cachedTraceInfo = null;
       constructor(config) {
         this.cfg = config || {};
@@ -84899,6 +84961,7 @@ var init_slack_frontend = __esm({
         this.subs.push(
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
+            if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
             await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {
@@ -84908,6 +84971,7 @@ var init_slack_frontend = __esm({
         this.subs.push(
           bus.on("CheckErrored", async (env) => {
             const ev = env && env.payload || env;
+            this.executionFailed = true;
             const message = ev?.error?.message || "Execution error";
             await this.maybePostError(ctx, "Check failed", message, ev?.checkId).catch(() => {
             });
@@ -84920,6 +84984,7 @@ var init_slack_frontend = __esm({
               await this.finalizeReactions(ctx).catch(() => {
               });
             } else if (ev && ev.to === "Error") {
+              this.executionFailed = true;
               if (!this.errorNotified) {
                 await this.maybePostError(ctx, "Run failed", "Workflow finished with errors").catch(
                   () => {
@@ -85216,6 +85281,7 @@ ${suffix}`;
             });
           } catch {
           }
+          if (this.executionFailed || this.errorNotified) return;
           await slack.reactions.add({
             channel: this.ackRef.channel,
             timestamp: this.ackRef.ts,
