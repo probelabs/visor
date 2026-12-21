@@ -1141,21 +1141,25 @@ export class SlackSocketRunner implements Runner {
         );
       }
 
-      // For root messages without thread context, build a minimal conversation
-      // so that {{ conversation.current.text }} works in templates
+      // Preserve the exact Slack identifiers even without fetched thread history.
       if (!conversationContext) {
         const cleanedText = String(ev.text || '')
           .replace(/<@[A-Z0-9]+>/g, '')
           .trim();
-        conversationContext = {
-          current: {
+        conversationContext = SlackAdapter.buildConversationContext(
+          channel,
+          replyTs,
+          [],
+          {
+            role: ev.bot_id || ev.subtype === 'bot_message' ? 'bot' : 'user',
             user,
             text: cleanedText || String(ev.text || ''),
-            timestamp: Date.now(),
+            timestamp: ts,
             files: Array.isArray(ev.files) ? ev.files : undefined,
           },
-          messages: [],
-        };
+          user,
+          Date.now()
+        );
       }
 
       // Attach active tasks context so the AI knows what's already in progress
