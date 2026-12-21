@@ -154,6 +154,31 @@ describe('WorkflowCheckProvider', () => {
   });
 
   describe('execute', () => {
+    it('keeps the parent AI limiter across nested workflows with fresh history', async () => {
+      const { StateMachineRunner } = require('../../src/state-machine/runner');
+      const run = jest.spyOn(StateMachineRunner.prototype, 'run').mockResolvedValue({ results: {} });
+      const limiter = { acquire: jest.fn(), release: jest.fn() };
+      mockRegistry.get.mockReturnValue(sampleWorkflow);
+      mockRegistry.validateInputs.mockReturnValue({ valid: true });
+      try {
+        let parent = { sessionId: 'root', sharedConcurrencyLimiter: limiter };
+        for (let depth = 0; depth < 2; depth++) {
+          await provider.execute(
+            samplePRInfo,
+            { type: 'workflow', workflow: sampleWorkflow.id, args: { language: 'typescript' } },
+            new Map(),
+            { _engineMode: 'state-machine', _parentContext: parent } as any
+          );
+          const child = (run.mock.contexts[depth] as any).context;
+          expect(child.sessionId).not.toEqual(parent.sessionId);
+          expect(child.sharedConcurrencyLimiter).toBe(limiter);
+          parent = child;
+        }
+      } finally {
+        run.mockRestore();
+      }
+    });
+
     it('should execute workflow with basic inputs', async () => {
       const config: CheckProviderConfig = {
         type: 'workflow',
