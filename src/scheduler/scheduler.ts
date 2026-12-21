@@ -865,7 +865,7 @@ export class Scheduler {
         'visor.scheduler.job_hash': createHash('sha256').update(schedule.id).digest('hex').slice(0, 16),
       },
       { source, workflowId, root: true },
-      () => this.runWorkflow(schedule)
+      () => this.runWorkflow(schedule, test)
     );
   }
 
@@ -880,7 +880,7 @@ export class Scheduler {
     return result;
   }
 
-  private async runWorkflow(schedule: Schedule): Promise<unknown> {
+  private async runWorkflow(schedule: Schedule, test = false): Promise<unknown> {
     // Handle simple reminders (no workflow set) - run through default chat workflow
     if (!schedule.workflow) {
       return this.executeSimpleReminder(schedule);
@@ -909,6 +909,7 @@ export class Scheduler {
         type: 'schedule_triggered',
         schedule_id: schedule.id,
         workflow: schedule.workflow,
+        test,
         creator_id: schedule.creatorId,
         creator_context: schedule.creatorContext,
         channel: schedule.outputContext?.target,
