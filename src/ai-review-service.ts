@@ -4,6 +4,7 @@ import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
 import fs from 'fs';
+import { responseRecoveryOptions } from './response-recovery';
 import path from 'path';
 import { PRInfo } from './pr-analyzer';
 import { ReviewSummary, ReviewIssue } from './reviewer';
@@ -1054,6 +1055,7 @@ export interface AIReviewConfig {
   allowedFolders?: string[];
   // Completion prompt for post-completion validation/review (runs after attempt_completion)
   completionPrompt?: string;
+  responseRecovery?: ReturnType<typeof responseRecoveryOptions>;
   /** Shared concurrency limiter for global AI call gating */
   concurrencyLimiter?: any;
   // Probe-level timeout (maxOperationTimeout) for graceful wind-down.
@@ -2656,7 +2658,14 @@ ${this.escapeXml(processedFallbackDiff)}
       }
 
       // Pass schema in options object with 'schema' property
-      const schemaOptions = schemaString ? { schema: schemaString } : undefined;
+      const schemaOptions = schemaString
+        ? {
+            schema: schemaString,
+            ...(this.config.responseRecovery
+              ? { responseRecovery: this.config.responseRecovery }
+              : {}),
+          }
+        : undefined;
 
       // Store the exact schema options being passed to ProbeAgent in debug info
       if (debugInfo && schemaOptions) {
@@ -3538,7 +3547,14 @@ If you receive a message that the time limit has been reached or your operation 
 
       // ProbeAgent now handles schema formatting internally!
       // Pass schema in options object with 'schema' property
-      const schemaOptions = schemaString ? { schema: schemaString } : undefined;
+      const schemaOptions = schemaString
+        ? {
+            schema: schemaString,
+            ...(this.config.responseRecovery
+              ? { responseRecovery: this.config.responseRecovery }
+              : {}),
+          }
+        : undefined;
 
       // Store the exact schema options being passed to ProbeAgent in debug info
       if (debugInfo && schemaOptions) {

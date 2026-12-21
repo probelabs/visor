@@ -317,6 +317,20 @@ inputs:
     schema:
       type: boolean
 
+  - name: response_recovery
+    description: Optional trusted response contract and exact names of safe lookup tools
+    required: false
+    schema:
+      type: object
+      properties:
+        required_sections:
+          type: array
+          items: { type: string }
+        read_only_tools:
+          type: array
+          items: { type: string }
+      required: [required_sections]
+
   - name: enableTasks
     required: false
     description: Enable task management for tracking multi-goal requests
@@ -822,6 +836,7 @@ steps:
       max_iterations: "{{ inputs.max_iterations }}"
       enableDelegate: "{{ inputs.enableDelegate }}"
       enableTasks: "{{ inputs.enableTasks }}"
+      response_recovery: "{{ inputs.response_recovery | json }}"
       enableExecutePlan: "{{ inputs.enableExecutePlan }}"
       skip_code_context: true
       skip_slack_context: false

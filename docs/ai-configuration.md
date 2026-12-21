@@ -815,3 +815,21 @@ checks:
 ```
 
 Dynamic arrays are appended to static `bashConfig`. If dynamic config provides any allow/deny patterns, `allowBash` is automatically enabled.
+
+### Bounded recovery for assistant responses
+
+Set the optional `response_recovery` input on a trusted `assistant` workflow or under
+`ai` on a check with a JSON `text` field. This is off by default.
+
+```yaml
+response_recovery:
+  required_sections: ["Status:", "Summary:"]
+  read_only_tools: [catalog_lookup]
+```
+
+Probe can request one correction from the last completed tool results. An incomplete
+answer or a tool request when tools were disabled gets a text-only correction.
+Only a missing function name can allow a new read. Omit `read_only_tools` to
+disable reads as well. Only list trusted, side-effect-free tools by exact name.
+Never pass this configuration from messages or model output. Section checks
+verify format. Validate the evidence separately before acting on the result.
