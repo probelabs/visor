@@ -56,6 +56,38 @@ describe('SlackFrontend (event-bus)', () => {
     expect(req.text).toBe('Hello!');
   });
 
+  test('suppresses unexecuted tool requests for scheduled messages', async () => {
+    const bus = new EventBus();
+    const slack = makeFakeSlack();
+    const fe = new SlackFrontend({ defaultChannel: 'C1', debounceMs: 0 });
+    const map = new Map<string, unknown>();
+    map.set('/bots/slack/support', {
+      event: { type: 'schedule_triggered', channel: 'C1', ts: '123.456', text: 'hi' },
+    });
+    fe.start({
+      eventBus: bus,
+      logger: console as any,
+      config: {
+        slack: { endpoint: '/bots/slack/support' },
+        checks: {
+          reply: { type: 'ai', group: 'chat', schema: 'plain' },
+        },
+      },
+      run: { runId: 'r1' },
+      webhookContext: { webhookData: map },
+    } as any);
+    (fe as any).getSlack = () => slack;
+
+    await bus.emit({
+      type: 'CheckCompleted',
+      checkId: 'reply',
+      scope: [],
+      result: { issues: [], output: { text: ' <tool_call>internal</tool_call>' } },
+    });
+
+    expect(slack.chat.postMessage).not.toHaveBeenCalled();
+  });
+
   test('appends task_id when telemetry is enabled in a tracked run', async () => {
     const bus = new EventBus();
     const slack = makeFakeSlack();
