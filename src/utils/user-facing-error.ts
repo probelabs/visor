@@ -193,7 +193,7 @@ export function executionFailureMessage(issues: unknown): string | null {
         'system/execution_error',
         'system/timeout',
         'system/sandbox_runner_error',
-      ].includes(issue.ruleId) ||
+      ].includes(String(issue.ruleId).split('/').slice(-2).join('/')) ||
         formatGuaranteeFailureMessage(issue) !== null)
   );
   return summarizeUserFacingIssues(failures);

@@ -656,7 +656,7 @@ describe('Slack terminal reactions', () => {
           ? [
               {
                 severity: 'error',
-                ruleId: 'system/error',
+                ruleId: 'chat/system/error',
                 message: 'The AI request returned no usable response. Please retry.',
               },
             ]

@@ -51,6 +51,8 @@ describe('trackExecution', () => {
 
   it.each([
     ['system/error', "Expected 'function.name' to be a string.", 'failed'],
+    ['chat/system/error', 'A tool request was missing its name.', 'failed'],
+    ['outer/chat/system/ai-execution-error', 'Failed to get response', 'failed'],
     ['system/ai-execution-error', 'No output generated', 'failed'],
     ['contract/guarantee_failed', 'Guarantee failed: output?.text != null', 'failed'],
     ['review/security', 'User code has a finding', 'completed'],
