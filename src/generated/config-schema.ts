@@ -1317,7 +1317,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1334,7 +1334,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1713,6 +1713,37 @@ export const configSchema = {
           type: 'string',
           description:
             'Completion prompt for post-completion validation/review (runs after attempt_completion)',
+        },
+        response_recovery: {
+          anyOf: [
+            {
+              type: 'object',
+              properties: {
+                required_sections: {
+                  type: 'array',
+                  items: {
+                    type: 'string',
+                  },
+                },
+                read_only_tools: {
+                  type: 'array',
+                  items: {
+                    type: 'string',
+                  },
+                },
+              },
+              required: ['required_sections'],
+              additionalProperties: false,
+              patternProperties: {
+                '^x-': {},
+              },
+            },
+            {
+              type: 'string',
+            },
+          ],
+          description:
+            'Contract for bounded assistant response recovery. Only name side-effect-free reads.',
         },
         enable_scheduler: {
           type: 'boolean',
@@ -2266,7 +2297,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2281,14 +2312,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660>>':
+    'Record<string,Partial<interface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19123-35857-src_types_config.ts-0-68660>': {
+    'Partial<interface-src_types_config.ts-19308-36042-src_types_config.ts-0-68845>': {
       type: 'object',
       additionalProperties: false,
     },

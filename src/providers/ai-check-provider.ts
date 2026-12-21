@@ -1,5 +1,6 @@
 import { CheckProvider, CheckProviderConfig } from './check-provider.interface';
 import { PRInfo } from '../pr-analyzer';
+import { responseRecoveryOptions } from '../response-recovery';
 import { ReviewSummary } from '../reviewer';
 import { resolveSkillGrant, applySkillCeiling, narrowSkillTools } from '../policy/skill-policy';
 import { AIReviewService, AIReviewConfig } from '../ai-review-service';
@@ -1224,6 +1225,12 @@ export class AICheckProvider extends CheckProvider {
         aiConfig.search_delegate_model =
           (await resolveLiquid(aiAny.search_delegate_model)) ??
           (aiAny.search_delegate_model as string);
+      }
+      if (aiAny.response_recovery !== undefined) {
+        const raw = aiAny.response_recovery;
+        const rendered = typeof raw === 'string' ? await resolveLiquid(raw) : undefined;
+        const contract = typeof raw === 'string' ? JSON.parse(rendered || 'null') : raw;
+        aiConfig.responseRecovery = responseRecoveryOptions(contract);
       }
       if (aiAny.completion_prompt !== undefined) {
         aiConfig.completionPrompt = aiAny.completion_prompt as string;
