@@ -649,6 +649,11 @@ interface AIProviderConfig {
     bashConfig?: BashConfig;
     /** Completion prompt for post-completion validation/review (runs after attempt_completion) */
     completion_prompt?: string;
+    /** Contract for bounded assistant response recovery. Only name side-effect-free reads. */
+    response_recovery?: {
+        required_sections: string[];
+        read_only_tools?: string[];
+    } | string;
     /** Enable the schedule tool for scheduling workflow executions (requires scheduler configuration) */
     enable_scheduler?: boolean;
     /** Enable the execute_plan DSL orchestration tool (replaces analyze_all when enabled) */
