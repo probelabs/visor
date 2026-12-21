@@ -68,7 +68,7 @@ import {
   init_snapshot_store,
   requireKeyedScopePath,
   snapshot_store_exports
-} from "./chunk-RRFRU232.mjs";
+} from "./chunk-56O5H453.mjs";
 import {
   init_tracer_init,
   initializeTracer
@@ -153,7 +153,7 @@ import {
 import {
   FailureConditionEvaluator,
   init_failure_condition_evaluator
-} from "./chunk-W3FC4WON.mjs";
+} from "./chunk-FN5EIJGL.mjs";
 import {
   addEvent,
   emitImmediateSpan,
@@ -168,11 +168,11 @@ import {
   trace_helpers_exports,
   withActiveSpan,
   withVisorRun
-} from "./chunk-A7L2DHXV.mjs";
+} from "./chunk-KUW4LRB6.mjs";
 import {
   generateHumanId,
   init_human_id
-} from "./chunk-BAU2T3WQ.mjs";
+} from "./chunk-UFEQISXF.mjs";
 import {
   addDiagramBlock,
   currentRunSource,
@@ -5663,7 +5663,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-U5VJZQCS.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-F7HLDZB4.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -12484,7 +12484,7 @@ async function evaluateIfCondition(checkId, checkConfig, context2, state, exactP
       baseBranch: context2.prInfo?.baseBranch,
       filesChanged: context2.prInfo?.files?.map((f) => f.filename),
       environment: envSnapshot,
-      workflowInputs: context2.config.workflow_inputs || {}
+      workflowInputs: resolveWorkflowInputs(checkConfig, context2) || {}
     };
     const shouldRun = await evaluator.evaluateIfCondition(checkId, ifExpression, contextData);
     return shouldRun;
@@ -13835,7 +13835,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
           }
         }
         try {
-          const { evaluateTransitions } = await import("./routing-P2LBGBTL.mjs");
+          const { evaluateTransitions } = await import("./routing-Z3BMYG7T.mjs");
           const transTarget = await evaluateTransitions(
             onFinish.transitions,
             forEachParent,
@@ -13895,7 +13895,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
             `[LevelDispatch] Error evaluating on_finish transitions for ${forEachParent}: ${e instanceof Error ? e.message : String(e)}`
           );
         }
-        const { evaluateGoto: evaluateGoto2 } = await import("./routing-P2LBGBTL.mjs");
+        const { evaluateGoto: evaluateGoto2 } = await import("./routing-Z3BMYG7T.mjs");
         if (context2.debug) {
           logger.info(
             `[LevelDispatch] Evaluating on_finish.goto_js for forEach parent: ${forEachParent}`
@@ -17275,7 +17275,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-XQQHCSN7.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-W4KUE5M4.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17443,7 +17443,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-XQQHCSN7.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-W4KUE5M4.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17501,7 +17501,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-PGIVD7VJ.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-RVXG3YQQ.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -17532,7 +17532,7 @@ var init_state_machine_execution_engine = __esm({
         if (Array.isArray(configWithTagFilter.frontends) && configWithTagFilter.frontends.length > 0) {
           try {
             const { EventBus } = await import("./event-bus-5K3Y2FCS.mjs");
-            const { FrontendsHost } = await import("./host-5CTSIMBV.mjs");
+            const { FrontendsHost } = await import("./host-PBQCELUW.mjs");
             const bus = new EventBus();
             context2.eventBus = bus;
             frontendsHost = new FrontendsHost(bus, logger);
@@ -18161,9 +18161,9 @@ var init_state_machine_execution_engine = __esm({
        * @returns Array of failure condition evaluation results
        */
       async evaluateFailureConditions(checkName, reviewSummary, config, previousOutputs, authorAssociation) {
-        const { FailureConditionEvaluator: FailureConditionEvaluator2 } = await import("./failure-condition-evaluator-FBZZ3F34.mjs");
+        const { FailureConditionEvaluator: FailureConditionEvaluator2 } = await import("./failure-condition-evaluator-KP6WV5MH.mjs");
         const evaluator = new FailureConditionEvaluator2();
-        const { addEvent: addEvent3 } = await import("./trace-helpers-4FVURWJB.mjs");
+        const { addEvent: addEvent3 } = await import("./trace-helpers-5EHSYFAG.mjs");
         const { addFailIfTriggered } = await import("./metrics-VVPL5LWT.mjs");
         const checkConfig = config.checks?.[checkName];
         if (!checkConfig) {
@@ -19085,7 +19085,7 @@ var init_scheduler = __esm({
           return this.checkScheduledResult(result);
         };
         if (this.taskStore) {
-          const { trackExecution } = await import("./track-execution-HD5TG5I7.mjs");
+          const { trackExecution } = await import("./track-execution-LSV75IVX.mjs");
           await trackExecution(
             {
               taskStore: this.taskStore,
@@ -19177,7 +19177,7 @@ ${schedule.previousResponse}` : message
           return this.checkScheduledResult(result);
         };
         if (this.taskStore) {
-          const { trackExecution } = await import("./track-execution-HD5TG5I7.mjs");
+          const { trackExecution } = await import("./track-execution-LSV75IVX.mjs");
           await trackExecution(
             {
               taskStore: this.taskStore,
@@ -46747,8 +46747,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-P4F52GAS.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-PGIVD7VJ.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-GDKXFDXE.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-RVXG3YQQ.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51241,4 +51241,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-H6NCFLIM.mjs.map
+//# sourceMappingURL=chunk-4EVHUZ3N.mjs.map

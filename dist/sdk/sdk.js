@@ -1773,7 +1773,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.205",
+      version: "0.1.206",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -76646,7 +76646,7 @@ async function evaluateIfCondition(checkId, checkConfig, context2, state, exactP
       baseBranch: context2.prInfo?.baseBranch,
       filesChanged: context2.prInfo?.files?.map((f) => f.filename),
       environment: envSnapshot,
-      workflowInputs: context2.config.workflow_inputs || {}
+      workflowInputs: resolveWorkflowInputs(checkConfig, context2) || {}
     };
     const shouldRun = await evaluator.evaluateIfCondition(checkId, ifExpression, contextData);
     return shouldRun;
