@@ -23,6 +23,12 @@ scheduler:
   storage:
     path: .visor/schedules.json
   default_timezone: America/New_York
+  # Recurring schedules pause after 3 consecutive failures by default.
+  # Set 0 to keep future runs active. Failed runs are recorded and never replayed.
+  pause_after_failures: 3
+  # Recover timer delays in the running process. Overlapping ticks for a job
+  # are coalesced. This does not replay jobs missed during a process restart.
+  recover_missed_ticks: false
   check_interval_ms: 60000  # How often to check for due schedules
 
   # Limits for dynamic schedules (created via AI tool)

@@ -12,8 +12,8 @@ import {
 import {
   init_trace_helpers,
   withActiveSpan
-} from "./chunk-54HCHYI3.mjs";
-import "./chunk-IUS63N7D.mjs";
+} from "./chunk-4LYGPISG.mjs";
+import "./chunk-G4X6FZWY.mjs";
 import "./chunk-JQACZZRU.mjs";
 import {
   init_logger,
@@ -1746,4 +1746,4 @@ export {
   messageToWorkflowInput,
   resultToArtifacts
 };
-//# sourceMappingURL=a2a-frontend-LAULWHWD.mjs.map
+//# sourceMappingURL=a2a-frontend-X2FB57Z3.mjs.map

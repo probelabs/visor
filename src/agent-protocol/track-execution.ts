@@ -23,7 +23,11 @@ import {
   type TaskLiveUpdateSink,
 } from './task-live-updates';
 import { resolveTaskTraceReference } from './task-trace-resolution';
-import { executionFailureMessage, summarizeUserFacingIssues } from '../utils/user-facing-error';
+import {
+  executionFailureMessage,
+  workflowFailureMessage,
+  summarizeUserFacingIssues,
+} from '../utils/user-facing-error';
 
 /**
  * If `text` looks like a JSON object with a `.text` field, extract it.
@@ -343,7 +347,10 @@ export async function trackExecution<T>(
         // best-effort — don't fail the task over metadata
       }
 
-      const failure = executionFailureMessage((result as any)?.reviewSummary?.issues);
+      const summary = (result as any)?.reviewSummary;
+      const failure =
+        executionFailureMessage(summary?.issues) ??
+        (metadata?.trigger_id ? workflowFailureMessage(summary?.history, opts.workflowId) : null);
       if (failure) {
         // Preserve the engine result for callers. Throwing here can cause a
         // second notification or a replay of an already executed workflow.

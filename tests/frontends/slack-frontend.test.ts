@@ -624,7 +624,7 @@ describe('SlackFrontend (event-bus)', () => {
 });
 
 describe('Slack terminal reactions', () => {
-  test.each(['ok', 'failed reply', 'engine error', 'check exception'])('%s', async outcome => {
+  test.each(['ok', 'incomplete', 'failed reply', 'engine error', 'check exception'])('%s', async outcome => {
     const bus = new EventBus();
     const slack = makeFakeSlack();
     slack.reactions = { add: jest.fn(), remove: jest.fn() };
@@ -665,7 +665,7 @@ describe('Slack terminal reactions', () => {
         type: 'CheckCompleted',
         checkId: 'chat',
         scope: [],
-        result: { issues, output: { text: issues.length ? null : 'Done' } },
+        result: { issues, output: { success: outcome !== 'incomplete', text: issues.length ? null : 'Done' } },
       } as any);
     }
     await bus.emit({

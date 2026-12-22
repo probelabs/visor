@@ -1317,7 +1317,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1334,7 +1334,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -2300,7 +2300,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2315,14 +2315,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>>':
+    'Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>': {
+    'Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>': {
       type: 'object',
       additionalProperties: false,
     },
@@ -3513,6 +3513,16 @@ export const configSchema = {
     SchedulerConfig: {
       type: 'object',
       properties: {
+        pause_after_failures: {
+          type: 'number',
+          description:
+            'Pause recurring schedules after this many consecutive failures. Default 3, 0 keeps future runs active.',
+        },
+        recover_missed_ticks: {
+          type: 'boolean',
+          description:
+            'Recover missed cron ticks while running, coalescing overlapping callbacks per job. Default false.',
+        },
         enabled: {
           type: 'boolean',
           description: 'Enable/disable the scheduler (default: true)',

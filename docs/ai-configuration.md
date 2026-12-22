@@ -837,7 +837,10 @@ one allowlisted read before the answer can be accepted. With read recovery enabl
 on AI SDK v3 models, Probe waits for a clean stream end before dispatching a
 batch. A missing name during the final flush discards the entire pending batch.
 
-Probe can request one correction from the last completed tool results. An incomplete
+Probe can request one correction from the last completed tool results.
+If a correction with read access also lacks a tool name and no new tool ran,
+Probe makes one final request with tools disabled, using the original results.
+This requires existing evidence. The same output validation still applies. An incomplete
 answer or a tool request when tools were disabled gets a text-only correction.
 Only a missing function name can allow a new read. Omit `read_only_tools` to
 disable reads as well. Only list trusted, side-effect-free tools by exact name.

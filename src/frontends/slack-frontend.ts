@@ -61,6 +61,7 @@ export class SlackFrontend implements Frontend {
   private doneName: string = 'thumbsup';
   private errorNotified: boolean = false;
   private executionFailed = false;
+  private incompleteWorkflows = new Set<string>();
   private cachedTraceInfo: { traceId: string; spanId: string } | null = null;
 
   constructor(config?: SlackFrontendConfig) {
@@ -118,6 +119,10 @@ export class SlackFrontend implements Frontend {
         const ev = (env && env.payload) || env;
         // Record the outcome before any async posts, including live-update mode.
         if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
+        if ((ctx.config as any)?.checks?.[ev.checkId]?.type === 'workflow') {
+          if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
+          else this.incompleteWorkflows.delete(ev.checkId);
+        }
         // For chat-style AI checks, post direct replies into the Slack thread
         await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});
         // Post execution failure notices when a check completes with fatal issues
@@ -497,7 +502,7 @@ export class SlackFrontend implements Frontend {
           name: this.ackName,
         });
       } catch {}
-      if (this.executionFailed || this.errorNotified) return;
+      if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size) return;
       await slack.reactions.add({
         channel: this.ackRef.channel,
         timestamp: this.ackRef.ts,

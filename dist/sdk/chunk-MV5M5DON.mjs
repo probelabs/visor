@@ -26,11 +26,13 @@ import {
   resolveTaskTraceReference
 } from "./chunk-2LLKENYD.mjs";
 import {
+  executionFailureMessage,
   formatUserFacingExecutionError,
   formatUserFacingExecutionMessage,
   init_user_facing_error,
-  toolStreamFailureReason
-} from "./chunk-7DPOMWUX.mjs";
+  toolStreamFailureReason,
+  workflowFailureMessage
+} from "./chunk-YPGFIXSA.mjs";
 import {
   WorkspaceManager,
   init_workspace_manager
@@ -69,7 +71,7 @@ import {
   init_snapshot_store,
   requireKeyedScopePath,
   snapshot_store_exports
-} from "./chunk-3SX4MJPG.mjs";
+} from "./chunk-OVUZYKQZ.mjs";
 import {
   init_tracer_init,
   initializeTracer
@@ -94,7 +96,7 @@ import {
   config_exports,
   init_claim_plan,
   init_config
-} from "./chunk-EVPCH6KN.mjs";
+} from "./chunk-BE2C57NE.mjs";
 import {
   COMPONENT_WORK_ITEM_CLAIM,
   GOVERNED_PROOF_INSPECT_PROVIDER_NAME,
@@ -154,7 +156,7 @@ import {
 import {
   FailureConditionEvaluator,
   init_failure_condition_evaluator
-} from "./chunk-7Q3WF6ME.mjs";
+} from "./chunk-MFTCJMOL.mjs";
 import {
   addEvent,
   emitImmediateSpan,
@@ -169,11 +171,11 @@ import {
   trace_helpers_exports,
   withActiveSpan,
   withVisorRun
-} from "./chunk-54HCHYI3.mjs";
+} from "./chunk-4LYGPISG.mjs";
 import {
   generateHumanId,
   init_human_id
-} from "./chunk-IUS63N7D.mjs";
+} from "./chunk-G4X6FZWY.mjs";
 import {
   addDiagramBlock,
   currentRunSource,
@@ -5676,7 +5678,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-F3CPJGGS.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-SW3S6X34.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -13848,7 +13850,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
           }
         }
         try {
-          const { evaluateTransitions } = await import("./routing-X3CMHEJC.mjs");
+          const { evaluateTransitions } = await import("./routing-5RYWS6A5.mjs");
           const transTarget = await evaluateTransitions(
             onFinish.transitions,
             forEachParent,
@@ -13908,7 +13910,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
             `[LevelDispatch] Error evaluating on_finish transitions for ${forEachParent}: ${e instanceof Error ? e.message : String(e)}`
           );
         }
-        const { evaluateGoto: evaluateGoto2 } = await import("./routing-X3CMHEJC.mjs");
+        const { evaluateGoto: evaluateGoto2 } = await import("./routing-5RYWS6A5.mjs");
         if (context2.debug) {
           logger.info(
             `[LevelDispatch] Evaluating on_finish.goto_js for forEach parent: ${forEachParent}`
@@ -17288,7 +17290,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const map = options?.webhookContext?.webhookData;
             if (map) {
-              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-BNZSYQW6.mjs");
+              const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-3PMXASD7.mjs");
               const reg = CheckProviderRegistry2.getInstance();
               const p = reg.getProvider("http_input");
               if (p && typeof p.setWebhookContext === "function") p.setWebhookContext(map);
@@ -17417,7 +17419,7 @@ var init_state_machine_execution_engine = __esm({
           logger.info("[StateMachine] Using state machine engine");
         }
         if (!config) {
-          const { ConfigManager } = await import("./config-3MP4NR4L.mjs");
+          const { ConfigManager } = await import("./config-IVPA2LRX.mjs");
           const configManager = new ConfigManager();
           config = await configManager.getDefaultConfig();
           logger.debug("[StateMachine] Using default configuration (no config provided)");
@@ -17456,7 +17458,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-BNZSYQW6.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-3PMXASD7.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17514,7 +17516,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = this.executionContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-HRKWFJ47.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-MQGAHGKO.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -17545,7 +17547,7 @@ var init_state_machine_execution_engine = __esm({
         if (Array.isArray(configWithTagFilter.frontends) && configWithTagFilter.frontends.length > 0) {
           try {
             const { EventBus } = await import("./event-bus-5K3Y2FCS.mjs");
-            const { FrontendsHost } = await import("./host-KWNO3LF5.mjs");
+            const { FrontendsHost } = await import("./host-FOSI6EEV.mjs");
             const bus = new EventBus();
             context2.eventBus = bus;
             frontendsHost = new FrontendsHost(bus, logger);
@@ -18174,9 +18176,9 @@ var init_state_machine_execution_engine = __esm({
        * @returns Array of failure condition evaluation results
        */
       async evaluateFailureConditions(checkName, reviewSummary, config, previousOutputs, authorAssociation) {
-        const { FailureConditionEvaluator: FailureConditionEvaluator2 } = await import("./failure-condition-evaluator-KMTFJTDC.mjs");
+        const { FailureConditionEvaluator: FailureConditionEvaluator2 } = await import("./failure-condition-evaluator-WUH3MDHK.mjs");
         const evaluator = new FailureConditionEvaluator2();
-        const { addEvent: addEvent3 } = await import("./trace-helpers-YFYCU5FS.mjs");
+        const { addEvent: addEvent3 } = await import("./trace-helpers-VKEQ6COJ.mjs");
         const { addFailIfTriggered } = await import("./metrics-VVPL5LWT.mjs");
         const checkConfig = config.checks?.[checkName];
         if (!checkConfig) {
@@ -18417,6 +18419,7 @@ var init_scheduler = __esm({
     init_schedule_store();
     init_schedule_parser();
     init_logger();
+    init_user_facing_error();
     init_state_machine_execution_engine();
     Scheduler = class {
       store;
@@ -18424,6 +18427,7 @@ var init_scheduler = __esm({
       checkIntervalMs;
       defaultTimezone;
       checkInterval = null;
+      runningTicks = /* @__PURE__ */ new Set();
       cronJobs = /* @__PURE__ */ new Map();
       oneTimeTimeouts = /* @__PURE__ */ new Map();
       running = false;
@@ -18574,6 +18578,21 @@ var init_scheduler = __esm({
           logger.info(`[Scheduler] Loaded ${loadedCount} static cron job(s) from config`);
         }
       }
+      // node-cron can dispatch several missed ticks synchronously after a
+      // blocked event loop. Run one poll per job, never replay a backlog of writes.
+      async runTick(id, execute) {
+        if (!this.visorConfig.scheduler?.recover_missed_ticks) return execute();
+        if (this.runningTicks.has(id)) {
+          logger.warn(`[Scheduler] Coalesced overlapping tick for ${id}`);
+          return;
+        }
+        this.runningTicks.add(id);
+        try {
+          await execute();
+        } finally {
+          this.runningTicks.delete(id);
+        }
+      }
       /**
        * Schedule a static cron job from config
        */
@@ -18596,10 +18615,11 @@ var init_scheduler = __esm({
           job.schedule,
           async () => {
             logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-            await this.executeStaticCronJob(jobId, job);
+            await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
           },
           {
             scheduled: true,
+            recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
             timezone: job.timezone || this.defaultTimezone
           }
         );
@@ -18798,10 +18818,11 @@ var init_scheduler = __esm({
         const job = cron.schedule(
           schedule.schedule,
           async () => {
-            await this.executeSchedule(schedule);
+            await this.runTick(schedule.id, () => this.executeSchedule(schedule));
           },
           {
             scheduled: true,
+            recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
             timezone: schedule.timezone || this.defaultTimezone
           }
         );
@@ -19024,11 +19045,29 @@ var init_scheduler = __esm({
       }
       // The engine can resolve with terminal failures. Throw inside trackExecution
       // so the task and the schedule agree. A recovered attempt is not a failure.
-      checkScheduledResult(result) {
+      checkScheduledResult(result, targets) {
         const failures = result?.executionStatistics?.unresolvedFailures;
         if (failures?.length) {
           const checks = [...new Set(failures.map((f) => f.checkName))];
           throw new Error(`Scheduled checks failed: ${checks.join(", ")}`);
+        }
+        const summary = result?.reviewSummary;
+        const failure = executionFailureMessage(summary?.issues);
+        if (failure) throw new Error(failure);
+        for (const id of targets) {
+          if (this.visorConfig.checks?.[id]?.type !== "workflow") continue;
+          const incomplete = workflowFailureMessage(summary?.history, id);
+          if (incomplete) throw new Error(incomplete);
+        }
+        const rows = result?.executionStatistics?.checks?.filter(
+          (row) => targets.includes(row.checkName)
+        );
+        if (rows?.length && rows.every(
+          (row) => row.skipped && ["assume", "dependency_failed", "fail_fast", "policy_denied"].includes(
+            row.skipReason ?? ""
+          )
+        )) {
+          throw new Error("Scheduled checks could not run");
         }
         return result;
       }
@@ -19037,8 +19076,7 @@ var init_scheduler = __esm({
           return this.executeSimpleReminder(schedule);
         }
         if (!this.engine) {
-          logger.warn("[Scheduler] No execution engine set, skipping workflow execution");
-          return { message: "No execution engine configured" };
+          throw new Error("No execution engine configured");
         }
         const allChecks = Object.keys(this.visorConfig.checks || {});
         const checksToRun = schedule.workflow === "default" ? allChecks : [schedule.workflow];
@@ -19080,7 +19118,11 @@ var init_scheduler = __esm({
         } catch {
         }
         const conversationCtx = syntheticPayload.conversation;
-        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, void 0, conversationCtx);
+        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(
+          schedule,
+          void 0,
+          conversationCtx
+        );
         const inputs = { ...schedule.workflowInputs };
         if (!schedule.requireOutput) {
           inputs._silentHint = "If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else \u2014 no message will be posted.";
@@ -19095,10 +19137,10 @@ var init_scheduler = __esm({
             debug: process.env.VISOR_DEBUG === "true",
             inputs
           });
-          return this.checkScheduledResult(result);
+          return this.checkScheduledResult(result, checksToRun);
         };
         if (this.taskStore) {
-          const { trackExecution } = await import("./track-execution-TONCTBDP.mjs");
+          const { trackExecution } = await import("./track-execution-PAZI5PTI.mjs");
           await trackExecution(
             {
               taskStore: this.taskStore,
@@ -19176,7 +19218,11 @@ ${schedule.previousResponse}` : message
         webhookData.set("/scheduler/trigger", syntheticPayload);
         webhookData.set("/bots/slack/support", syntheticPayload);
         const conversationCtx = syntheticPayload.conversation;
-        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
+        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(
+          schedule,
+          message,
+          conversationCtx
+        );
         const schedExecFn = async () => {
           const result = await runEngine.executeChecks({
             checks: allChecks,
@@ -19187,10 +19233,10 @@ ${schedule.previousResponse}` : message
             debug: process.env.VISOR_DEBUG === "true",
             inputs: { ...schedule.workflowInputs, text: message }
           });
-          return this.checkScheduledResult(result);
+          return this.checkScheduledResult(result, allChecks);
         };
         if (this.taskStore) {
-          const { trackExecution } = await import("./track-execution-TONCTBDP.mjs");
+          const { trackExecution } = await import("./track-execution-PAZI5PTI.mjs");
           await trackExecution(
             {
               taskStore: this.taskStore,
@@ -19214,18 +19260,32 @@ ${schedule.previousResponse}` : message
         const errorMsg = error instanceof Error ? error.message : "Unknown error";
         logger.error(`[Scheduler] Schedule ${schedule.id} failed: ${errorMsg}`);
         const newFailureCount = schedule.failureCount + 1;
+        const configured = this.visorConfig.scheduler?.pause_after_failures ?? 3;
+        const limit = schedule.isRecurring && Number.isSafeInteger(configured) && configured >= 0 ? configured : 3;
+        const pause = limit > 0 && newFailureCount >= limit;
+        let next;
+        if (!pause && schedule.isRecurring && schedule.schedule) {
+          try {
+            next = getNextRunTime(schedule.schedule, schedule.timezone).getTime();
+          } catch {
+            logger.warn(`[Scheduler] No next run estimate for ${schedule.id}`);
+          }
+        }
         await this.store.updateAsync(schedule.id, {
           failureCount: newFailureCount,
-          lastError: errorMsg
+          lastError: errorMsg,
+          ...pause ? { status: "failed" } : {},
+          ...next ? { nextRunAt: next } : {}
         });
-        if (newFailureCount >= 3) {
-          await this.store.updateAsync(schedule.id, { status: "failed" });
+        if (pause) {
           const job = this.cronJobs.get(schedule.id);
           if (job) {
             job.stop();
             this.cronJobs.delete(schedule.id);
           }
-          logger.warn(`[Scheduler] Schedule ${schedule.id} paused after 3 consecutive failures`);
+          logger.warn(
+            `[Scheduler] Schedule ${schedule.id} paused after ${newFailureCount} consecutive failures`
+          );
         }
       }
       /**
@@ -46760,8 +46820,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-O5DX2ORH.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-HRKWFJ47.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2 } = await import("./schedule-tool-GY32ZVJN.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-MQGAHGKO.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51254,4 +51314,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-FJI4ZMIS.mjs.map
+//# sourceMappingURL=chunk-MV5M5DON.mjs.map

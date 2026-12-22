@@ -87,6 +87,27 @@ describe('trackExecution', () => {
     if (expected === 'failed') expect(sink.fail.mock.calls[0][0]).not.toContain('Intermediate');
   });
 
+  it.each([false, true])('uses the last trigger output, success=%s', async success => {
+    const { task } = await trackExecution(
+      {
+        taskStore: store,
+        source: 'slack',
+        workflowId: 'triage',
+        metadata: { trigger_id: 'intake' },
+        messageText: 'test',
+      },
+      async () => ({
+        reviewSummary: {
+          history: {
+            triage: [{ success: false }, { success, text: 'Final response' }],
+            'triage.optional': [{ success: false }],
+          },
+        },
+      })
+    );
+    expect(store.getTask(task.id)?.status.state).toBe(success ? 'completed' : 'failed');
+  });
+
   it('should create task and mark as completed on success', async () => {
     const { task, result } = await trackExecution(
       {

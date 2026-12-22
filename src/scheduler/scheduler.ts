@@ -11,6 +11,7 @@ import { withVisorRun, getVisorRunAttributes } from '../telemetry/trace-helpers'
 import { ScheduleStore, Schedule, ScheduleLimits, ScheduleStoreConfig } from './schedule-store';
 import { getNextRunTime } from './schedule-parser';
 import { logger } from '../logger';
+import { executionFailureMessage, workflowFailureMessage } from '../utils/user-facing-error';
 import type { VisorConfig, StaticCronJob } from '../types/config';
 import { StateMachineExecutionEngine } from '../state-machine-execution-engine';
 import type { StorageConfig, HAConfig, ScheduleStoreStats } from './store/types';
@@ -97,6 +98,7 @@ export class Scheduler {
   private checkIntervalMs: number;
   private defaultTimezone: string;
   private checkInterval: NodeJS.Timeout | null = null;
+  private readonly runningTicks = new Set<string>();
   private cronJobs: Map<string, cron.ScheduledTask> = new Map();
   private oneTimeTimeouts: Map<string, NodeJS.Timeout> = new Map();
   private running = false;
@@ -282,6 +284,22 @@ export class Scheduler {
     }
   }
 
+  // node-cron can dispatch several missed ticks synchronously after a
+  // blocked event loop. Run one poll per job, never replay a backlog of writes.
+  private async runTick(id: string, execute: () => Promise<void>): Promise<void> {
+    if (!this.visorConfig.scheduler?.recover_missed_ticks) return execute();
+    if (this.runningTicks.has(id)) {
+      logger.warn(`[Scheduler] Coalesced overlapping tick for ${id}`);
+      return;
+    }
+    this.runningTicks.add(id);
+    try {
+      await execute();
+    } finally {
+      this.runningTicks.delete(id);
+    }
+  }
+
   /**
    * Schedule a static cron job from config
    */
@@ -312,10 +330,11 @@ export class Scheduler {
       job.schedule,
       async () => {
         logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-        await this.executeStaticCronJob(jobId, job);
+        await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
       },
       {
         scheduled: true,
+        recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
         timezone: job.timezone || this.defaultTimezone,
       }
     );
@@ -567,10 +586,11 @@ export class Scheduler {
     const job = cron.schedule(
       schedule.schedule,
       async () => {
-        await this.executeSchedule(schedule);
+        await this.runTick(schedule.id, () => this.executeSchedule(schedule));
       },
       {
         scheduled: true,
+        recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
         timezone: schedule.timezone || this.defaultTimezone,
       }
     );
@@ -862,7 +882,10 @@ export class Scheduler {
         'visor.trigger.workflow': workflowId,
         'visor.scheduler.recurring': schedule.isRecurring,
         // Stable across firings without sending user-supplied names or reminder text.
-        'visor.scheduler.job_hash': createHash('sha256').update(schedule.id).digest('hex').slice(0, 16),
+        'visor.scheduler.job_hash': createHash('sha256')
+          .update(schedule.id)
+          .digest('hex')
+          .slice(0, 16),
       },
       { source, workflowId, root: true },
       () => this.runWorkflow(schedule, test)
@@ -871,11 +894,37 @@ export class Scheduler {
 
   // The engine can resolve with terminal failures. Throw inside trackExecution
   // so the task and the schedule agree. A recovered attempt is not a failure.
-  private checkScheduledResult(result: import('../output-formatters').AnalysisResult) {
+  private checkScheduledResult(
+    result: import('../output-formatters').AnalysisResult,
+    targets: string[]
+  ) {
     const failures = result?.executionStatistics?.unresolvedFailures;
     if (failures?.length) {
       const checks = [...new Set(failures.map(f => f.checkName))];
       throw new Error(`Scheduled checks failed: ${checks.join(', ')}`);
+    }
+    const summary = result?.reviewSummary;
+    const failure = executionFailureMessage(summary?.issues);
+    if (failure) throw new Error(failure);
+    for (const id of targets) {
+      if (this.visorConfig.checks?.[id]?.type !== 'workflow') continue;
+      const incomplete = workflowFailureMessage((summary as any)?.history, id);
+      if (incomplete) throw new Error(incomplete);
+    }
+    const rows = result?.executionStatistics?.checks?.filter(row =>
+      targets.includes(row.checkName)
+    );
+    if (
+      rows?.length &&
+      rows.every(
+        row =>
+          row.skipped &&
+          ['assume', 'dependency_failed', 'fail_fast', 'policy_denied'].includes(
+            row.skipReason ?? ''
+          )
+      )
+    ) {
+      throw new Error('Scheduled checks could not run');
     }
     return result;
   }
@@ -887,8 +936,7 @@ export class Scheduler {
     }
 
     if (!this.engine) {
-      logger.warn('[Scheduler] No execution engine set, skipping workflow execution');
-      return { message: 'No execution engine configured' };
+      throw new Error('No execution engine configured');
     }
 
     // Resolve workflow: "default" means run all checks
@@ -941,7 +989,11 @@ export class Scheduler {
 
     // Use common preparation helper — pass conversation for assume guards
     const conversationCtx = syntheticPayload.conversation as Record<string, unknown>;
-    const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, undefined, conversationCtx);
+    const { engine: runEngine, config: cfgForRun } = this.prepareExecution(
+      schedule,
+      undefined,
+      conversationCtx
+    );
 
     // Build workflow inputs, injecting [SILENT] hint unless requireOutput is set
     const inputs = { ...schedule.workflowInputs };
@@ -961,7 +1013,7 @@ export class Scheduler {
         debug: process.env.VISOR_DEBUG === 'true',
         inputs,
       } as any);
-      return this.checkScheduledResult(result);
+      return this.checkScheduledResult(result, checksToRun);
     };
     if (this.taskStore) {
       const { trackExecution } = await import('../agent-protocol/track-execution');
@@ -1000,7 +1052,8 @@ export class Scheduler {
     // Build the message to send through the pipeline
     let message = `[Scheduled task] ${reminderText}`;
     if (!schedule.requireOutput) {
-      message += '\n\n_System: This is a scheduled task. If the task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted._';
+      message +=
+        '\n\n_System: This is a scheduled task. If the task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted._';
     }
     if (schedule.isRecurring && schedule.previousResponse) {
       message += `\n\n_Previous update:_\n>${schedule.previousResponse.split('\n').join('\n>')}`;
@@ -1048,7 +1101,11 @@ export class Scheduler {
     webhookData.set('/bots/slack/support', syntheticPayload);
 
     const conversationCtx = syntheticPayload.conversation as Record<string, unknown>;
-    const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
+    const { engine: runEngine, config: cfgForRun } = this.prepareExecution(
+      schedule,
+      message,
+      conversationCtx
+    );
 
     const schedExecFn = async () => {
       const result = await runEngine.executeChecks({
@@ -1060,7 +1117,7 @@ export class Scheduler {
         debug: process.env.VISOR_DEBUG === 'true',
         inputs: { ...schedule.workflowInputs, text: message },
       } as any);
-      return this.checkScheduledResult(result);
+      return this.checkScheduledResult(result, allChecks);
     };
 
     if (this.taskStore) {
@@ -1092,16 +1149,26 @@ export class Scheduler {
 
     const newFailureCount = schedule.failureCount + 1;
 
-    // Update failure count
+    const configured = this.visorConfig.scheduler?.pause_after_failures ?? 3;
+    const limit =
+      schedule.isRecurring && Number.isSafeInteger(configured) && configured >= 0 ? configured : 3;
+    const pause = limit > 0 && newFailureCount >= limit;
+    let next: number | undefined;
+    if (!pause && schedule.isRecurring && schedule.schedule) {
+      try {
+        next = getNextRunTime(schedule.schedule, schedule.timezone).getTime();
+      } catch {
+        logger.warn(`[Scheduler] No next run estimate for ${schedule.id}`);
+      }
+    }
     await this.store.updateAsync(schedule.id, {
       failureCount: newFailureCount,
       lastError: errorMsg,
+      ...(pause ? { status: 'failed' as const } : {}),
+      ...(next ? { nextRunAt: next } : {}),
     });
 
-    // Auto-pause after 3 consecutive failures
-    if (newFailureCount >= 3) {
-      await this.store.updateAsync(schedule.id, { status: 'failed' });
-
+    if (pause) {
       // Stop the cron job
       const job = this.cronJobs.get(schedule.id);
       if (job) {
@@ -1109,7 +1176,9 @@ export class Scheduler {
         this.cronJobs.delete(schedule.id);
       }
 
-      logger.warn(`[Scheduler] Schedule ${schedule.id} paused after 3 consecutive failures`);
+      logger.warn(
+        `[Scheduler] Schedule ${schedule.id} paused after ${newFailureCount} consecutive failures`
+      );
     }
   }
 
