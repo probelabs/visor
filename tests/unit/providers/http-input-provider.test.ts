@@ -67,6 +67,14 @@ describe('HttpInputProvider', () => {
     delete (global as Record<string, unknown>).__visor_webhook_data;
   });
 
+  it('never falls back to another invocation when this run has no matching endpoint', async () => {
+    provider.setWebhookContext(new Map([['/webhook/test', { id: 'other' }]]));
+    const result = await provider.execute(mockPRInfo, mockConfig, undefined, {
+      webhookContext: { webhookData: new Map() },
+    });
+    expect(result).toEqual({ issues: [] });
+  });
+
   describe('getName', () => {
     it('should return correct provider name', () => {
       expect(provider.getName()).toBe('http_input');

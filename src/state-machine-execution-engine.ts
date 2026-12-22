@@ -209,25 +209,16 @@ export class StateMachineExecutionEngine {
         );
       }
 
-      // If a webhook context is provided (from WebhookServer or Slack socket),
-      // attach it to the http_input provider so http_input checks can read data.
-      try {
-        const map = (options as any)?.webhookContext?.webhookData as
-          | Map<string, unknown>
-          | undefined;
-        if (map) {
-          const { CheckProviderRegistry } = await import('./providers/check-provider-registry');
-          const reg = CheckProviderRegistry.getInstance();
-          const p: any = reg.getProvider('http_input');
-          if (p && typeof p.setWebhookContext === 'function') p.setWebhookContext(map);
-          const prev: any = this.executionContext || {};
-          this.setExecutionContext({ ...prev, webhookContext: { webhookData: map } } as any);
-        }
-      } catch {}
+      // A registry provider is shared even across separate scheduler engines.
+      // Pass the payload with this run only, never through a provider setter.
+      const runContext = options.webhookContext
+        ? { ...this.getExecutionContext(), webhookContext: options.webhookContext }
+        : this.getExecutionContext();
 
       // Execute checks using state machine
       logger.info(`Executing checks: ${filteredChecks.join(', ')}`);
-      const executionResult = await this.executeGroupedChecks(
+      const { result: executionResult, context: completedRun } = await this.executeGroupedChecksInternal(
+        runContext,
         prInfo,
         filteredChecks,
         options.timeout,
@@ -264,7 +255,7 @@ export class StateMachineExecutionEngine {
 
       // Expose output history snapshot
       try {
-        const histSnap = this.getOutputHistorySnapshot();
+        const histSnap = this.outputHistoryFor(completedRun);
         (reviewSummary as any).history = histSnap;
       } catch {}
 
@@ -360,6 +351,7 @@ export class StateMachineExecutionEngine {
     generatedDispatchGate?: GeneratedDispatchGate
   ): Promise<ExecutionResult> {
     const prepared = await this.executeGroupedChecksInternal(
+      this.getExecutionContext(),
       prInfo,
       checks,
       timeout,
@@ -376,6 +368,7 @@ export class StateMachineExecutionEngine {
   }
 
   private async executeGroupedChecksInternal(
+    runContext: import('./providers/check-provider.interface').ExecutionContext | undefined,
     prInfo: PRInfo,
     checks: string[],
     timeout?: number,
@@ -522,7 +515,7 @@ export class StateMachineExecutionEngine {
 
       // Extract Slack identity from webhookData (stashed by socket-runner)
       try {
-        const webhookData = (this.executionContext as any)?.webhookContext?.webhookData;
+        const webhookData = runContext?.webhookContext?.webhookData;
         if (webhookData instanceof Map) {
           const { extractSlackContext } = await import('./slack/schedule-tool-handler');
           const slackCtx = extractSlackContext(webhookData);
@@ -552,7 +545,7 @@ export class StateMachineExecutionEngine {
     }
 
     // Copy execution context (hooks, etc.) from legacy engine
-    context.executionContext = this.getExecutionContext();
+    context.executionContext = runContext;
 
     // Preserve the normal-run visibility point for frontend callbacks. A
     // continuation keeps this unset until all setup has passed its gates.
@@ -626,7 +619,7 @@ export class StateMachineExecutionEngine {
           this.setExecutionContext({ ...prev, eventBus: bus });
           // Also reflect it into the active engine context so downstream providers see it
           try {
-            (context as any).executionContext = this.getExecutionContext();
+            context.executionContext = { ...runContext, eventBus: bus };
           } catch {}
         } catch {}
 
@@ -657,7 +650,7 @@ export class StateMachineExecutionEngine {
               (typeof process.env.GITHUB_ACTOR === 'string' ? process.env.GITHUB_ACTOR : undefined),
           },
           octokit,
-          webhookContext: (this.executionContext as any)?.webhookContext,
+          webhookContext: runContext?.webhookContext,
           // Surface any injected test doubles for Slack as well
           slack:
             (this.executionContext as any)?.slack || (this.executionContext as any)?.slackClient,
@@ -676,7 +669,7 @@ export class StateMachineExecutionEngine {
                   const anyCfg: any = configWithTagFilter || {};
                   const slackCfg: any = anyCfg.slack || {};
                   const endpoint: string = slackCfg.endpoint || '/bots/slack/support';
-                  const map = (this.executionContext as any)?.webhookContext?.webhookData as
+                  const map = runContext?.webhookContext?.webhookData as
                     | Map<string, unknown>
                     | undefined;
                   const payload: any = map?.get(endpoint);
@@ -863,6 +856,7 @@ export class StateMachineExecutionEngine {
     input: GraphCheckpointContinuationInput
   ): Promise<GraphCheckpointContinuationResult> {
     const prepared = await this.executeGroupedChecksInternal(
+      this.getExecutionContext(),
       input.prInfo,
       [],
       undefined,
@@ -896,6 +890,7 @@ export class StateMachineExecutionEngine {
     input: GraphCheckpointResumeInput
   ): Promise<GraphCheckpointResumeResult> {
     const prepared = await this.executeGroupedChecksInternal(
+      this.getExecutionContext(),
       input.prInfo,
       [],
       input.timeout,
@@ -927,6 +922,7 @@ export class StateMachineExecutionEngine {
     input: GraphCheckpointRetryInput
   ): Promise<GraphCheckpointRetryResult> {
     const prepared = await this.executeGroupedChecksInternal(
+      this.getExecutionContext(),
       input.prInfo,
       [],
       input.timeout,
@@ -963,6 +959,7 @@ export class StateMachineExecutionEngine {
     input: ProofCurrentCatalogCheckpointInput
   ): Promise<ProofCurrentCatalogCheckpointResult> {
     const prepared = await this.executeGroupedChecksInternal(
+      this.getExecutionContext(),
       input.prInfo,
       [],
       undefined,
@@ -1116,14 +1113,17 @@ export class StateMachineExecutionEngine {
    * Extracts output history from the journal
    */
   public getOutputHistorySnapshot(): Record<string, unknown[]> {
-    // Get the journal from the last execution context
-    const journal = (this as any)._lastContext?.journal as ExecutionJournal | undefined;
+    return this.outputHistoryFor(this._lastContext);
+  }
+
+  private outputHistoryFor(run?: EngineContext): Record<string, unknown[]> {
+    const journal = run?.journal;
     if (!journal) {
       logger.debug('[StateMachine][DEBUG] getOutputHistorySnapshot: No journal found');
       return {};
     }
 
-    const sessionId = (this as any)._lastContext?.sessionId as string | undefined;
+    const sessionId = run.sessionId;
     if (!sessionId) {
       logger.debug('[StateMachine][DEBUG] getOutputHistorySnapshot: No sessionId found');
       return {};
