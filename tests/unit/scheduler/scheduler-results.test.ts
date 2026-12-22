@@ -114,13 +114,43 @@ describe('scheduler result tracking', () => {
       .fn()
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValue(undefined);
-    const first = scheduler.runTick('job', execute);
-    const duplicate = scheduler.runTick('job', execute);
-    const independent = scheduler.runTick('other', execute);
+    const tick = scheduler.cronCallback('job', execute);
+    const first = tick(new Date(1000));
+    const duplicate = tick(new Date(2000));
+    const independent = scheduler.cronCallback('other', execute)(new Date(1000));
     await expect(first).rejects.toThrow('unavailable');
     await Promise.all([duplicate, independent]);
     expect(execute).toHaveBeenCalledTimes(2);
-    await scheduler.runTick('job', execute);
+    await tick(new Date(3000));
     expect(execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('suppresses the same scheduled second after a fast success or failure', async () => {
+    const { scheduler } = setup([]);
+    scheduler.visorConfig.scheduler = { recover_missed_ticks: true };
+    scheduler.runningTicks = new Set();
+    const execute = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('failed'))
+      .mockResolvedValue(undefined);
+    const tick = scheduler.cronCallback('job', execute);
+    await expect(tick(new Date(1010))).rejects.toThrow('failed');
+    await tick(new Date(1020));
+    expect(execute).toHaveBeenCalledTimes(1);
+    await tick(new Date(2010));
+    await tick(new Date(2020));
+    expect(execute).toHaveBeenCalledTimes(2);
+    await tick('manual');
+    await tick('manual');
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
+  it('preserves existing callbacks when recovery is disabled', async () => {
+    const { scheduler } = setup([]);
+    const execute = jest.fn().mockResolvedValue(undefined);
+    const tick = scheduler.cronCallback('job', execute);
+    await tick(new Date(1010));
+    await tick(new Date(1020));
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 });
