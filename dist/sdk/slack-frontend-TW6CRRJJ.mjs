@@ -418,6 +418,7 @@ var init_slack_frontend = __esm({
       doneName = "thumbsup";
       errorNotified = false;
       executionFailed = false;
+      pendingReplies = /* @__PURE__ */ new Set();
       incompleteWorkflows = /* @__PURE__ */ new Set();
       cachedTraceInfo = null;
       constructor(config) {
@@ -462,8 +463,11 @@ var init_slack_frontend = __esm({
               if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
               else this.incompleteWorkflows.delete(ev.checkId);
             }
-            await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
+            const reply = this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
+            if (ctx.responseCapture) this.pendingReplies.add(reply);
+            await reply;
+            this.pendingReplies.delete(reply);
             await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {
             });
           })
@@ -576,9 +580,10 @@ var init_slack_frontend = __esm({
           })
         );
       }
-      stop() {
+      async stop() {
         for (const s of this.subs) s.unsubscribe();
         this.subs = [];
+        await Promise.all(this.pendingReplies);
       }
       getSlack(ctx) {
         const injected = ctx.slack || ctx.slackClient;
@@ -1014,12 +1019,8 @@ ${suffix}`;
           ctx.logger.info(
             `[slack-frontend] posted AI reply (${chunks.length} chunk(s)) for ${checkId} to ${channel} thread=${threadTs || "top-level"} ts=${lastPostResult?.ts || "-"}`
           );
-          const responseCapture = ctx.responseCapture;
-          if (responseCapture && typeof responseCapture === "function") {
-            try {
-              responseCapture(processedText);
-            } catch {
-            }
+          if (isScheduledReminder && !this.errorNotified && !this.executionFailed && out?.success !== false) {
+            ctx.responseCapture?.(processedText);
           }
         } catch (outerErr) {
           try {
@@ -1100,4 +1101,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-CJS32QFJ.mjs.map
+//# sourceMappingURL=slack-frontend-TW6CRRJJ.mjs.map
