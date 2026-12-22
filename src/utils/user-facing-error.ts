@@ -179,6 +179,17 @@ type IssueLike = {
   severity?: string;
 };
 
+// Check only the terminal output of the requested workflow. A nested
+// lookup can fail and be handled by the parent, or a later attempt can recover.
+export function workflowFailureMessage(history: unknown, checkId?: string): string | null {
+  if (!checkId || !history || typeof history !== 'object') return null;
+  const entries = (history as Record<string, unknown>)[checkId];
+  if (!Array.isArray(entries)) return null;
+  return entries[entries.length - 1]?.success === false
+    ? 'Workflow reported an incomplete result. Check the task before retrying.'
+    : null;
+}
+
 // A resolved engine promise can still contain a failed execution. Ordinary
 // review findings and human-input pauses are not execution failures.
 export function executionFailureMessage(issues: unknown): string | null {

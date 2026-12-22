@@ -56,4 +56,71 @@ describe('scheduler result tracking', () => {
       expect.objectContaining({ success: true })
     );
   });
+
+  it.each([
+    ['workflow', { reviewSummary: { history: { report: [{ success: false }] } } }],
+    [
+      'AI',
+      {
+        reviewSummary: {
+          issues: [{ severity: 'error', ruleId: 'chat/system/error', message: 'failed' }],
+        },
+      },
+    ],
+    [
+      'guard',
+      {
+        executionStatistics: {
+          checks: [{ checkName: 'report', skipped: true, skipReason: 'assume' }],
+        },
+      },
+    ],
+  ])('rejects a resolved %s failure', async (_, result) => {
+    const { scheduler, executeChecks } = setup([]);
+    scheduler.visorConfig.checks.report.type = 'workflow';
+    executeChecks.mockResolvedValue(result);
+    await expect(scheduler.runWorkflow({ id: 'job', workflow: 'report' })).rejects.toThrow();
+  });
+
+  it.each([undefined, 0, 5])('honours recurring pause threshold %s', async threshold => {
+    const { scheduler } = setup([]);
+    scheduler.visorConfig.scheduler = { pause_after_failures: threshold };
+    scheduler.cronJobs = new Map();
+    const job = {
+      id: 'job',
+      isRecurring: true,
+      schedule: '0 9 * * *',
+      timezone: 'UTC',
+      failureCount: 2,
+    };
+    await scheduler.handleScheduleFailure(job, new Error('failed'));
+    const changes = Object.assign(
+      {},
+      ...scheduler.store.updateAsync.mock.calls.map((c: any[]) => c[1])
+    );
+    expect(changes.failureCount).toBe(3);
+    if (threshold === undefined) expect(changes.status).toBe('failed');
+    else {
+      expect(changes.status).toBeUndefined();
+      expect(changes.nextRunAt).toBeGreaterThan(Date.now());
+    }
+  });
+
+  it('coalesces late callbacks per job and releases the slot even on failure', async () => {
+    const { scheduler } = setup([]);
+    scheduler.visorConfig.scheduler = { recover_missed_ticks: true };
+    scheduler.runningTicks = new Set();
+    const execute = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue(undefined);
+    const first = scheduler.runTick('job', execute);
+    const duplicate = scheduler.runTick('job', execute);
+    const independent = scheduler.runTick('other', execute);
+    await expect(first).rejects.toThrow('unavailable');
+    await Promise.all([duplicate, independent]);
+    expect(execute).toHaveBeenCalledTimes(2);
+    await scheduler.runTick('job', execute);
+    expect(execute).toHaveBeenCalledTimes(3);
+  });
 });

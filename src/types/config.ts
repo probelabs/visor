@@ -1660,6 +1660,10 @@ export interface SchedulerHAConfig {
  * Scheduler configuration for workflow scheduling
  */
 export interface SchedulerConfig {
+  /** Pause recurring schedules after this many consecutive failures. Default 3, 0 keeps future runs active. */
+  pause_after_failures?: number;
+  /** Recover missed cron ticks while running, coalescing overlapping callbacks per job. Default false. */
+  recover_missed_ticks?: boolean;
   /** Enable/disable the scheduler (default: true) */
   enabled?: boolean;
   /** Storage configuration */
