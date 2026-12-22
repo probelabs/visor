@@ -1388,7 +1388,8 @@ export class AIReviewService {
       ) {
         throw error;
       }
-      if (debugInfo) {
+      // Keep the provider's confirmed-write failure path active in debug mode.
+      if (debugInfo && this.config.responseRecovery?.canRecover?.() !== false) {
         debugInfo.errors = [error instanceof Error ? error.message : String(error)];
         debugInfo.processingTime = Date.now() - startTime;
 
@@ -1593,7 +1594,8 @@ export class AIReviewService {
 
       return result;
     } catch (error) {
-      if (debugInfo) {
+      // Keep the provider's confirmed-write failure path active in debug mode.
+      if (debugInfo && this.config.responseRecovery?.canRecover?.() !== false) {
         debugInfo.errors = [error instanceof Error ? error.message : String(error)];
         debugInfo.processingTime = Date.now() - startTime;
 

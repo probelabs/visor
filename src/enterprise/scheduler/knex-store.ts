@@ -445,10 +445,15 @@ export class KnexStoreBackend implements ScheduleStoreBackend {
     const current = fromDbRow(existing as ScheduleRow);
     const updated: Schedule = { ...current, ...patch, id: current.id };
     const row = toInsertRow(updated);
-    // Remove id from update (PK cannot change)
-    delete (row as Record<string, unknown>).id;
-
-    await knex('schedules').where('id', id).update(row);
+    // An edit can overlap a scheduler tick on another replica. Only write the
+    // changed fields, so a fresh prompt and run history cannot overwrite each other.
+    const before = toInsertRow(current);
+    const changed = Object.fromEntries(
+      Object.entries(row).filter(([key, value]) => before[key] !== value)
+    );
+    if (Object.keys(changed).length && !(await knex('schedules').where('id', id).update(changed))) {
+      return undefined;
+    }
     return updated;
   }
 
