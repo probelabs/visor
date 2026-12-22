@@ -2,7 +2,7 @@ import {
   getInstanceId,
   init_instance_id,
   require_package
-} from "./chunk-PMAFYFZI.mjs";
+} from "./chunk-IUS63N7D.mjs";
 import {
   init_metrics,
   metrics_exports
@@ -1158,4 +1158,4 @@ export {
   trace_helpers_exports,
   init_trace_helpers
 };
-//# sourceMappingURL=chunk-R5QPPY2P.mjs.map
+//# sourceMappingURL=chunk-54HCHYI3.mjs.map
