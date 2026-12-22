@@ -284,20 +284,29 @@ export class Scheduler {
     }
   }
 
-  // node-cron can dispatch several missed ticks synchronously after a
-  // blocked event loop. Run one poll per job, never replay a backlog of writes.
-  private async runTick(id: string, execute: () => Promise<void>): Promise<void> {
-    if (!this.visorConfig.scheduler?.recover_missed_ticks) return execute();
-    if (this.runningTicks.has(id)) {
-      logger.warn(`[Scheduler] Coalesced overlapping tick for ${id}`);
-      return;
-    }
-    this.runningTicks.add(id);
-    try {
-      await execute();
-    } finally {
-      this.runningTicks.delete(id);
-    }
+  private cronCallback(id: string, execute: () => Promise<void>) {
+    // node-cron 3 can report the previous second again with different milliseconds
+    // during missed-tick recovery, even if the first call has already finished.
+    // Keep one slot per timer, released with the timer when it is replaced.
+    let lastSecond: number | undefined;
+    return async (scheduled: Date | 'manual' | 'init') => {
+      if (!this.visorConfig.scheduler?.recover_missed_ticks) return execute();
+      if (scheduled instanceof Date) {
+        const second = Math.floor(scheduled.getTime() / 1000);
+        if (second === lastSecond) return;
+        lastSecond = second;
+      }
+      if (this.runningTicks.has(id)) {
+        logger.warn(`[Scheduler] Coalesced overlapping tick for ${id}`);
+        return;
+      }
+      this.runningTicks.add(id);
+      try {
+        await execute();
+      } finally {
+        this.runningTicks.delete(id);
+      }
+    };
   }
 
   /**
@@ -328,10 +337,10 @@ export class Scheduler {
     // Create cron job
     const cronJob = cron.schedule(
       job.schedule,
-      async () => {
+      this.cronCallback(internalId, async () => {
         logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-        await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
-      },
+        await this.executeStaticCronJob(jobId, job);
+      }),
       {
         scheduled: true,
         recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
@@ -585,9 +594,7 @@ export class Scheduler {
     // Create cron job
     const job = cron.schedule(
       schedule.schedule,
-      async () => {
-        await this.runTick(schedule.id, () => this.executeSchedule(schedule));
-      },
+      this.cronCallback(schedule.id, () => this.executeSchedule(schedule)),
       {
         scheduled: true,
         recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
