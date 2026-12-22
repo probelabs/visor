@@ -833,7 +833,9 @@ applies in this mode. A missing tool name alone never authorizes a write.
 The correction uses completed tool results. It cannot restart a task, rerun a
 partially dispatched batch or grant access to a tool outside this turn. If the
 first request has no tool name and no tool started, the correction must complete
-one allowlisted read before the answer can be accepted.
+one allowlisted read before the answer can be accepted. With read recovery enabled
+on AI SDK v3 models, Probe waits for a clean stream end before dispatching a
+batch. A missing name during the final flush discards the entire pending batch.
 
 Probe can request one correction from the last completed tool results. An incomplete
 answer or a tool request when tools were disabled gets a text-only correction.
