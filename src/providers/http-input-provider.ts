@@ -1,4 +1,4 @@
-import { CheckProvider, CheckProviderConfig } from './check-provider.interface';
+import { CheckProvider, CheckProviderConfig, ExecutionContext } from './check-provider.interface';
 import { PRInfo } from '../pr-analyzer';
 import { ReviewSummary } from '../reviewer';
 import { Liquid } from 'liquidjs';
@@ -61,14 +61,16 @@ export class HttpInputProvider extends CheckProvider {
     prInfo: PRInfo,
     config: CheckProviderConfig,
     _dependencyResults?: Map<string, ReviewSummary>,
-    _sessionInfo?: { parentSessionId?: string; reuseSession?: boolean }
+    context?: ExecutionContext
   ): Promise<ReviewSummary> {
     const endpoint = config.endpoint as string;
     const transform = config.transform as string | undefined;
 
-    // In actual implementation, this would receive data from the webhook server
-    // For now, we'll check if there's webhook data in the execution context
-    const webhookData = this.getWebhookData(endpoint);
+    // The registry shares this provider across engines. An explicit run context
+    // is authoritative, including when the endpoint is absent from its map.
+    const webhookData = context?.webhookContext
+      ? context.webhookContext.webhookData?.get(endpoint)
+      : this.getWebhookData(endpoint);
 
     if (!webhookData) {
       return {
