@@ -3290,6 +3290,7 @@ declare class StateMachineExecutionEngine {
      * Extracts output history from the journal
      */
     getOutputHistorySnapshot(): Record<string, unknown[]>;
+    private outputHistoryFor;
     /**
      * Save a JSON snapshot of the last run's state and journal to a file (experimental).
      * Does not include secrets. Intended for debugging and future resume support.
