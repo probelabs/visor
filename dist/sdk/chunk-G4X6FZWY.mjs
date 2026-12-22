@@ -160,7 +160,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "@probelabs/visor",
-      version: "0.1.209",
+      version: "0.1.210",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -280,7 +280,7 @@ var require_package = __commonJS({
         "@opentelemetry/sdk-node": "^0.203.0",
         "@opentelemetry/sdk-trace-base": "^1.30.1",
         "@opentelemetry/semantic-conventions": "^1.30.1",
-        "@probelabs/probe": "0.6.0-rc354",
+        "@probelabs/probe": "0.6.0-rc355",
         "@types/commander": "^2.12.0",
         "@types/uuid": "^10.0.0",
         "@utcp/file": "^1.1.0",
@@ -390,4 +390,4 @@ export {
   init_instance_id,
   require_package
 };
-//# sourceMappingURL=chunk-IUS63N7D.mjs.map
+//# sourceMappingURL=chunk-G4X6FZWY.mjs.map

@@ -24,28 +24,28 @@ var init_host = __esm({
             const { NdjsonSink } = await import("./ndjson-sink-FD2PSXGD.mjs");
             this.frontends.push(new NdjsonSink(spec.config));
           } else if (spec.name === "github") {
-            const { GitHubFrontend } = await import("./github-frontend-UTNMLBCX.mjs");
+            const { GitHubFrontend } = await import("./github-frontend-ZDRNWEDD.mjs");
             this.frontends.push(new GitHubFrontend());
           } else if (spec.name === "slack") {
-            const { SlackFrontend } = await import("./slack-frontend-FJFXQWIR.mjs");
+            const { SlackFrontend } = await import("./slack-frontend-YLFGQHVW.mjs");
             this.frontends.push(new SlackFrontend(spec.config));
           } else if (spec.name === "tui") {
             const { TuiFrontend } = await import("./tui-frontend-T56PZB67.mjs");
             this.frontends.push(new TuiFrontend(spec.config));
           } else if (spec.name === "telegram") {
-            const { TelegramFrontend } = await import("./telegram-frontend-MWFEPKPA.mjs");
+            const { TelegramFrontend } = await import("./telegram-frontend-DDGQFCX2.mjs");
             this.frontends.push(new TelegramFrontend(spec.config));
           } else if (spec.name === "email") {
-            const { EmailFrontend } = await import("./email-frontend-RW6IE5L3.mjs");
+            const { EmailFrontend } = await import("./email-frontend-F4UY6LZ7.mjs");
             this.frontends.push(new EmailFrontend(spec.config));
           } else if (spec.name === "whatsapp") {
-            const { WhatsAppFrontend } = await import("./whatsapp-frontend-IWZNCS4O.mjs");
+            const { WhatsAppFrontend } = await import("./whatsapp-frontend-VVXI7UUB.mjs");
             this.frontends.push(new WhatsAppFrontend(spec.config));
           } else if (spec.name === "teams") {
-            const { TeamsFrontend } = await import("./teams-frontend-GKVWJEBW.mjs");
+            const { TeamsFrontend } = await import("./teams-frontend-SRF5PG7O.mjs");
             this.frontends.push(new TeamsFrontend(spec.config));
           } else if (spec.name === "a2a") {
-            const { A2AFrontend } = await import("./a2a-frontend-LAULWHWD.mjs");
+            const { A2AFrontend } = await import("./a2a-frontend-X2FB57Z3.mjs");
             this.frontends.push(new A2AFrontend(spec.config));
           } else {
             this.log.warn(`[FrontendsHost] Unknown frontend '${spec.name}', skipping`);
@@ -84,4 +84,4 @@ export {
   FrontendsHost,
   isActiveFrontend
 };
-//# sourceMappingURL=host-KWNO3LF5.mjs.map
+//# sourceMappingURL=host-FOSI6EEV.mjs.map

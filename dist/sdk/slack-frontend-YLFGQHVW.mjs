@@ -17,7 +17,7 @@ import {
   formatUserFacingExecutionMessage,
   init_user_facing_error,
   summarizeUserFacingIssues
-} from "./chunk-7DPOMWUX.mjs";
+} from "./chunk-YPGFIXSA.mjs";
 import {
   init_logger,
   logger
@@ -418,6 +418,7 @@ var init_slack_frontend = __esm({
       doneName = "thumbsup";
       errorNotified = false;
       executionFailed = false;
+      incompleteWorkflows = /* @__PURE__ */ new Set();
       cachedTraceInfo = null;
       constructor(config) {
         this.cfg = config || {};
@@ -457,6 +458,10 @@ var init_slack_frontend = __esm({
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
             if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
+            if (ctx.config?.checks?.[ev.checkId]?.type === "workflow") {
+              if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
+              else this.incompleteWorkflows.delete(ev.checkId);
+            }
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
             await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {
@@ -776,7 +781,7 @@ ${suffix}`;
             });
           } catch {
           }
-          if (this.executionFailed || this.errorNotified) return;
+          if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size) return;
           await slack.reactions.add({
             channel: this.ackRef.channel,
             timestamp: this.ackRef.ts,
@@ -1095,4 +1100,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-FJFXQWIR.mjs.map
+//# sourceMappingURL=slack-frontend-YLFGQHVW.mjs.map

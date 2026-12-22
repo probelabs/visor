@@ -1773,7 +1773,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.209",
+      version: "0.1.210",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -1893,7 +1893,7 @@ var require_package = __commonJS({
         "@opentelemetry/sdk-node": "^0.203.0",
         "@opentelemetry/sdk-trace-base": "^1.30.1",
         "@opentelemetry/semantic-conventions": "^1.30.1",
-        "@probelabs/probe": "0.6.0-rc354",
+        "@probelabs/probe": "0.6.0-rc355",
         "@types/commander": "^2.12.0",
         "@types/uuid": "^10.0.0",
         "@utcp/file": "^1.1.0",
@@ -22704,6 +22704,12 @@ function formatUserFacingExecutionError(error) {
 function formatUserFacingExecutionMessage(message) {
   return formatUserFacingExecutionError(message);
 }
+function workflowFailureMessage(history, checkId) {
+  if (!checkId || !history || typeof history !== "object") return null;
+  const entries = history[checkId];
+  if (!Array.isArray(entries)) return null;
+  return entries[entries.length - 1]?.success === false ? "Workflow reported an incomplete result. Check the task before retrying." : null;
+}
 function executionFailureMessage(issues) {
   if (!Array.isArray(issues)) return null;
   const failures = issues.filter(
@@ -31412,7 +31418,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -31428,7 +31434,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -32370,7 +32376,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -32385,13 +32391,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>": {
+        "Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>": {
           type: "object",
           additionalProperties: false
         },
@@ -33568,6 +33574,14 @@ var init_config_schema = __esm({
         SchedulerConfig: {
           type: "object",
           properties: {
+            pause_after_failures: {
+              type: "number",
+              description: "Pause recurring schedules after this many consecutive failures. Default 3, 0 keeps future runs active."
+            },
+            recover_missed_ticks: {
+              type: "boolean",
+              description: "Recover missed cron ticks while running, coalescing overlapping callbacks per job. Default false."
+            },
             enabled: {
               type: "boolean",
               description: "Enable/disable the scheduler (default: true)"
@@ -42071,7 +42085,8 @@ async function trackExecution(opts, executor) {
         }
       } catch {
       }
-      const failure = executionFailureMessage(result?.reviewSummary?.issues);
+      const summary = result?.reviewSummary;
+      const failure = executionFailureMessage(summary?.issues) ?? (metadata?.trigger_id ? workflowFailureMessage(summary?.history, opts.workflowId) : null);
       if (failure) {
         try {
           taskStore.updateTaskState(task.id, "failed", {
@@ -42191,6 +42206,7 @@ var init_scheduler = __esm({
     init_schedule_store();
     init_schedule_parser();
     init_logger();
+    init_user_facing_error();
     init_state_machine_execution_engine();
     Scheduler = class {
       store;
@@ -42198,6 +42214,7 @@ var init_scheduler = __esm({
       checkIntervalMs;
       defaultTimezone;
       checkInterval = null;
+      runningTicks = /* @__PURE__ */ new Set();
       cronJobs = /* @__PURE__ */ new Map();
       oneTimeTimeouts = /* @__PURE__ */ new Map();
       running = false;
@@ -42348,6 +42365,21 @@ var init_scheduler = __esm({
           logger.info(`[Scheduler] Loaded ${loadedCount} static cron job(s) from config`);
         }
       }
+      // node-cron can dispatch several missed ticks synchronously after a
+      // blocked event loop. Run one poll per job, never replay a backlog of writes.
+      async runTick(id, execute) {
+        if (!this.visorConfig.scheduler?.recover_missed_ticks) return execute();
+        if (this.runningTicks.has(id)) {
+          logger.warn(`[Scheduler] Coalesced overlapping tick for ${id}`);
+          return;
+        }
+        this.runningTicks.add(id);
+        try {
+          await execute();
+        } finally {
+          this.runningTicks.delete(id);
+        }
+      }
       /**
        * Schedule a static cron job from config
        */
@@ -42370,10 +42402,11 @@ var init_scheduler = __esm({
           job.schedule,
           async () => {
             logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-            await this.executeStaticCronJob(jobId, job);
+            await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
           },
           {
             scheduled: true,
+            recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
             timezone: job.timezone || this.defaultTimezone
           }
         );
@@ -42572,10 +42605,11 @@ var init_scheduler = __esm({
         const job = import_node_cron.default.schedule(
           schedule.schedule,
           async () => {
-            await this.executeSchedule(schedule);
+            await this.runTick(schedule.id, () => this.executeSchedule(schedule));
           },
           {
             scheduled: true,
+            recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
             timezone: schedule.timezone || this.defaultTimezone
           }
         );
@@ -42798,11 +42832,29 @@ var init_scheduler = __esm({
       }
       // The engine can resolve with terminal failures. Throw inside trackExecution
       // so the task and the schedule agree. A recovered attempt is not a failure.
-      checkScheduledResult(result) {
+      checkScheduledResult(result, targets) {
         const failures = result?.executionStatistics?.unresolvedFailures;
         if (failures?.length) {
           const checks = [...new Set(failures.map((f) => f.checkName))];
           throw new Error(`Scheduled checks failed: ${checks.join(", ")}`);
+        }
+        const summary = result?.reviewSummary;
+        const failure = executionFailureMessage(summary?.issues);
+        if (failure) throw new Error(failure);
+        for (const id of targets) {
+          if (this.visorConfig.checks?.[id]?.type !== "workflow") continue;
+          const incomplete = workflowFailureMessage(summary?.history, id);
+          if (incomplete) throw new Error(incomplete);
+        }
+        const rows = result?.executionStatistics?.checks?.filter(
+          (row) => targets.includes(row.checkName)
+        );
+        if (rows?.length && rows.every(
+          (row) => row.skipped && ["assume", "dependency_failed", "fail_fast", "policy_denied"].includes(
+            row.skipReason ?? ""
+          )
+        )) {
+          throw new Error("Scheduled checks could not run");
         }
         return result;
       }
@@ -42811,8 +42863,7 @@ var init_scheduler = __esm({
           return this.executeSimpleReminder(schedule);
         }
         if (!this.engine) {
-          logger.warn("[Scheduler] No execution engine set, skipping workflow execution");
-          return { message: "No execution engine configured" };
+          throw new Error("No execution engine configured");
         }
         const allChecks = Object.keys(this.visorConfig.checks || {});
         const checksToRun = schedule.workflow === "default" ? allChecks : [schedule.workflow];
@@ -42854,7 +42905,11 @@ var init_scheduler = __esm({
         } catch {
         }
         const conversationCtx = syntheticPayload.conversation;
-        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, void 0, conversationCtx);
+        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(
+          schedule,
+          void 0,
+          conversationCtx
+        );
         const inputs = { ...schedule.workflowInputs };
         if (!schedule.requireOutput) {
           inputs._silentHint = "If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else \u2014 no message will be posted.";
@@ -42869,7 +42924,7 @@ var init_scheduler = __esm({
             debug: process.env.VISOR_DEBUG === "true",
             inputs
           });
-          return this.checkScheduledResult(result);
+          return this.checkScheduledResult(result, checksToRun);
         };
         if (this.taskStore) {
           const { trackExecution: trackExecution2 } = await Promise.resolve().then(() => (init_track_execution(), track_execution_exports));
@@ -42950,7 +43005,11 @@ ${schedule.previousResponse}` : message
         webhookData.set("/scheduler/trigger", syntheticPayload);
         webhookData.set("/bots/slack/support", syntheticPayload);
         const conversationCtx = syntheticPayload.conversation;
-        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(schedule, message, conversationCtx);
+        const { engine: runEngine, config: cfgForRun } = this.prepareExecution(
+          schedule,
+          message,
+          conversationCtx
+        );
         const schedExecFn = async () => {
           const result = await runEngine.executeChecks({
             checks: allChecks,
@@ -42961,7 +43020,7 @@ ${schedule.previousResponse}` : message
             debug: process.env.VISOR_DEBUG === "true",
             inputs: { ...schedule.workflowInputs, text: message }
           });
-          return this.checkScheduledResult(result);
+          return this.checkScheduledResult(result, allChecks);
         };
         if (this.taskStore) {
           const { trackExecution: trackExecution2 } = await Promise.resolve().then(() => (init_track_execution(), track_execution_exports));
@@ -42988,18 +43047,32 @@ ${schedule.previousResponse}` : message
         const errorMsg = error instanceof Error ? error.message : "Unknown error";
         logger.error(`[Scheduler] Schedule ${schedule.id} failed: ${errorMsg}`);
         const newFailureCount = schedule.failureCount + 1;
+        const configured = this.visorConfig.scheduler?.pause_after_failures ?? 3;
+        const limit = schedule.isRecurring && Number.isSafeInteger(configured) && configured >= 0 ? configured : 3;
+        const pause = limit > 0 && newFailureCount >= limit;
+        let next;
+        if (!pause && schedule.isRecurring && schedule.schedule) {
+          try {
+            next = getNextRunTime(schedule.schedule, schedule.timezone).getTime();
+          } catch {
+            logger.warn(`[Scheduler] No next run estimate for ${schedule.id}`);
+          }
+        }
         await this.store.updateAsync(schedule.id, {
           failureCount: newFailureCount,
-          lastError: errorMsg
+          lastError: errorMsg,
+          ...pause ? { status: "failed" } : {},
+          ...next ? { nextRunAt: next } : {}
         });
-        if (newFailureCount >= 3) {
-          await this.store.updateAsync(schedule.id, { status: "failed" });
+        if (pause) {
           const job = this.cronJobs.get(schedule.id);
           if (job) {
             job.stop();
             this.cronJobs.delete(schedule.id);
           }
-          logger.warn(`[Scheduler] Schedule ${schedule.id} paused after 3 consecutive failures`);
+          logger.warn(
+            `[Scheduler] Schedule ${schedule.id} paused after ${newFailureCount} consecutive failures`
+          );
         }
       }
       /**
@@ -84923,6 +84996,7 @@ var init_slack_frontend = __esm({
       doneName = "thumbsup";
       errorNotified = false;
       executionFailed = false;
+      incompleteWorkflows = /* @__PURE__ */ new Set();
       cachedTraceInfo = null;
       constructor(config) {
         this.cfg = config || {};
@@ -84962,6 +85036,10 @@ var init_slack_frontend = __esm({
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
             if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
+            if (ctx.config?.checks?.[ev.checkId]?.type === "workflow") {
+              if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
+              else this.incompleteWorkflows.delete(ev.checkId);
+            }
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
             await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {
@@ -85281,7 +85359,7 @@ ${suffix}`;
             });
           } catch {
           }
-          if (this.executionFailed || this.errorNotified) return;
+          if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size) return;
           await slack.reactions.add({
             channel: this.ackRef.channel,
             timestamp: this.ackRef.ts,

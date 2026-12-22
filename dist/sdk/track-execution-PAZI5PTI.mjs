@@ -11,13 +11,14 @@ import {
 import {
   executionFailureMessage,
   init_user_facing_error,
-  summarizeUserFacingIssues
-} from "./chunk-7DPOMWUX.mjs";
+  summarizeUserFacingIssues,
+  workflowFailureMessage
+} from "./chunk-YPGFIXSA.mjs";
 import {
   getInstanceId,
   init_instance_id,
   require_package
-} from "./chunk-IUS63N7D.mjs";
+} from "./chunk-G4X6FZWY.mjs";
 import {
   init_logger,
   logger
@@ -235,7 +236,8 @@ async function trackExecution(opts, executor) {
         }
       } catch {
       }
-      const failure = executionFailureMessage(result?.reviewSummary?.issues);
+      const summary = result?.reviewSummary;
+      const failure = executionFailureMessage(summary?.issues) ?? (metadata?.trigger_id ? workflowFailureMessage(summary?.history, opts.workflowId) : null);
       if (failure) {
         try {
           taskStore.updateTaskState(task.id, "failed", {
@@ -336,4 +338,4 @@ init_track_execution();
 export {
   trackExecution
 };
-//# sourceMappingURL=track-execution-TONCTBDP.mjs.map
+//# sourceMappingURL=track-execution-PAZI5PTI.mjs.map

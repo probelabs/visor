@@ -7,7 +7,7 @@ import {
   formatUserFacingExecutionMessage,
   init_user_facing_error,
   summarizeUserFacingIssues
-} from "./chunk-7DPOMWUX.mjs";
+} from "./chunk-YPGFIXSA.mjs";
 import "./chunk-6E625R3C.mjs";
 import "./chunk-B2OUZAWY.mjs";
 import {
@@ -596,4 +596,4 @@ init_telegram_frontend();
 export {
   TelegramFrontend
 };
-//# sourceMappingURL=telegram-frontend-MWFEPKPA.mjs.map
+//# sourceMappingURL=telegram-frontend-DDGQFCX2.mjs.map

@@ -126,6 +126,12 @@ function formatUserFacingExecutionError(error) {
 function formatUserFacingExecutionMessage(message) {
   return formatUserFacingExecutionError(message);
 }
+function workflowFailureMessage(history, checkId) {
+  if (!checkId || !history || typeof history !== "object") return null;
+  const entries = history[checkId];
+  if (!Array.isArray(entries)) return null;
+  return entries[entries.length - 1]?.success === false ? "Workflow reported an incomplete result. Check the task before retrying." : null;
+}
 function executionFailureMessage(issues) {
   if (!Array.isArray(issues)) return null;
   const failures = issues.filter(
@@ -189,8 +195,9 @@ export {
   toolStreamFailureReason,
   formatUserFacingExecutionError,
   formatUserFacingExecutionMessage,
+  workflowFailureMessage,
   executionFailureMessage,
   summarizeUserFacingIssues,
   init_user_facing_error
 };
-//# sourceMappingURL=chunk-7DPOMWUX.mjs.map
+//# sourceMappingURL=chunk-YPGFIXSA.mjs.map

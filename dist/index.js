@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.209';
-process.env.PROBE_VERSION = '0.6.0-rc354';
-process.env.VISOR_COMMIT_SHA = 'eab87097f0ff6c638e6c4470665250f74d3e0217';
-process.env.VISOR_COMMIT_SHORT = 'eab87097';
+process.env.VISOR_VERSION = '0.1.210';
+process.env.PROBE_VERSION = '0.6.0-rc355';
+process.env.VISOR_COMMIT_SHA = '3828f44152795f8537a40b4119f4766a7f9cb645';
+process.env.VISOR_COMMIT_SHORT = '3828f441';
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -319726,7 +319726,9 @@ async function trackExecution(opts, executor) {
             catch {
                 // best-effort — don't fail the task over metadata
             }
-            const failure = (0, user_facing_error_1.executionFailureMessage)(result?.reviewSummary?.issues);
+            const summary = result?.reviewSummary;
+            const failure = (0, user_facing_error_1.executionFailureMessage)(summary?.issues) ??
+                (metadata?.trigger_id ? (0, user_facing_error_1.workflowFailureMessage)(summary?.history, opts.workflowId) : null);
             if (failure) {
                 // Preserve the engine result for callers. Throwing here can cause a
                 // second notification or a replay of an already executed workflow.
@@ -334241,6 +334243,7 @@ class SlackFrontend {
     doneName = 'thumbsup';
     errorNotified = false;
     executionFailed = false;
+    incompleteWorkflows = new Set();
     cachedTraceInfo = null;
     constructor(config) {
         this.cfg = config || {};
@@ -334290,6 +334293,12 @@ class SlackFrontend {
             // Record the outcome before any async posts, including live-update mode.
             if ((0, user_facing_error_1.executionFailureMessage)(ev.result?.issues))
                 this.executionFailed = true;
+            if (ctx.config?.checks?.[ev.checkId]?.type === 'workflow') {
+                if (ev.result?.output?.success === false)
+                    this.incompleteWorkflows.add(ev.checkId);
+                else
+                    this.incompleteWorkflows.delete(ev.checkId);
+            }
             // For chat-style AI checks, post direct replies into the Slack thread
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => { });
             // Post execution failure notices when a check completes with fatal issues
@@ -334632,7 +334641,7 @@ class SlackFrontend {
                 });
             }
             catch { }
-            if (this.executionFailed || this.errorNotified)
+            if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size)
                 return;
             await slack.reactions.add({
                 channel: this.ackRef.channel,
@@ -336932,7 +336941,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -336948,7 +336957,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -337890,7 +337899,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -337905,13 +337914,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>>': {
+        'Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-19324-36058-src_types_config.ts-0-68861>': {
+        'Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -339088,6 +339097,14 @@ exports.configSchema = {
         SchedulerConfig: {
             type: 'object',
             properties: {
+                pause_after_failures: {
+                    type: 'number',
+                    description: 'Pause recurring schedules after this many consecutive failures. Default 3, 0 keeps future runs active.',
+                },
+                recover_missed_ticks: {
+                    type: 'boolean',
+                    description: 'Recover missed cron ticks while running, coalescing overlapping callbacks per job. Default false.',
+                },
                 enabled: {
                     type: 'boolean',
                     description: 'Enable/disable the scheduler (default: true)',
@@ -375436,6 +375453,7 @@ const trace_helpers_1 = __nccwpck_require__(68900);
 const schedule_store_1 = __nccwpck_require__(25562);
 const schedule_parser_1 = __nccwpck_require__(78428);
 const logger_1 = __nccwpck_require__(30797);
+const user_facing_error_1 = __nccwpck_require__(65348);
 const state_machine_execution_engine_1 = __nccwpck_require__(10766);
 /**
  * Generic scheduler that manages schedule execution
@@ -375446,6 +375464,7 @@ class Scheduler {
     checkIntervalMs;
     defaultTimezone;
     checkInterval = null;
+    runningTicks = new Set();
     cronJobs = new Map();
     oneTimeTimeouts = new Map();
     running = false;
@@ -375598,6 +375617,23 @@ class Scheduler {
             logger_1.logger.info(`[Scheduler] Loaded ${loadedCount} static cron job(s) from config`);
         }
     }
+    // node-cron can dispatch several missed ticks synchronously after a
+    // blocked event loop. Run one poll per job, never replay a backlog of writes.
+    async runTick(id, execute) {
+        if (!this.visorConfig.scheduler?.recover_missed_ticks)
+            return execute();
+        if (this.runningTicks.has(id)) {
+            logger_1.logger.warn(`[Scheduler] Coalesced overlapping tick for ${id}`);
+            return;
+        }
+        this.runningTicks.add(id);
+        try {
+            await execute();
+        }
+        finally {
+            this.runningTicks.delete(id);
+        }
+    }
     /**
      * Schedule a static cron job from config
      */
@@ -375624,9 +375660,10 @@ class Scheduler {
         // Create cron job
         const cronJob = node_cron_1.default.schedule(job.schedule, async () => {
             logger_1.logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-            await this.executeStaticCronJob(jobId, job);
+            await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
         }, {
             scheduled: true,
+            recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
             timezone: job.timezone || this.defaultTimezone,
         });
         this.cronJobs.set(internalId, cronJob);
@@ -375841,9 +375878,10 @@ class Scheduler {
         }
         // Create cron job
         const job = node_cron_1.default.schedule(schedule.schedule, async () => {
-            await this.executeSchedule(schedule);
+            await this.runTick(schedule.id, () => this.executeSchedule(schedule));
         }, {
             scheduled: true,
+            recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
             timezone: schedule.timezone || this.defaultTimezone,
         });
         this.cronJobs.set(schedule.id, job);
@@ -376082,16 +376120,36 @@ class Scheduler {
             'visor.trigger.workflow': workflowId,
             'visor.scheduler.recurring': schedule.isRecurring,
             // Stable across firings without sending user-supplied names or reminder text.
-            'visor.scheduler.job_hash': (0, node_crypto_1.createHash)('sha256').update(schedule.id).digest('hex').slice(0, 16),
+            'visor.scheduler.job_hash': (0, node_crypto_1.createHash)('sha256')
+                .update(schedule.id)
+                .digest('hex')
+                .slice(0, 16),
         }, { source, workflowId, root: true }, () => this.runWorkflow(schedule, test));
     }
     // The engine can resolve with terminal failures. Throw inside trackExecution
     // so the task and the schedule agree. A recovered attempt is not a failure.
-    checkScheduledResult(result) {
+    checkScheduledResult(result, targets) {
         const failures = result?.executionStatistics?.unresolvedFailures;
         if (failures?.length) {
             const checks = [...new Set(failures.map(f => f.checkName))];
             throw new Error(`Scheduled checks failed: ${checks.join(', ')}`);
+        }
+        const summary = result?.reviewSummary;
+        const failure = (0, user_facing_error_1.executionFailureMessage)(summary?.issues);
+        if (failure)
+            throw new Error(failure);
+        for (const id of targets) {
+            if (this.visorConfig.checks?.[id]?.type !== 'workflow')
+                continue;
+            const incomplete = (0, user_facing_error_1.workflowFailureMessage)(summary?.history, id);
+            if (incomplete)
+                throw new Error(incomplete);
+        }
+        const rows = result?.executionStatistics?.checks?.filter(row => targets.includes(row.checkName));
+        if (rows?.length &&
+            rows.every(row => row.skipped &&
+                ['assume', 'dependency_failed', 'fail_fast', 'policy_denied'].includes(row.skipReason ?? ''))) {
+            throw new Error('Scheduled checks could not run');
         }
         return result;
     }
@@ -376101,8 +376159,7 @@ class Scheduler {
             return this.executeSimpleReminder(schedule);
         }
         if (!this.engine) {
-            logger_1.logger.warn('[Scheduler] No execution engine set, skipping workflow execution');
-            return { message: 'No execution engine configured' };
+            throw new Error('No execution engine configured');
         }
         // Resolve workflow: "default" means run all checks
         const allChecks = Object.keys(this.visorConfig.checks || {});
@@ -376168,7 +376225,7 @@ class Scheduler {
                 debug: process.env.VISOR_DEBUG === 'true',
                 inputs,
             });
-            return this.checkScheduledResult(result);
+            return this.checkScheduledResult(result, checksToRun);
         };
         if (this.taskStore) {
             const { trackExecution } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(45082)));
@@ -376202,7 +376259,8 @@ class Scheduler {
         // Build the message to send through the pipeline
         let message = `[Scheduled task] ${reminderText}`;
         if (!schedule.requireOutput) {
-            message += '\n\n_System: This is a scheduled task. If the task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted._';
+            message +=
+                '\n\n_System: This is a scheduled task. If the task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted._';
         }
         if (schedule.isRecurring && schedule.previousResponse) {
             message += `\n\n_Previous update:_\n>${schedule.previousResponse.split('\n').join('\n>')}`;
@@ -376254,7 +376312,7 @@ class Scheduler {
                 debug: process.env.VISOR_DEBUG === 'true',
                 inputs: { ...schedule.workflowInputs, text: message },
             });
-            return this.checkScheduledResult(result);
+            return this.checkScheduledResult(result, allChecks);
         };
         if (this.taskStore) {
             const { trackExecution } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(45082)));
@@ -376279,21 +376337,32 @@ class Scheduler {
         const errorMsg = error instanceof Error ? error.message : 'Unknown error';
         logger_1.logger.error(`[Scheduler] Schedule ${schedule.id} failed: ${errorMsg}`);
         const newFailureCount = schedule.failureCount + 1;
-        // Update failure count
+        const configured = this.visorConfig.scheduler?.pause_after_failures ?? 3;
+        const limit = schedule.isRecurring && Number.isSafeInteger(configured) && configured >= 0 ? configured : 3;
+        const pause = limit > 0 && newFailureCount >= limit;
+        let next;
+        if (!pause && schedule.isRecurring && schedule.schedule) {
+            try {
+                next = (0, schedule_parser_1.getNextRunTime)(schedule.schedule, schedule.timezone).getTime();
+            }
+            catch {
+                logger_1.logger.warn(`[Scheduler] No next run estimate for ${schedule.id}`);
+            }
+        }
         await this.store.updateAsync(schedule.id, {
             failureCount: newFailureCount,
             lastError: errorMsg,
+            ...(pause ? { status: 'failed' } : {}),
+            ...(next ? { nextRunAt: next } : {}),
         });
-        // Auto-pause after 3 consecutive failures
-        if (newFailureCount >= 3) {
-            await this.store.updateAsync(schedule.id, { status: 'failed' });
+        if (pause) {
             // Stop the cron job
             const job = this.cronJobs.get(schedule.id);
             if (job) {
                 job.stop();
                 this.cronJobs.delete(schedule.id);
             }
-            logger_1.logger.warn(`[Scheduler] Schedule ${schedule.id} paused after 3 consecutive failures`);
+            logger_1.logger.warn(`[Scheduler] Schedule ${schedule.id} paused after ${newFailureCount} consecutive failures`);
         }
     }
     /**
@@ -419987,6 +420056,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.toolStreamFailureReason = toolStreamFailureReason;
 exports.formatUserFacingExecutionError = formatUserFacingExecutionError;
 exports.formatUserFacingExecutionMessage = formatUserFacingExecutionMessage;
+exports.workflowFailureMessage = workflowFailureMessage;
 exports.executionFailureMessage = executionFailureMessage;
 exports.summarizeUserFacingIssues = summarizeUserFacingIssues;
 function normalizeWhitespace(text) {
@@ -420119,6 +420189,18 @@ function formatUserFacingExecutionError(error) {
 }
 function formatUserFacingExecutionMessage(message) {
     return formatUserFacingExecutionError(message);
+}
+// Check only the terminal output of the requested workflow. A nested
+// lookup can fail and be handled by the parent, or a later attempt can recover.
+function workflowFailureMessage(history, checkId) {
+    if (!checkId || !history || typeof history !== 'object')
+        return null;
+    const entries = history[checkId];
+    if (!Array.isArray(entries))
+        return null;
+    return entries[entries.length - 1]?.success === false
+        ? 'Workflow reported an incomplete result. Check the task before retrying.'
+        : null;
 }
 // A resolved engine promise can still contain a failed execution. Ordinary
 // review findings and human-input pauses are not execution failures.
@@ -499627,6 +499709,7 @@ function recoveryOptions(options, policy, messages, reason, firstRead = false) {
       output: void 0,
       maxRetries: 0
     },
+    canFinishWithoutTools: () => !firstRead && names.length > 0 && !used && !rejected,
     accepted(steps) {
       if (firstRead) {
         const results = steps[0]?.toolResults;
@@ -615402,11 +615485,21 @@ Double-check your response based on the criteria above. If everything looks good
                   throw failure ?? incomplete();
                 }
                 const policy2 = currentIteration + 2 <= maxIterations ? recovery : { ...recovery, readOnlyTools: [] };
-                const plan = recoveryOptions(streamOptions, policy2, stepInput, reason, firstRead);
+                const evidence = stepInput;
+                let plan = recoveryOptions(streamOptions, policy2, evidence, reason, firstRead);
                 if (!plan) throw failure ?? incomplete();
                 recoveryRequest = plan.options;
                 this.tracer?.addEvent?.("response.recovery", { reason, firstRead });
-                const corrected = await executeStream();
+                let corrected;
+                try {
+                  corrected = await executeStream();
+                } catch (error40) {
+                  if (!hasEvidence || !plan.canFinishWithoutTools() || toolStarts !== checkpointStarts || this._abortController.signal.aborted || gracefulTimeoutState.triggered || currentIteration >= maxIterations || recoveryReason(error40) !== "missing-name") throw error40;
+                  plan = recoveryOptions(streamOptions, { ...policy2, readOnlyTools: [] }, evidence, reason);
+                  recoveryRequest = plan.options;
+                  this.tracer?.addEvent?.("response.recovery", { reason, evidenceOnly: true });
+                  corrected = await executeStream();
+                }
                 const last2 = corrected.lastStep;
                 if (this._abortController.signal.aborted || gracefulTimeoutState.triggered || last2?.finishReason !== "stop" || last2.toolCalls?.length || isReviewToolCall(corrected.finalText) || !plan.accepted(await corrected.result.steps) || !recovery.validate(corrected.finalText)) throw incomplete();
                 currentMessages = [...stepInput];
@@ -685202,7 +685295,7 @@ function getUserAgent() {
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.209","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc354","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.210","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc355","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ }),
 
