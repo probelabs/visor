@@ -18,6 +18,7 @@ import {
   isScheduleTool,
   handleScheduleAction,
   buildScheduleToolContext,
+  schedulePermissions,
   ScheduleToolArgs,
 } from '../scheduler/schedule-tool';
 import { isTaskProgressTool, handleTaskProgressAction } from '../agent-protocol/task-progress-tool';
@@ -150,6 +151,19 @@ export interface CustomMCPServer {
   getUrl(): string;
 }
 
+// Only these actions can produce a write receipt. Never echo a user-provided
+// reminder, destination, tool argument, or raw provider error into a failure notice.
+const scheduleWrites = new Map<string, string>([
+  ['create', 'Created schedule'],
+  ['update', 'Updated schedule'],
+  ['cancel', 'Cancelled schedule'],
+  ['pause', 'Paused schedule'],
+  ['resume', 'Resumed schedule'],
+  ['create_trigger', 'Created message trigger'],
+  ['delete_trigger', 'Deleted message trigger'],
+  ['update_trigger', 'Updated message trigger'],
+]);
+
 /**
  * SSE-based MCP server that exposes custom tools from YAML configuration
  * Implements the Model Context Protocol over Server-Sent Events
@@ -170,6 +184,31 @@ export class CustomToolsSSEServer implements CustomMCPServer {
   private inFlightToolCalls: Set<InFlightToolCall> = new Set();
   private lastActivityAt: number = Date.now();
   private gracefulStopRequested: boolean = false;
+  // A server belongs to one AI check. Parallel checks may share the same session name.
+  private readonly scheduleReceipts: Array<{ action: string; summary: string }> = [];
+  private unconfirmedWrites = 0;
+
+  get hasScheduleWrites(): boolean {
+    return this.scheduleReceipts.length > 0 || this.unconfirmedWrites > 0;
+  }
+
+  get scheduleFailureMessage(): string | undefined {
+    if (!this.hasScheduleWrites) return undefined;
+    const receipts = this.scheduleReceipts;
+    const parts = ['I could not finish the request.', ...receipts.slice(0, 6).map(r => r.summary)];
+    if (receipts.length > 6) parts.push('Additional scheduler changes were confirmed.');
+    if (this.unconfirmedWrites) {
+      parts.push('Some scheduler changes could not be verified.');
+    } else if (
+      receipts.some(r => r.action === 'cancel') &&
+      !receipts.some(r => r.action === 'create')
+    ) {
+      parts.push('No replacement schedule was confirmed.');
+    }
+    parts.push('Check your schedules before requesting further changes.');
+    return parts.join(' ');
+  }
+
   private static readonly KEEPALIVE_INTERVAL_MS = 30000; // 30 seconds
 
   constructor(
@@ -1046,7 +1085,9 @@ export class CustomToolsSSEServer implements CustomMCPServer {
         };
       }
 
-      const retryCount = this.getEnvNumber('VISOR_CUSTOM_TOOLS_RETRY_COUNT', 0);
+      const write = isScheduleTool(toolName) ? scheduleWrites.get(String(args.action)) : undefined;
+      // A thrown call may have committed before losing its response.
+      const retryCount = write ? 0 : this.getEnvNumber('VISOR_CUSTOM_TOOLS_RETRY_COUNT', 0);
       const retryDelayMs = this.getEnvNumber('VISOR_CUSTOM_TOOLS_RETRY_DELAY_MS', 1000);
       let attempt = 0;
       let result: unknown;
@@ -1068,16 +1109,7 @@ export class CustomToolsSSEServer implements CustomMCPServer {
             const availableWorkflows = visorCfg?.checks ? Object.keys(visorCfg.checks) : undefined;
 
             // Extract scheduler permissions from config
-            const schedulerPermissions = visorCfg?.scheduler?.permissions;
-            const permissions = schedulerPermissions
-              ? {
-                  allowPersonal: schedulerPermissions.allow_personal,
-                  allowChannel: schedulerPermissions.allow_channel,
-                  allowDm: schedulerPermissions.allow_dm,
-                  allowedWorkflows: schedulerPermissions.allowed_workflows,
-                  deniedWorkflows: schedulerPermissions.denied_workflows,
-                }
-              : undefined;
+            const permissions = schedulePermissions(visorCfg?.scheduler?.permissions);
 
             // Build generic schedule tool context
             const scheduleContext = buildScheduleToolContext(
@@ -1114,38 +1146,22 @@ export class CustomToolsSSEServer implements CustomMCPServer {
             }
 
             // Execute generic schedule tool - AI provides structured data
-            const scheduleArgs: ScheduleToolArgs = {
-              action: (args.action as ScheduleToolArgs['action']) || 'list',
-              // What to do
-              reminder_text: args.reminder_text as string | undefined,
-              workflow: args.workflow as string | undefined,
-              workflow_inputs: args.workflow_inputs as Record<string, unknown> | undefined,
-              // Where to send
-              target_type: args.target_type as 'channel' | 'dm' | 'thread' | 'user' | undefined,
-              target_id: args.target_id as string | undefined,
-              thread_ts: args.thread_ts as string | undefined,
-              // When to run
-              is_recurring: args.is_recurring as boolean | undefined,
-              cron: args.cron as string | undefined,
-              run_at: args.run_at as string | undefined,
-              original_expression: args.original_expression as string | undefined,
-              // For cancel/pause/resume
-              schedule_id: args.schedule_id as string | undefined,
-              // For trigger actions
-              trigger_channels: args.trigger_channels as string[] | undefined,
-              trigger_from: args.trigger_from as string[] | undefined,
-              trigger_from_bots: args.trigger_from_bots as boolean | undefined,
-              trigger_contains: args.trigger_contains as string[] | undefined,
-              trigger_match: args.trigger_match as string | undefined,
-              trigger_threads: args.trigger_threads as
-                | 'root_only'
-                | 'thread_only'
-                | 'any'
-                | undefined,
-              trigger_description: args.trigger_description as string | undefined,
-              trigger_id: args.trigger_id as string | undefined,
-            };
+            // Preserve all fields so update can reject unsupported edits instead of
+            // silently dropping a requested change to timing or destination.
+            const scheduleArgs = { ...args, action: args.action || 'list' } as ScheduleToolArgs;
+            if (write) this.unconfirmedWrites++;
             const scheduleResult = await handleScheduleAction(scheduleArgs, scheduleContext);
+            if (write) {
+              this.unconfirmedWrites--;
+              if (scheduleResult.success) {
+                const id = scheduleResult.schedule?.id.slice(0, 8);
+                const suffix = id && /^[a-f0-9]{8}$/i.test(id) ? ' ' + id : '';
+                this.scheduleReceipts.push({
+                  action: scheduleArgs.action,
+                  summary: write + suffix + '.',
+                });
+              }
+            }
 
             result = scheduleResult.success
               ? scheduleResult.message

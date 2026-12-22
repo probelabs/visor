@@ -75,7 +75,7 @@ Script steps have access to built-in async functions. You write normal synchrono
 
 ### `schedule(args)` — Always Available
 
-Create, list, cancel, pause, and resume scheduled workflows or reminders.
+Create, inspect, and manage scheduled workflows or reminders. Use `get` for an owned schedule in the current conversation. Use `update` to replace the complete prompt of a text reminder in place. The next run uses the new text. The job keeps its ID, timing, status, destination and history. A named workflow, a timing change or a new destination requires a separate user decision. Never cancel a job to edit the reminder.
 
 ```javascript
 // Create a recurring schedule
@@ -91,26 +91,32 @@ log(result.success, result.message);
 const list = schedule({ action: 'list' });
 log(list.schedules);
 
+// Inspect and edit an existing text reminder
+const reminder = schedule({ action: 'get', schedule_id: 'abcd1234' });
+if (reminder.success) {
+  schedule({ action: 'update', schedule_id: 'abcd1234', reminder_text: 'Summarize new items in two bullets.' });
+}
+
 // Cancel a schedule
-schedule({ action: 'cancel', schedule_id: 'abc123' });
+schedule({ action: 'cancel', schedule_id: 'abcd1234' });
 
 // Pause / resume
-schedule({ action: 'pause', schedule_id: 'abc123' });
-schedule({ action: 'resume', schedule_id: 'abc123' });
+schedule({ action: 'pause', schedule_id: 'abcd1234' });
+schedule({ action: 'resume', schedule_id: 'abcd1234' });
 ```
 
 **Arguments for `action: 'create'`:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `action` | `string` | Required. One of: `create`, `list`, `cancel`, `pause`, `resume` |
+| `action` | `string` | Required. Choose `create`, `list`, `get`, `update`, `cancel`, `pause`, `resume` |
 | `workflow` | `string` | Workflow to execute on schedule |
 | `workflow_inputs` | `object` | Inputs to pass to the workflow |
 | `reminder_text` | `string` | Text reminder (if not running a workflow) |
 | `cron` | `string` | Cron expression for recurring schedules (e.g., `"0 9 * * 1-5"`) |
 | `run_at` | `string` | ISO 8601 timestamp for one-time schedules |
 | `is_recurring` | `boolean` | Whether this is a recurring schedule |
-| `schedule_id` | `string` | Schedule ID (for `cancel`, `pause`, `resume`) |
+| `schedule_id` | `string` | Full ID or unique prefix of at least eight characters for `get`, `update`, `cancel`, `pause`, `resume` |
 
 **Returns:** `{ success: boolean, message: string, schedule?: object, schedules?: object[], error?: string }`
 

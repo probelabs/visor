@@ -1053,6 +1053,7 @@ export class AICheckProvider extends CheckProvider {
     // Extract AI configuration - only set properties that are explicitly provided.
     // Workspace / allowedFolders will be derived below from the execution context.
     const aiConfig: AIReviewConfig = {};
+    let customToolsServer: CustomToolsSSEServer | null = null;
     // Native graph tests may provide an exact-step result for this check. Read
     // it once, before resolving an isolated writer dependency, so a fixture can
     // exercise the provider boundary without requiring a host Git worktree.
@@ -1230,7 +1231,10 @@ export class AICheckProvider extends CheckProvider {
         const raw = aiAny.response_recovery;
         const rendered = typeof raw === 'string' ? await resolveLiquid(raw) : undefined;
         const contract = typeof raw === 'string' ? JSON.parse(rendered || 'null') : raw;
-        aiConfig.responseRecovery = responseRecoveryOptions(contract);
+        aiConfig.responseRecovery = responseRecoveryOptions(
+          contract,
+          () => !customToolsServer?.hasScheduleWrites
+        );
       }
       if (aiAny.completion_prompt !== undefined) {
         aiConfig.completionPrompt = aiAny.completion_prompt as string;
@@ -1811,7 +1815,6 @@ export class AICheckProvider extends CheckProvider {
 
     // 6. Setup custom tools SSE server if MCP servers reference custom tools
     // Check for ai_custom_tools_js (dynamic), ai_custom_tools (static), and tools: in MCP servers
-    let customToolsServer: CustomToolsSSEServer | null = null;
     let customToolsToLoad: Array<string | WorkflowToolReference> = [];
     let customToolsServerName: string | null = null;
 
@@ -2595,6 +2598,7 @@ export class AICheckProvider extends CheckProvider {
       else if (legacy) (aiConfig as any).systemPrompt = legacy;
     } catch {}
     const service = new AIReviewService(aiConfig);
+    let failure: unknown;
 
     // Generated graph executions already carry an immutable journal identity.
     // Pass it to the service only for diagnostic filenames; ordinary calls keep
@@ -2668,7 +2672,10 @@ export class AICheckProvider extends CheckProvider {
                 ),
               };
             }
-          } catch {}
+          } catch (error) {
+            // The fallback may already have made a change. Do not replay it.
+            if (customToolsServer?.hasScheduleWrites) throw error;
+          }
           // Get session_mode from config, default to 'clone'
           const sessionMode = (config.session_mode as 'clone' | 'append') || 'clone';
 
@@ -2766,12 +2773,8 @@ export class AICheckProvider extends CheckProvider {
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      const userFacingMessage = formatUserFacingExecutionError(error);
-
-      // Log detailed error information
       console.error(`❌ AI Check Provider Error for check: ${errorMessage}`);
-
-      throw new Error(userFacingMessage);
+      failure = error;
     } finally {
       // Cleanup custom tools server
       // When AI check is complete (success or error), stop immediately without grace period.
@@ -2795,6 +2798,11 @@ export class AICheckProvider extends CheckProvider {
         }
       }
     }
+
+    // Wait for in-flight calls to drain before reporting which writes completed.
+    throw new Error(
+      customToolsServer?.scheduleFailureMessage ?? formatUserFacingExecutionError(failure)
+    );
   }
 
   /**

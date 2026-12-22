@@ -651,6 +651,7 @@ export class StateMachineExecutionEngine {
           },
           octokit,
           webhookContext: runContext?.webhookContext,
+          responseCapture: runContext?.responseCapture,
           // Surface any injected test doubles for Slack as well
           slack:
             (this.executionContext as any)?.slack || (this.executionContext as any)?.slackClient,

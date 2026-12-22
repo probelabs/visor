@@ -3,6 +3,8 @@ import type { TaskStore } from '../agent-protocol/task-store';
 
 export interface FrontendContext {
   eventBus: EventBus;
+  /** Acknowledge a reminder only after the entire reply was delivered. */
+  responseCapture?: (text: string) => void;
   logger: {
     info: (...a: any[]) => void;
     warn: (...a: any[]) => void;

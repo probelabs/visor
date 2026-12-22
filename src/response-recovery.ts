@@ -5,7 +5,7 @@ export interface ResponseRecovery {
   read_only_tools?: string[];
 }
 
-export function responseRecoveryOptions(value: unknown) {
+export function responseRecoveryOptions(value: unknown, canRecover?: () => boolean) {
   if (!value) return undefined;
   const { mode, required_sections, read_only_tools: reads = [] } = value as ResponseRecovery;
   const sections = required_sections ?? [];
@@ -25,6 +25,7 @@ export function responseRecoveryOptions(value: unknown) {
         : 'Return the requested JSON with a complete text field including these sections: ' +
           sections.join(', '),
     readOnlyTools: reads,
+    canRecover,
     validate(raw: string): boolean {
       if (typeof raw !== 'string' || !raw.trim()) return false;
       let text: unknown = raw;

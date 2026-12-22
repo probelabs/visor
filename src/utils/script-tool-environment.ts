@@ -547,7 +547,7 @@ export function buildBuiltinGlobals(opts: BuildBuiltinGlobalsOptions): ToolGloba
   // ── schedule() ──
   const scheduleFn = async (args: Record<string, unknown> = {}): Promise<unknown> => {
     try {
-      const { handleScheduleAction, buildScheduleToolContext } = await import(
+      const { handleScheduleAction, buildScheduleToolContext, schedulePermissions } = await import(
         '../scheduler/schedule-tool'
       );
       const { extractSlackContext } = await import('../slack/schedule-tool-handler');
@@ -561,11 +561,13 @@ export function buildBuiltinGlobals(opts: BuildBuiltinGlobalsOptions): ToolGloba
         ? extractSlackContext(webhookData as Map<string, unknown>)
         : null;
       const availableWorkflows = visorCfg?.checks ? Object.keys(visorCfg.checks) : undefined;
-      const permissions = visorCfg?.scheduler?.permissions;
+      const permissions = schedulePermissions(visorCfg?.scheduler?.permissions);
 
       const context = buildScheduleToolContext(
         {
-          slackContext: slackContext || undefined,
+          slackContext: slackContext
+            ? { ...slackContext, channelId: slackContext.channel }
+            : undefined,
           cliContext: slackContext ? undefined : { userId: 'script' },
           schedulerContext:
             webhookEventType === 'schedule'

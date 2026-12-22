@@ -361,3 +361,27 @@ describe('KnexStoreBackend — Message Trigger CRUD', () => {
     });
   });
 });
+
+describe('KnexStoreBackend reminder edits', () => {
+  it('keeps an edit and a tick from overwriting each other', async () => {
+    const qb = createMockQueryBuilder([
+      {
+        id: 'weekly',
+        creator_id: 'U123',
+        workflow_inputs: '{"text":"before"}',
+        previous_response: 'old',
+        run_count: 1,
+        is_recurring: true,
+      },
+    ]);
+    const backend = createBackendWithMockKnex('postgresql', createMockKnex({ schedules: qb }));
+    await Promise.all([
+      backend.update('weekly', { workflowInputs: { text: 'after' } }),
+      backend.update('weekly', { runCount: 2, previousResponse: 'new' }),
+    ]);
+    expect(qb.update).toHaveBeenCalledWith({ workflow_inputs: '{"text":"after"}' });
+    expect(qb.update).toHaveBeenCalledWith({ run_count: 2, previous_response: 'new' });
+    qb.update.mockResolvedValue(0);
+    expect(await backend.update('weekly', { workflowInputs: { text: 'missing' } })).toBeUndefined();
+  });
+});

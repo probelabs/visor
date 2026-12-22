@@ -61,6 +61,7 @@ export class SlackFrontend implements Frontend {
   private doneName: string = 'thumbsup';
   private errorNotified: boolean = false;
   private executionFailed = false;
+  private pendingReplies = new Set<Promise<void>>();
   private incompleteWorkflows = new Set<string>();
   private cachedTraceInfo: { traceId: string; spanId: string } | null = null;
 
@@ -124,7 +125,12 @@ export class SlackFrontend implements Frontend {
           else this.incompleteWorkflows.delete(ev.checkId);
         }
         // For chat-style AI checks, post direct replies into the Slack thread
-        await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});
+        const reply = this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});
+        // The runner emits events without waiting. Drain scheduled posts before
+        // the scheduler commits this run's history, including multi-part replies.
+        if (ctx.responseCapture) this.pendingReplies.add(reply);
+        await reply;
+        this.pendingReplies.delete(reply);
         // Post execution failure notices when a check completes with fatal issues
         await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {});
       })
@@ -245,9 +251,10 @@ export class SlackFrontend implements Frontend {
     );
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     for (const s of this.subs) s.unsubscribe();
     this.subs = [];
+    await Promise.all(this.pendingReplies);
   }
 
   private getSlack(ctx: FrontendContext): any | undefined {
@@ -806,12 +813,13 @@ export class SlackFrontend implements Frontend {
       );
 
       // Capture response for scheduled reminders (allows storing previousResponse)
-      const responseCapture = (ctx as any).responseCapture as ((text: string) => void) | undefined;
-      if (responseCapture && typeof responseCapture === 'function') {
-        try {
-          // Store the original text (before mrkdwn formatting) for continuity
-          responseCapture(processedText);
-        } catch {}
+      if (
+        isScheduledReminder &&
+        !this.errorNotified &&
+        !this.executionFailed &&
+        out?.success !== false
+      ) {
+        ctx.responseCapture?.(processedText);
       }
     } catch (outerErr) {
       // Log errors instead of silently swallowing them

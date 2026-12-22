@@ -150,36 +150,10 @@ export async function executeScheduleTool(
   );
 
   // Map the tool arguments - AI provides structured data
-  const toolArgs: ScheduleToolArgs = {
-    action: args.action as any,
-    // What to do
-    reminder_text: args.reminder_text as string | undefined,
-    workflow: args.workflow as string | undefined,
-    workflow_inputs: args.workflow_inputs as Record<string, unknown> | undefined,
-    // Where to send
-    target_type: args.target_type as 'channel' | 'dm' | 'thread' | 'user' | undefined,
-    target_id: args.target_id as string | undefined,
-    thread_ts: args.thread_ts as string | undefined,
-    // When to run
-    is_recurring: args.is_recurring as boolean | undefined,
-    cron: args.cron as string | undefined,
-    run_at: args.run_at as string | undefined,
-    original_expression: args.original_expression as string | undefined,
-    // For cancel/pause/resume
-    schedule_id: args.schedule_id as string | undefined,
-    // For trigger actions
-    trigger_channels: args.trigger_channels as string[] | undefined,
-    trigger_from: args.trigger_from as string[] | undefined,
-    trigger_from_bots: args.trigger_from_bots as boolean | undefined,
-    trigger_contains: args.trigger_contains as string[] | undefined,
-    trigger_match: args.trigger_match as string | undefined,
-    trigger_threads: args.trigger_threads as 'root_only' | 'thread_only' | 'any' | undefined,
-    trigger_description: args.trigger_description as string | undefined,
-    trigger_id: args.trigger_id as string | undefined,
-  };
+  const toolArgs: ScheduleToolArgs = { ...args, action: args.action as ScheduleToolArgs['action'] };
 
-  // If AI didn't provide target, default to current Slack context
-  if (!toolArgs.target_type && slackContext.channel) {
+  // An edit must preserve the existing target, even when requested in a thread.
+  if (toolArgs.action === 'create' && !toolArgs.target_type && slackContext.channel) {
     // Only use 'thread' if we're actually in a thread
     if (slackContext.threadTs) {
       toolArgs.target_type = 'thread';
