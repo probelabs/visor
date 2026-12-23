@@ -26,7 +26,12 @@ describe('managed GitHub reviews', () => {
       { ...pr, author_association: 'NONE' },
       { ...pr, user: { login: 'dependabot[bot]' } },
     ])
-      expect(await allowed('pull_request', { pull_request: candidate }, env)).toBe(false);
+      expect(
+        await allowed('pull_request', { pull_request: candidate }, env, async () => ({
+          ok: true,
+          json: async () => ({ permission: 'read' }),
+        }))
+      ).toBe(false);
     expect(
       await allowed(
         'pull_request',
@@ -34,6 +39,31 @@ describe('managed GitHub reviews', () => {
         { ...env, GITHUB_ACTOR: 'dependabot[bot]' }
       )
     ).toBe(false);
+  });
+  test('asks for repository permission when the author looks like an outsider', async () => {
+    const outsider = { ...pr, author_association: 'CONTRIBUTOR' };
+    const answer = (permission: string) =>
+      jest.fn(async () => ({ ok: true, json: async () => ({ permission }) }));
+    const check = (candidate: unknown, request: unknown) =>
+      allowed('pull_request', { pull_request: candidate }, env, request);
+
+    const write = answer('write');
+    expect(await check(outsider, write)).toBe(true);
+    expect(String((write.mock.calls as unknown[][])[0][0])).toBe(
+      'https://api.github.com/repos/org/repo/collaborators/author/permission'
+    );
+    expect(await check(outsider, answer('admin'))).toBe(true);
+    expect(await check(outsider, answer('read'))).toBe(false);
+    expect(await check(outsider, answer('none'))).toBe(false);
+    expect(await check(outsider, async () => ({ ok: false, status: 404 }))).toBe(false);
+    await expect(check(outsider, async () => ({ ok: false, status: 500 }))).rejects.toThrow('500');
+
+    // Forks, Dependabot and known members never need the lookup.
+    const unused = answer('admin');
+    expect(await check({ ...outsider, head: fork.head }, unused)).toBe(false);
+    expect(await check({ ...outsider, user: { login: 'dependabot[bot]' } }, unused)).toBe(false);
+    expect(await check(pr, unused)).toBe(true);
+    expect(unused).not.toHaveBeenCalled();
   });
   test('checks PR behind trusted comments and fails closed', async () => {
     const issue = { pull_request: {}, number: 4 };

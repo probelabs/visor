@@ -51,3 +51,46 @@ export function shouldFilterVisorReviewComment(commentBody: string | undefined):
 
   return false;
 }
+
+const MAX_PREVIOUS_FINDINGS_CHARS = 20000;
+
+/**
+ * Get the current findings from Visor's most recent review comment.
+ * Only bot comments count, so a user cannot supply text posing as earlier findings.
+ */
+export function extractPreviousFindings(
+  comments: ReadonlyArray<{
+    author?: string;
+    body?: string;
+    createdAt?: string;
+    updatedAt?: string;
+  }>
+): string | undefined {
+  const time = (c: { createdAt?: string; updatedAt?: string }) =>
+    Date.parse(c.updatedAt || c.createdAt || '') || 0;
+  const latest = comments
+    .filter(c => c.author?.endsWith('[bot]') && shouldFilterVisorReviewComment(c.body))
+    .sort((a, b) => time(b) - time(a))[0];
+  if (!latest?.body) return undefined;
+
+  // A comment can keep superseded blocks. Use the newest revision of each section.
+  const sections = new Map<string, { revision: number; content: string }>();
+  const sectionRe =
+    /<!--\s*visor:section=(\{[\s\S]*?\})\s*-->([\s\S]*?)<!--\s*visor:section-end\s+id="[^"]*"\s*-->/g;
+  for (const [, header, content] of latest.body.matchAll(sectionRe)) {
+    try {
+      const { id, revision = 0 } = JSON.parse(header);
+      const known = sections.get(id);
+      if (!known || revision >= known.revision) {
+        sections.set(id, { revision, content: content.trim() });
+      }
+    } catch {
+      // Skip a section whose header cannot be read.
+    }
+  }
+  const text = [...sections]
+    .filter(([, s]) => s.content)
+    .map(([id, s]) => `[${id}]\n${s.content}`)
+    .join('\n\n');
+  return text ? text.slice(0, MAX_PREVIOUS_FINDINGS_CHARS) : undefined;
+}

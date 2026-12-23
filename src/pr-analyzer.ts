@@ -253,6 +253,7 @@ export class PRAnalyzer {
         owner,
         repo,
         issue_number: prNumber,
+        per_page: 100,
       })
     );
 

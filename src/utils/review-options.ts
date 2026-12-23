@@ -46,3 +46,26 @@ export function assertReviewResults(
     throw new Error('Review execution or output validation failed for ' + [...names].join(', '));
   }
 }
+
+const REVIEWER_FAILURE =
+  /(^|\/)(contract\/schema_validation_failed|system\/ai-execution-error|system\/ai-session-reuse-error)$/;
+
+/**
+ * Describe a check that failed only because the reviewer broke, or return
+ * undefined when any blocking issue is a finding about the code.
+ */
+export function describeReviewerFailure(
+  issues: readonly { ruleId?: string; severity?: string; message?: string }[]
+): string | undefined {
+  const blocking = issues.filter(i => i.severity === 'critical' || i.severity === 'error');
+  if (!blocking.length || !blocking.every(i => REVIEWER_FAILURE.test(i.ruleId || ''))) {
+    return undefined;
+  }
+  return `The review did not complete. This is not a finding about the code. ${blocking[0].message || ''}`.trim();
+}
+
+/** True when a code review answered without the required list of issues. */
+export function isInvalidReviewOutput(schema: unknown, result: { output?: unknown }): boolean {
+  if (schema !== 'code-review' || result.output === undefined) return false;
+  return !Array.isArray((result.output as { issues?: unknown } | null)?.issues);
+}

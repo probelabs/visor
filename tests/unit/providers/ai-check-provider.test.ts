@@ -262,12 +262,18 @@ describe('AICheckProvider', () => {
       const codexBin = '/opt/codex/bin/codex';
       const codexSha256 = 'a'.repeat(64);
       await provider.execute(mockPRInfo, { type: 'ai', prompt: 'all' }, undefined, {
-        governedCodexTransport: 'exec-jsonl-default-auth-v1', codexBin, codexSha256,
+        governedCodexTransport: 'exec-jsonl-default-auth-v1',
+        codexBin,
+        codexSha256,
       });
 
-      expect(capturedConfig).toEqual(expect.objectContaining({
-        governedCodexTransport: 'exec-jsonl-default-auth-v1', codexBin, codexSha256,
-      }));
+      expect(capturedConfig).toEqual(
+        expect.objectContaining({
+          governedCodexTransport: 'exec-jsonl-default-auth-v1',
+          codexBin,
+          codexSha256,
+        })
+      );
     });
 
     it('should pass enableDelegate and allowEdit flags to service', async () => {
@@ -528,9 +534,7 @@ describe('AICheckProvider', () => {
         },
         ai_bash_config_js: "({ allow: [env.PROOF_BIN + ':*'], deny: ['dynamic:deny'] })",
       }) as CheckProviderConfig;
-      const dependencyResults = new Map<string, any>([
-        ['discover', { output: { ready: true } }],
-      ]);
+      const dependencyResults = new Map<string, any>([['discover', { output: { ready: true } }]]);
       const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
 
       try {
@@ -562,31 +566,34 @@ describe('AICheckProvider', () => {
       ['runtime failure', 'const value = null; return value.missing;'],
       ['non-object result', '"invalid"'],
       ['invalid allow field', '({ allow: ["valid", 42] })'],
-    ])('rejects dynamic bash policy %s before constructing the review service', async (_label, expression) => {
-      const serviceConstructor = jest.fn();
-      (AIReviewService as any).AIReviewService = serviceConstructor;
-      const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
-      const config: CheckProviderConfig = {
-        type: 'ai',
-        prompt: 'inspect native output',
-        ai: {
-          provider: 'codex',
-          model: 'gpt-5.6-luna',
-        },
-        ai_bash_config_js: expression,
-      };
+    ])(
+      'rejects dynamic bash policy %s before constructing the review service',
+      async (_label, expression) => {
+        const serviceConstructor = jest.fn();
+        (AIReviewService as any).AIReviewService = serviceConstructor;
+        const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+        const config: CheckProviderConfig = {
+          type: 'ai',
+          prompt: 'inspect native output',
+          ai: {
+            provider: 'codex',
+            model: 'gpt-5.6-luna',
+          },
+          ai_bash_config_js: expression,
+        };
 
-      try {
-        await expect(
-          provider.execute(mockPRInfo, config, new Map([['discover', { output: {} }]]))
-        ).rejects.toThrow('[AICheckProvider] Failed to evaluate ai_bash_config_js:');
-      } finally {
-        errorSpy.mockRestore();
+        try {
+          await expect(
+            provider.execute(mockPRInfo, config, new Map([['discover', { output: {} }]]))
+          ).rejects.toThrow('[AICheckProvider] Failed to evaluate ai_bash_config_js:');
+        } finally {
+          errorSpy.mockRestore();
+        }
+
+        expect(serviceConstructor).not.toHaveBeenCalled();
+        expect(errorSpy).not.toHaveBeenCalled();
       }
-
-      expect(serviceConstructor).not.toHaveBeenCalled();
-      expect(errorSpy).not.toHaveBeenCalled();
-    });
+    );
 
     it('derives allowedFolders and path from workspace when present on parent context', async () => {
       const mockReview = {
@@ -770,6 +777,39 @@ describe('AICheckProvider', () => {
       );
 
       delete process.env.VISOR_WORKSPACE_INCLUDE_MAIN_PROJECT;
+    });
+  });
+
+  describe('invalid code-review output', () => {
+    const invalid = { issues: [], output: { text: 'Looks fine' } };
+    const valid = { issues: [], output: { issues: [] } };
+    const run = async (answers: unknown[], config: Record<string, unknown> = {}) => {
+      const executeReview = jest.fn();
+      answers.forEach(a => executeReview.mockResolvedValueOnce(a));
+      (AIReviewService as any).AIReviewService = jest.fn().mockImplementation(() => ({
+        executeReview,
+      }));
+      const result = await provider.execute(mockPRInfo, {
+        type: 'ai',
+        prompt: 'review',
+        schema: 'code-review',
+        checkName: 'quality',
+        ...config,
+      } as CheckProviderConfig);
+      return { calls: executeReview.mock.calls.length, output: (result as any).output };
+    };
+
+    it('asks once more and uses the valid answer', async () => {
+      expect(await run([invalid, valid])).toEqual({ calls: 2, output: { issues: [] } });
+    });
+    it('stops after one retry', async () => {
+      expect(await run([invalid, invalid, valid])).toEqual({ calls: 2, output: invalid.output });
+    });
+    it('does not repeat valid output, other schemas or checks that can write', async () => {
+      expect((await run([valid])).calls).toBe(1);
+      expect((await run([invalid], { schema: 'overview' })).calls).toBe(1);
+      expect((await run([invalid], { ai: { allowEdit: true } })).calls).toBe(1);
+      expect((await run([invalid], { ai: { allowBash: true } })).calls).toBe(1);
     });
   });
 
@@ -1046,24 +1086,20 @@ describe('AICheckProvider', () => {
     it('should reject allow if not a string array', () => {
       const evaluator = getEvaluator(provider);
       expect(() =>
-        evaluator(
-          '({ allow: [1, 2, 3], deny: ["valid:cmd"] })',
-          mockPRInfo,
-          new Map(),
-          { type: 'ai', prompt: 'test' }
-        )
+        evaluator('({ allow: [1, 2, 3], deny: ["valid:cmd"] })', mockPRInfo, new Map(), {
+          type: 'ai',
+          prompt: 'test',
+        })
       ).toThrow('[AICheckProvider] Failed to evaluate ai_bash_config_js:');
     });
 
     it('should reject deny if not a string array', () => {
       const evaluator = getEvaluator(provider);
       expect(() =>
-        evaluator(
-          '({ allow: ["valid:cmd"], deny: "not-an-array" })',
-          mockPRInfo,
-          new Map(),
-          { type: 'ai', prompt: 'test' }
-        )
+        evaluator('({ allow: ["valid:cmd"], deny: "not-an-array" })', mockPRInfo, new Map(), {
+          type: 'ai',
+          prompt: 'test',
+        })
       ).toThrow('[AICheckProvider] Failed to evaluate ai_bash_config_js:');
     });
 

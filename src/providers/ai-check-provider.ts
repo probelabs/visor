@@ -21,6 +21,7 @@ import {
 import { CustomToolsSSEServer } from './mcp-custom-sse-server';
 import { CustomToolDefinition } from '../types/config';
 import { logger } from '../logger';
+import { isInvalidReviewOutput } from '../utils/review-options';
 import {
   isWorkflowToolReference,
   WorkflowToolReference,
@@ -2698,16 +2699,16 @@ export class AICheckProvider extends CheckProvider {
             console.error(`🆕 Debug: Creating new AI session for check: ${config.checkName}`);
           }
           promptUsed = finalPrompt;
-          result =
+          const review = () =>
             diagnosticNodeGenerationId === undefined
-              ? await service.executeReview(
+              ? service.executeReview(
                   prInfo,
                   finalPrompt,
                   schema,
                   config.checkName,
                   config.sessionId
                 )
-              : await service.executeReview(
+              : service.executeReview(
                   prInfo,
                   finalPrompt,
                   schema,
@@ -2715,6 +2716,20 @@ export class AICheckProvider extends CheckProvider {
                   config.sessionId,
                   diagnosticNodeGenerationId
                 );
+          result = await review();
+          // A review only reads, so asking once more is safe. Never replay a check that can write.
+          if (
+            isInvalidReviewOutput(schema, result) &&
+            !aiConfig.allowEdit &&
+            !aiConfig.allowBash &&
+            !Object.keys(aiConfig.mcpServers || {}).length &&
+            !customToolsServer
+          ) {
+            logger.warn(
+              `[AICheckProvider] ${config.checkName}: invalid code-review output, retrying once`
+            );
+            result = await review();
+          }
         }
 
         // Apply issue suppression filtering
