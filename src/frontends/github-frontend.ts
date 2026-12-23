@@ -1,6 +1,7 @@
 import type { Frontend, FrontendContext } from './host';
 import { logger } from '../logger';
 import { extractTextFromJson } from '../utils/json-text-extractor';
+import { describeReviewerFailure } from '../utils/review-options';
 
 /**
  * Skeleton GitHub frontend.
@@ -117,7 +118,9 @@ export class GitHubFrontend implements Frontend {
               ev.checkId,
               failureResults,
               issues,
-              undefined,
+              failureResults.some((r: any) => r && r.failed)
+                ? describeReviewerFailure(issues)
+                : undefined,
               undefined,
               pr!,
               headSha!

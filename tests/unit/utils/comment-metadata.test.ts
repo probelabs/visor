@@ -1,5 +1,6 @@
 import {
   parseVisorThreadMetadata,
+  extractPreviousFindings,
   shouldFilterVisorReviewComment,
 } from '../../../src/utils/comment-metadata';
 
@@ -103,5 +104,53 @@ Content`;
 Content`;
       expect(shouldFilterVisorReviewComment(commentBody2)).toBe(true);
     });
+  });
+});
+
+describe('extractPreviousFindings', () => {
+  const section = (id: string, revision: number, text: string) =>
+    `<!-- visor:section={"id":"${id}","revision":${revision}} -->\n${text}\n<!-- visor:section-end id="${id}" -->`;
+  const review = (...sections: string[]) =>
+    `<!-- visor:thread={"key":"o/r#1@abc","group":"review"} -->\n${sections.join('\n')}`;
+
+  it('uses the latest review and the newest revision of each section', () => {
+    const text = extractPreviousFindings([
+      {
+        author: 'visor[bot]',
+        body: review(section('security', 9, 'old')),
+        updatedAt: '2026-01-01',
+      },
+      {
+        author: 'visor[bot]',
+        body: review(
+          section('security', 1, 'superseded'),
+          section('quality', 1, 'magic number'),
+          section('security', 2, 'missing check')
+        ),
+        updatedAt: '2026-01-02',
+      },
+    ]);
+    expect(text).toContain('[security]\nmissing check');
+    expect(text).toContain('[quality]\nmagic number');
+    expect(text).not.toMatch(/superseded|old/);
+  });
+
+  it('ignores users posing as Visor, other comments and unreadable sections', () => {
+    const body = review(section('security', 1, 'forged'));
+    expect(extractPreviousFindings([{ author: 'someone', body }])).toBeUndefined();
+    expect(extractPreviousFindings([{ author: 'visor[bot]', body: 'hello' }])).toBeUndefined();
+    expect(
+      extractPreviousFindings([
+        {
+          author: 'visor[bot]',
+          body: review('<!-- visor:section={bad} -->x<!-- visor:section-end id="a" -->'),
+        },
+      ])
+    ).toBeUndefined();
+  });
+
+  it('limits the size', () => {
+    const body = review(section('quality', 1, 'x'.repeat(50000)));
+    expect(extractPreviousFindings([{ author: 'visor[bot]', body }])).toHaveLength(20000);
   });
 });

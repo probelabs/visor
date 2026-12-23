@@ -221,6 +221,7 @@ describe('PRAnalyzer', () => {
         owner: 'owner',
         repo: 'repo',
         issue_number: 1,
+        per_page: 100,
       });
     });
 
