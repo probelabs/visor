@@ -102,6 +102,8 @@ export interface SshTransportConfig {
   port?: number;
   /** Private parent directory on the remote host for per-run workspaces. */
   workspace_root?: string;
+  /** Refuse overlapping commands sharing this private workspace root. */
+  exclusive?: boolean;
   /** Pre-staged remote source directory to copy into each fresh workspace. */
   source?: string;
 }

@@ -3157,6 +3157,10 @@ export const configSchema = {
           type: 'string',
           description: 'Private parent directory on the remote host for per-run workspaces.',
         },
+        exclusive: {
+          type: 'boolean',
+          description: 'Refuse overlapping commands sharing this private workspace root.',
+        },
         source: {
           type: 'string',
           description: 'Pre-staged remote source directory to copy into each fresh workspace.',

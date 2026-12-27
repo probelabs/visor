@@ -44,6 +44,7 @@ export function validateSshSandbox(
         'known_hosts_file',
         'port',
         'workspace_root',
+        'exclusive',
         'source',
       ].includes(key)
     ) {
@@ -71,6 +72,12 @@ export function validateSshSandbox(
   if (t.identity_file === t.known_hosts_file)
     throw new Error('SSH identity and known_hosts must be distinct files');
   if (t.workspace_root !== undefined) fixedPath('workspace_root', t.workspace_root);
+  if (t.exclusive !== undefined && typeof t.exclusive !== 'boolean') {
+    throw new Error('SSH exclusive must be a boolean');
+  }
+  if (t.exclusive && (!t.workspace_root || t.workspace_root === '/tmp')) {
+    throw new Error('SSH exclusive requires a private workspace_root');
+  }
   if (t.source !== undefined) fixedPath('source', t.source);
   // A pre-staged directory below /tmp is fine, but copying /tmp itself
   // would also copy the workspace we just created.

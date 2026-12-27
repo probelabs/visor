@@ -175,6 +175,7 @@ trap - ERR`,
       `cd ${this.dir}
 exec 9<.
 flock -s 9
+${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ''}
 test "$(pwd -P)" = ${this.dir}
 args=(--unshare-all --new-session --die-with-parent --clearenv
       --ro-bind /usr /usr --dev /dev --proc /proc --tmpfs /tmp

@@ -91,6 +91,8 @@ describe('SSH sandbox configuration', () => {
     { network: 'false' },
     { read_only: 1 },
     { transport: null },
+    { transport: { ...transport, exclusive: true } },
+    { transport: { ...transport, exclusive: 'true' } },
   ])('rejects incompatible sandbox settings %p even on unused sandboxes', patch => {
     expect(() =>
       manager.validateConfig({

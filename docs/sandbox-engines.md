@@ -74,6 +74,8 @@ steps:
 
 Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. Visor copies it once, including untracked files. Exclude secrets. There is no automatic checkout upload, cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
 
+Set `transport.exclusive: true` with a private `workspace_root` to run one command at a time across callers. A competing command returns exit status 75. Keep services that must share a lifetime in one command. The lock covers execution only. Each command still runs in a fresh namespace.
+
 Network access defaults to off for SSH. Enabling it shares the remote host network, including its local services. Command steps forward no inherited environment and reject `env`. Templates and transforms run on the controller. Only use trusted workflows and never interpolate untrusted text directly into shell commands. Do not mount the host Docker socket. A lost connection can leave a scratch directory on the server. Use a host retention policy for abandoned workspaces.
 
 ### Let Probe use the remote workspace
