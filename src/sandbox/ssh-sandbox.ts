@@ -150,6 +150,7 @@ mkdir -m 700 -- ${this.dir}
 cd ${this.dir}
 trap 'cd /; rm -rf -- ${this.dir}' ERR
 mkdir home workspace
+printf '%s\\n' '127.0.0.1 localhost' '::1 localhost' > hosts
 ${src ? `timeout -k 3 90 cp -a --no-preserve=ownership --reflink=auto -- ${src}/. workspace/` : ''}
 trap - ERR`,
       110000,
@@ -190,7 +191,7 @@ ${
 for f in /etc/resolv.conf /etc/hosts /etc/ssl/certs /etc/pki/tls/certs; do
   if [[ -e "$f" ]]; then args+=(--ro-bind "$f" "$f"); fi
 done`
-    : ''
+    : 'args+=(--ro-bind "$PWD/hosts" /etc/hosts)'
 }
 exec timeout -k 2 ${limit / 1000}s bwrap "\${args[@]}" -- /bin/sh -c ${cmd} </dev/null`,
       limit + 15000,

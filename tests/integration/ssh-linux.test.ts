@@ -45,6 +45,11 @@ live(
         expect(data.exitCode).toBe(0);
         return data.stdout;
       };
+      if (!cfg.network) {
+        expect((await run('build', 'cat /etc/hosts')).stdout).toBe(
+          '127.0.0.1 localhost\n::1 localhost\n'
+        );
+      }
       await call('write', { path: file, text: value });
       expect(await call('shell', { command: 'uname -s >> ' + file + '; pwd' })).toBe(
         '/workspace\n'
