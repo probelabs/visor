@@ -192,12 +192,39 @@ interface SandboxBindPath {
     /** Mount as read-only (default: true) */
     read_only?: boolean;
 }
+/** Fixed SSH destination selected by the operator, never by workflow inputs. */
+interface SshTransportConfig {
+    type: 'ssh';
+    /** DNS name or IP address of the remote Linux host. */
+    host: string;
+    /** Unprivileged account on the remote host. */
+    user: string;
+    /** Absolute path to the client identity on the Visor host. */
+    identity_file: string;
+    /** Absolute path to a pinned known_hosts file on the Visor host. */
+    known_hosts_file: string;
+    /**
+     * SSH server port.
+     * @minimum 1
+     * @maximum 65535
+     * @multipleOf 1
+     */
+    port?: number;
+    /** Private parent directory on the remote host for per-run workspaces. */
+    workspace_root?: string;
+    /** Refuse overlapping commands sharing this private workspace root. */
+    exclusive?: boolean;
+    /** Pre-staged remote source directory to copy into each fresh workspace. */
+    source?: string;
+}
 /**
  * Configuration for a single sandbox environment
  */
 interface SandboxConfig {
     /** Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec) */
     engine?: 'docker' | 'bubblewrap' | 'seatbelt';
+    /** Remote execution is opt-in. SSH is supported only with Bubblewrap. */
+    transport?: SshTransportConfig;
     /** Docker image to use (e.g., "node:20-alpine") */
     image?: string;
     /** Path to Dockerfile (relative to config file or absolute) */
@@ -1188,6 +1215,8 @@ interface CheckConfig {
     persist_worktree?: boolean;
     /** Sandbox name to use for this check (overrides workspace-level default) */
     sandbox?: string;
+    /** Require an explicitly configured sandbox for this check and prohibit host fallback. */
+    require_sandbox?: boolean;
     /** Per-step policy override (enterprise) */
     policy?: StepPolicyOverride;
 }

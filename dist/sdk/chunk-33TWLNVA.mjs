@@ -513,6 +513,130 @@ var init_config_loader = __esm({
   }
 });
 
+// src/sandbox/ssh-config.ts
+import { isIP } from "net";
+function fixedPath(key, value) {
+  if (typeof value !== "string" || !/^\/[A-Za-z0-9_./-]+$/.test(value) || value.slice(1).split("/").some((part) => !part || part === "." || part === "..")) {
+    throw new Error(`SSH transport.${key} requires a fixed absolute path without traversal`);
+  }
+}
+function validHost(host) {
+  if (typeof host !== "string" || !host || host.length > 253) return false;
+  if (isIP(host)) return true;
+  if (/^[\d.]+$/.test(host)) return false;
+  return host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+function validateSshSandbox(config) {
+  const t = config.transport;
+  if (t?.type !== "ssh" || config.engine !== "bubblewrap") {
+    throw new Error("SSH transport requires transport.type: ssh and engine: bubblewrap");
+  }
+  for (const key of Object.keys(config)) {
+    if (!["engine", "transport", "network", "workdir", "read_only"].includes(key)) {
+      throw new Error(`SSH sandbox does not support '${key}'`);
+    }
+  }
+  for (const key of Object.keys(t)) {
+    if (![
+      "type",
+      "host",
+      "user",
+      "identity_file",
+      "known_hosts_file",
+      "port",
+      "workspace_root",
+      "exclusive",
+      "source"
+    ].includes(key)) {
+      throw new Error(`Unsupported SSH transport property '${key}'`);
+    }
+  }
+  if (config.workdir !== void 0 && config.workdir !== "/workspace") {
+    throw new Error("SSH sandbox workdir must be /workspace");
+  }
+  for (const key of ["network", "read_only"]) {
+    if (config[key] !== void 0 && typeof config[key] !== "boolean") {
+      throw new Error(`SSH sandbox ${key} must be a boolean`);
+    }
+  }
+  if (!validHost(t.host))
+    throw new Error("SSH transport.host requires a fixed DNS name or IP address");
+  if (typeof t.user !== "string" || !/^[a-z_][a-z0-9_-]*$/i.test(t.user) || t.user === "root") {
+    throw new Error("SSH transport.user requires a fixed non-root account name");
+  }
+  if (t.port !== void 0 && (!Number.isInteger(t.port) || t.port < 1 || t.port > 65535)) {
+    throw new Error("SSH transport.port must be an integer between 1 and 65535");
+  }
+  fixedPath("identity_file", t.identity_file);
+  fixedPath("known_hosts_file", t.known_hosts_file);
+  if (t.identity_file === t.known_hosts_file)
+    throw new Error("SSH identity and known_hosts must be distinct files");
+  if (t.workspace_root !== void 0) fixedPath("workspace_root", t.workspace_root);
+  if (t.exclusive !== void 0 && typeof t.exclusive !== "boolean") {
+    throw new Error("SSH exclusive must be a boolean");
+  }
+  if (t.exclusive && (!t.workspace_root || t.workspace_root === "/tmp")) {
+    throw new Error("SSH exclusive requires a private workspace_root");
+  }
+  if (t.source !== void 0) fixedPath("source", t.source);
+  const root = t.workspace_root || "/tmp";
+  if (t.source && (t.source === root || root !== "/tmp" && t.source.startsWith(root + "/") || root.startsWith(t.source + "/"))) {
+    throw new Error("SSH source and workspace_root must be separate directories");
+  }
+}
+var init_ssh_config = __esm({
+  "src/sandbox/ssh-config.ts"() {
+    "use strict";
+  }
+});
+
+// src/sandbox/required-sandbox.ts
+function requiredSandboxName(checkId, check, config) {
+  if (check.require_sandbox !== void 0 && typeof check.require_sandbox !== "boolean") {
+    throw new Error(`Check '${checkId}': require_sandbox must be a boolean`);
+  }
+  const definitions = config.sandboxes;
+  const name = check.sandbox || config.sandbox;
+  const selected = name && definitions?.[name];
+  if (selected && selected.transport !== void 0) {
+    validateSshSandbox(selected);
+    if (check.type && !["command", "ai"].includes(check.type)) {
+      throw new Error(`Check '${checkId}': SSH sandbox supports only command and ai steps`);
+    }
+    if (check.type === "command" && check.env && Object.keys(check.env).length) {
+      throw new Error(`Check '${checkId}': SSH command steps do not support env`);
+    }
+  } else if (!check.require_sandbox) {
+    const input = check.workflowInputs?.sandbox;
+    if (!check.sandbox && input && definitions?.[input]?.transport !== void 0) {
+      throw new Error(`Check '${checkId}': workflow inputs cannot select an SSH sandbox`);
+    }
+    if (name?.includes("{{") && Object.values(definitions || {}).some((s) => s.transport !== void 0)) {
+      throw new Error(`Check '${checkId}': configure a fixed sandbox name when SSH is available`);
+    }
+    return void 0;
+  }
+  if (typeof name !== "string" || !name.trim() || name.includes("{{")) {
+    throw new Error(`Check '${checkId}' requires a fixed sandbox name on the check or workspace`);
+  }
+  if (!definitions || !Object.prototype.hasOwnProperty.call(definitions, name)) {
+    throw new Error(`Check '${checkId}' requires sandbox '${name}', which is not defined`);
+  }
+  const engine = definitions[name]?.engine;
+  if (engine !== "docker" && engine !== "bubblewrap" && engine !== "seatbelt") {
+    throw new Error(
+      `Check '${checkId}' requires an explicit supported engine for sandbox '${name}'`
+    );
+  }
+  return name;
+}
+var init_required_sandbox = __esm({
+  "src/sandbox/required-sandbox.ts"() {
+    "use strict";
+    init_ssh_config();
+  }
+});
+
 // src/state-machine/graph/claim-plan.ts
 function freezeRecord(record) {
   return Object.freeze(record);
@@ -2037,7 +2161,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2053,7 +2177,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2135,6 +2259,10 @@ var init_config_schema = __esm({
             sandbox: {
               type: "string",
               description: "Sandbox name to use for this check (overrides workspace-level default)"
+            },
+            require_sandbox: {
+              type: "boolean",
+              description: "Require an explicitly configured sandbox for this check and prohibit host fallback."
             },
             policy: {
               $ref: "#/definitions/StepPolicyOverride",
@@ -2995,7 +3123,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3010,13 +3138,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>": {
+        "Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>": {
           type: "object",
           additionalProperties: false
         },
@@ -3733,6 +3861,10 @@ var init_config_schema = __esm({
               enum: ["docker", "bubblewrap", "seatbelt"],
               description: "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)"
             },
+            transport: {
+              $ref: "#/definitions/SshTransportConfig",
+              description: "Remote execution is opt-in. SSH is supported only with Bubblewrap."
+            },
             image: {
               type: "string",
               description: 'Docker image to use (e.g., "node:20-alpine")'
@@ -3794,6 +3926,56 @@ var init_config_schema = __esm({
           },
           additionalProperties: false,
           description: "Configuration for a single sandbox environment",
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        SshTransportConfig: {
+          type: "object",
+          properties: {
+            type: {
+              type: "string",
+              const: "ssh"
+            },
+            host: {
+              type: "string",
+              description: "DNS name or IP address of the remote Linux host."
+            },
+            user: {
+              type: "string",
+              description: "Unprivileged account on the remote host."
+            },
+            identity_file: {
+              type: "string",
+              description: "Absolute path to the client identity on the Visor host."
+            },
+            known_hosts_file: {
+              type: "string",
+              description: "Absolute path to a pinned known_hosts file on the Visor host."
+            },
+            port: {
+              type: "number",
+              description: "SSH server port.",
+              minimum: 1,
+              maximum: 65535,
+              multipleOf: 1
+            },
+            workspace_root: {
+              type: "string",
+              description: "Private parent directory on the remote host for per-run workspaces."
+            },
+            exclusive: {
+              type: "boolean",
+              description: "Refuse overlapping commands sharing this private workspace root."
+            },
+            source: {
+              type: "string",
+              description: "Pre-staged remote source directory to copy into each fresh workspace."
+            }
+          },
+          required: ["type", "host", "user", "identity_file", "known_hosts_file"],
+          additionalProperties: false,
+          description: "Fixed SSH destination selected by the operator, never by workflow inputs.",
           patternProperties: {
             "^x-": {}
           }
@@ -5138,6 +5320,8 @@ var init_config = __esm({
     init_logger();
     init_config_loader();
     init_config_merger();
+    init_required_sandbox();
+    init_ssh_config();
     init_sandbox();
     init_claim_plan();
     VALID_EVENT_TRIGGERS = [
@@ -5685,6 +5869,15 @@ ${errors}`);
               checkConfig.type = "ai";
             }
             this.validateCheckConfig(checkName, checkConfig, errors, config, warnings);
+            try {
+              requiredSandboxName(checkName, checkConfig, config);
+            } catch (error) {
+              errors.push({
+                field: `checks.${checkName}.require_sandbox`,
+                message: error instanceof Error ? error.message : String(error),
+                value: checkConfig.require_sandbox
+              });
+            }
             if (checkConfig.ai_mcp_servers) {
               this.validateMcpServersObject(
                 checkConfig.ai_mcp_servers,
@@ -5933,6 +6126,14 @@ ${errors}`);
             field: `sandboxes.${name}`,
             message: `Sandbox name '${name}' contains invalid characters. Only letters, numbers, dots, hyphens, underscores allowed.`
           });
+        }
+        if (config.transport !== void 0) {
+          try {
+            validateSshSandbox(config);
+          } catch (err) {
+            errors.push({ field: `sandboxes.${name}.transport`, message: err.message });
+          }
+          return;
         }
         if (config.engine && !["docker", "bubblewrap", "seatbelt"].includes(config.engine)) {
           errors.push({
@@ -6846,6 +7047,10 @@ ${errors}`);
 });
 
 export {
+  validateSshSandbox,
+  init_ssh_config,
+  requiredSandboxName,
+  init_required_sandbox,
   compileClaimPlan,
   init_claim_plan,
   VALID_EVENT_TRIGGERS,
@@ -6853,4 +7058,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-GTZST24K.mjs.map
+//# sourceMappingURL=chunk-33TWLNVA.mjs.map

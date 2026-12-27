@@ -1211,7 +1211,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1227,7 +1227,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1306,6 +1306,10 @@ export declare const configSchema: {
                 readonly sandbox: {
                     readonly type: "string";
                     readonly description: "Sandbox name to use for this check (overrides workspace-level default)";
+                };
+                readonly require_sandbox: {
+                    readonly type: "boolean";
+                    readonly description: "Require an explicitly configured sandbox for this check and prohibit host fallback.";
                 };
                 readonly policy: {
                     readonly $ref: "#/definitions/StepPolicyOverride";
@@ -2114,7 +2118,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2129,13 +2133,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>': {
+        readonly 'Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };
@@ -2839,6 +2843,10 @@ export declare const configSchema: {
                     readonly enum: readonly ["docker", "bubblewrap", "seatbelt"];
                     readonly description: "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)";
                 };
+                readonly transport: {
+                    readonly $ref: "#/definitions/SshTransportConfig";
+                    readonly description: "Remote execution is opt-in. SSH is supported only with Bubblewrap.";
+                };
                 readonly image: {
                     readonly type: "string";
                     readonly description: "Docker image to use (e.g., \"node:20-alpine\")";
@@ -2900,6 +2908,56 @@ export declare const configSchema: {
             };
             readonly additionalProperties: false;
             readonly description: "Configuration for a single sandbox environment";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly SshTransportConfig: {
+            readonly type: "object";
+            readonly properties: {
+                readonly type: {
+                    readonly type: "string";
+                    readonly const: "ssh";
+                };
+                readonly host: {
+                    readonly type: "string";
+                    readonly description: "DNS name or IP address of the remote Linux host.";
+                };
+                readonly user: {
+                    readonly type: "string";
+                    readonly description: "Unprivileged account on the remote host.";
+                };
+                readonly identity_file: {
+                    readonly type: "string";
+                    readonly description: "Absolute path to the client identity on the Visor host.";
+                };
+                readonly known_hosts_file: {
+                    readonly type: "string";
+                    readonly description: "Absolute path to a pinned known_hosts file on the Visor host.";
+                };
+                readonly port: {
+                    readonly type: "number";
+                    readonly description: "SSH server port.";
+                    readonly minimum: 1;
+                    readonly maximum: 65535;
+                    readonly multipleOf: 1;
+                };
+                readonly workspace_root: {
+                    readonly type: "string";
+                    readonly description: "Private parent directory on the remote host for per-run workspaces.";
+                };
+                readonly exclusive: {
+                    readonly type: "boolean";
+                    readonly description: "Refuse overlapping commands sharing this private workspace root.";
+                };
+                readonly source: {
+                    readonly type: "string";
+                    readonly description: "Pre-staged remote source directory to copy into each fresh workspace.";
+                };
+            };
+            readonly required: readonly ["type", "host", "user", "identity_file", "known_hosts_file"];
+            readonly additionalProperties: false;
+            readonly description: "Fixed SSH destination selected by the operator, never by workflow inputs.";
             readonly patternProperties: {
                 readonly '^x-': {};
             };

@@ -95,8 +95,12 @@ import {
   compileClaimPlan,
   config_exports,
   init_claim_plan,
-  init_config
-} from "./chunk-GTZST24K.mjs";
+  init_config,
+  init_required_sandbox,
+  init_ssh_config,
+  requiredSandboxName,
+  validateSshSandbox
+} from "./chunk-33TWLNVA.mjs";
 import {
   COMPONENT_WORK_ITEM_CLAIM,
   GOVERNED_PROOF_INSPECT_PROVIDER_NAME,
@@ -304,7 +308,7 @@ async function resolveSkillGrant(check, skill, policyPath = hostSkillPolicy, sel
   const name = binding?.skill ?? check;
   if (!binding || typeof name !== "string" || (skill === void 0 ? !catalogue : binding.skill !== skill))
     throw new Error("Skill not authorized for check " + check);
-  const tools = binding.tools === void 0 ? ["listSkills", "useSkill"] : names(binding.tools, "skill tools");
+  const tools2 = binding.tools === void 0 ? ["listSkills", "useSkill"] : names(binding.tools, "skill tools");
   if (catalogue && (binding.resources !== void 0 || binding.dependencies !== void 0))
     throw new Error("Catalogue cannot preload resources or dependencies");
   if (binding.requireToolSuccess !== void 0 && typeof binding.requireToolSuccess !== "boolean")
@@ -335,7 +339,7 @@ async function resolveSkillGrant(check, skill, policyPath = hostSkillPolicy, sel
     name,
     requireToolSuccess: binding.requireToolSuccess === true,
     bundle: { root, sha256, allow, resources, ...catalogue ? {} : { activate: name } },
-    tools
+    tools: tools2
   };
 }
 function narrowSkillTools(granted, requested) {
@@ -348,8 +352,8 @@ function narrowSkillTools(granted, requested) {
     (tool) => requested.some((p) => matches(tool, p)) && !requested.some((p) => p.startsWith("!") && matches(tool, p.slice(1)))
   );
 }
-function applySkillCeiling(config, tools) {
-  config.allowedTools = config.disableTools ? [] : narrowSkillTools(tools, config.allowedTools);
+function applySkillCeiling(config, tools2) {
+  config.allowedTools = config.disableTools ? [] : narrowSkillTools(tools2, config.allowedTools);
   const has = (name) => config.allowedTools.includes(name);
   if (!has("bash") || !config.allowBash) {
     config.allowBash = false;
@@ -410,6 +414,153 @@ var init_assistant_skills = __esm({
     "use strict";
     init_skill_host();
     init_skill_policy();
+  }
+});
+
+// src/sandbox/remote-context.ts
+import { AsyncLocalStorage } from "async_hooks";
+var remoteSandbox;
+var init_remote_context = __esm({
+  "src/sandbox/remote-context.ts"() {
+    "use strict";
+    remoteSandbox = new AsyncLocalStorage();
+  }
+});
+
+// src/sandbox/remote-ai-tools.ts
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join as join2 } from "path";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+function validateRemoteAI(config) {
+  const allowed = config.allowedTools;
+  if (!allowed?.length || !Array.isArray(allowed) || allowed.some((t) => !tools.some((tool) => t === "remote_" + tool.name))) {
+    throw new Error(
+      "SSH AI checks require explicit allowedTools from remote_read, remote_write, remote_shell"
+    );
+  }
+  if (allowed.includes("remote_shell") && !config.allowBash) {
+    throw new Error("remote_shell requires allowBash");
+  }
+  if (allowed.some((t) => t !== "remote_read") && !config.allowEdit) {
+    throw new Error("remote_shell and remote_write require allowEdit");
+  }
+  if (!["openai", "google", "anthropic", "bedrock"].includes(config.provider || "") || config.fallback || config.enableDelegate || config.enableTasks || config.enableExecutePlan || config.disableTools || config.bashConfig || config.mcpServers || config.skillBundle || config.codexExecutionProfile || config.governedCodexTransport || process.env.AUTO_FALLBACK === "1" || process.env.USE_CLAUDE_CODE === "true" || process.env.USE_CODEX === "true") {
+    throw new Error("SSH AI checks require an explicit API provider and isolated remote tools");
+  }
+  return allowed;
+}
+function commandFor(name, args) {
+  if (name === "shell") {
+    if (typeof args.command !== "string" || !args.command || args.command.includes("\0"))
+      throw Error("Invalid remote command");
+    return args.command;
+  }
+  const path15 = args.path;
+  if (typeof path15 !== "string" || path15.length > 1024 || path15.split("/").some((p) => !/^[a-zA-Z0-9_. -]+$/.test(p) || p === "." || p === "..")) {
+    throw Error("Expected a relative remote file path");
+  }
+  const file = "'./" + path15 + "'";
+  const guard = "p=" + file + '; while [ "$p" != . ]; do [ ! -L "$p" ] || exit 2; p=${p%/*}; done; ';
+  if (name === "read") return guard + "[ -f " + file + " ] && cat " + file;
+  if (name !== "write" || typeof args.text !== "string" || Buffer.byteLength(args.text) > 65536)
+    throw Error("Expected up to 64 KiB of text");
+  return guard + "[ ! -e " + file + " ] || [ -f " + file + " ] || exit 2; printf %s '" + Buffer.from(args.text).toString("base64") + "' | base64 -d > " + file;
+}
+async function connectRemoteTools(sandbox, config, options) {
+  const allowed = validateRemoteAI(config);
+  const selected = tools.filter((t) => allowed.includes("remote_" + t.name));
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const server = new Server({ name: "remote", version: "1" }, { capabilities: { tools: {} } });
+  let transportFailed = false;
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: selected.map(({ name, description, fields }) => ({
+      name,
+      description,
+      inputSchema: {
+        type: "object",
+        properties: Object.fromEntries(fields.map((k) => [k, { type: "string" }])),
+        required: fields,
+        additionalProperties: false
+      }
+    }))
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    const tool = selected.find((t) => t.name === params.name);
+    const args = params.arguments || {};
+    if (transportFailed || !tool || Object.keys(args).some((k) => !tool.fields.includes(k)))
+      throw Error("Remote tool unavailable");
+    const command = commandFor(tool.name, args);
+    try {
+      const result = await sandbox.exec({
+        command,
+        env: {},
+        timeoutMs: 55e3,
+        maxBuffer: 256 * 1024
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch {
+      transportFailed = true;
+      throw Error("SSH sandbox execution failed");
+    }
+  });
+  await server.connect(peer);
+  const root = mkdtempSync(join2(tmpdir(), "visor-empty-"));
+  Object.assign(options, {
+    path: root,
+    cwd: root,
+    allowedFolders: [root],
+    allowedTools: allowed.map((t) => "mcp__" + t),
+    allowEdit: false,
+    enableBash: false,
+    enableDelegate: false,
+    enableTasks: false,
+    enableExecutePlan: false,
+    searchDelegate: false,
+    enableSkills: false,
+    enableMcp: true,
+    mcpConfig: { mcpServers: { remote: { transport: "memory", transportInstance: client } } }
+  });
+  function verifyProvider(agent) {
+    const probe = agent;
+    if (probe.apiType !== config.provider || probe.fallbackManager)
+      throw Error("SSH sandbox requires the configured API provider without fallback");
+  }
+  return {
+    verifyProvider,
+    verify(agent) {
+      verifyProvider(agent);
+      const exposed = Object.keys(
+        agent.toolImplementations || {}
+      );
+      if (transportFailed || exposed.length !== selected.length || !exposed.every((t) => allowed.includes(t))) {
+        throw Error("SSH sandbox tool availability check failed");
+      }
+    },
+    async close() {
+      try {
+        await server.close();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  };
+}
+var tools;
+var init_remote_ai_tools = __esm({
+  "src/sandbox/remote-ai-tools.ts"() {
+    "use strict";
+    tools = [
+      { name: "read", description: "Read a remote workspace text file", fields: ["path"] },
+      { name: "write", description: "Replace a remote workspace text file", fields: ["path", "text"] },
+      {
+        name: "shell",
+        description: "Run a shell command in the remote workspace",
+        fields: ["command"]
+      }
+    ];
   }
 });
 
@@ -1415,6 +1566,8 @@ var PROBE_GRACEFUL_MARGIN_MS, MIN_TIMEOUT_FOR_MARGIN_MS, PROBE_REQUEST_TIMEOUT_M
 var init_ai_review_service = __esm({
   "src/ai-review-service.ts"() {
     "use strict";
+    init_remote_context();
+    init_remote_ai_tools();
     init_skill_policy();
     init_recover_review();
     init_review_options();
@@ -1701,7 +1854,7 @@ var init_ai_review_service = __esm({
           }
           throw error;
         } finally {
-          if (profileSelected) {
+          if (profileSelected || remoteSandbox.getStore()) {
             await cleanupCreatedAgent();
           }
         }
@@ -2974,6 +3127,8 @@ ${"=".repeat(60)}
             };
           }
         }
+        const remote = remoteSandbox.getStore();
+        let remoteTools;
         log("\u{1F916} Creating ProbeAgent for AI review...");
         log(`\u{1F194} Session ID: ${sessionId}`);
         log(`\u{1F4DD} Prompt length: ${prompt.length} characters`);
@@ -3286,12 +3441,15 @@ If you receive a message that the time limit has been reached or your operation 
             }
             Object.assign(options, { skillBundle: this.config.skillBundle, searchDelegate: false });
           }
+          if (remote) remoteTools = await connectRemoteTools(remote, this.config, options);
           const agent = new ProbeAgent(options);
           const verifySkillTools = this.config.skillBundle && this.config.requireSkillToolSuccess ? guardSkillTools(agent.events) : void 0;
           onAgentCreated?.(agent);
+          remoteTools?.verifyProvider(agent);
           if (typeof agent.initialize === "function") {
             await agent.initialize();
           }
+          remoteTools?.verify(agent);
           this.wireTimeoutEvents(agent, extender);
           log("\u{1F680} Calling ProbeAgent...");
           let schemaString = void 0;
@@ -3466,6 +3624,7 @@ $ ${cliCommand}
             schemaString,
             extender
           );
+          remoteTools?.verify(agent);
           verifySkillTools?.();
           try {
             const { recordAiCall } = (init_metrics(), __toCommonJS(metrics_exports));
@@ -3613,7 +3772,7 @@ ${"=".repeat(60)}
               logger.warn(`\u26A0\uFE0F  Warning: Failed to export trace: ${exportError}`);
             }
           }
-          if (_checkName && this.config.codexExecutionProfile !== LUNA_READONLY_PROFILE && this.config.codexExecutionProfile !== LUNA_ISOLATED_WRITER_PROFILE) {
+          if (!remote && _checkName && this.config.codexExecutionProfile !== LUNA_READONLY_PROFILE && this.config.codexExecutionProfile !== LUNA_ISOLATED_WRITER_PROFILE) {
             this.registerSession(sessionId, agent);
             log(`\u{1F527} Debug: Registered AI session for potential reuse: ${sessionId}`);
           }
@@ -3649,6 +3808,7 @@ ${"=".repeat(60)}
               process.env[key] = originalEnv[key];
             }
           });
+          await remoteTools?.close();
         }
       }
       /**
@@ -5309,13 +5469,13 @@ var init_custom_tool_executor = __esm({
       tools;
       ajv;
       apiToolRegistry;
-      constructor(tools) {
+      constructor(tools2) {
         this.liquid = createExtendedLiquid({
           cache: false,
           strictFilters: false,
           strictVariables: false
         });
-        this.tools = new Map(Object.entries(tools || {}));
+        this.tools = new Map(Object.entries(tools2 || {}));
         this.ajv = new Ajv2({ allErrors: true, verbose: true, strict: false });
         this.apiToolRegistry = new ApiToolRegistry();
       }
@@ -5346,8 +5506,8 @@ var init_custom_tool_executor = __esm({
       /**
        * Register multiple tools
        */
-      registerTools(tools) {
-        for (const [name, tool] of Object.entries(tools)) {
+      registerTools(tools2) {
+        for (const [name, tool] of Object.entries(tools2)) {
           tool.name = tool.name || name;
           this.registerTool(tool);
         }
@@ -5679,7 +5839,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-E7QVUG45.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-5U63JRZA.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -7715,9 +7875,9 @@ var init_sandbox_telemetry = __esm({
 // src/sandbox/docker-image-sandbox.ts
 import { promisify } from "util";
 import { execFile as execFileCb } from "child_process";
-import { writeFileSync as writeFileSync2, unlinkSync, mkdtempSync } from "fs";
-import { join as join5, resolve as resolve2 } from "path";
-import { tmpdir } from "os";
+import { writeFileSync as writeFileSync2, unlinkSync, mkdtempSync as mkdtempSync2 } from "fs";
+import { join as join6, resolve as resolve2 } from "path";
+import { tmpdir as tmpdir2 } from "os";
 import { randomUUID } from "crypto";
 var execFileAsync, EXEC_MAX_BUFFER, DockerImageSandbox;
 var init_docker_image_sandbox = __esm({
@@ -7765,8 +7925,8 @@ var init_docker_image_sandbox = __esm({
                   `Sandbox '${this.name}' has invalid dockerfile_inline: must contain a FROM instruction`
                 );
               }
-              const tmpDir = mkdtempSync(join5(tmpdir(), "visor-build-"));
-              const dockerfilePath = join5(tmpDir, "Dockerfile");
+              const tmpDir = mkdtempSync2(join6(tmpdir2(), "visor-build-"));
+              const dockerfilePath = join6(tmpDir, "Dockerfile");
               writeFileSync2(dockerfilePath, this.config.dockerfile_inline, "utf8");
               try {
                 logger.info(`Building sandbox image '${imageName}' from inline Dockerfile`);
@@ -8212,7 +8372,7 @@ var init_cache_volume_manager = __esm({
 
 // src/sandbox/compose-generator.ts
 import { writeFileSync as writeFileSync3, mkdirSync as mkdirSync2, existsSync as existsSync3 } from "fs";
-import { join as join6 } from "path";
+import { join as join7 } from "path";
 import * as yaml from "js-yaml";
 function inferPort(serviceName, image) {
   const name = serviceName.toLowerCase();
@@ -8280,7 +8440,7 @@ async function generateComposeFile(options) {
       if (!existsSync3(options.outputDir)) {
         mkdirSync2(options.outputDir, { recursive: true });
       }
-      const filePath = join6(options.outputDir, `docker-compose-${options.projectId}.yml`);
+      const filePath = join7(options.outputDir, `docker-compose-${options.projectId}.yml`);
       const yamlContent = yaml.dump(composeDoc, { lineWidth: 120, noRefs: true });
       writeFileSync3(filePath, yamlContent, "utf8");
       addEvent2("visor.compose.generated", {
@@ -8312,6 +8472,211 @@ var init_compose_generator = __esm({
       memcached: 11211,
       minio: 9e3,
       nats: 4222
+    };
+  }
+});
+
+// src/sandbox/ssh-sandbox.ts
+var ssh_sandbox_exports = {};
+__export(ssh_sandbox_exports, {
+  SshSandbox: () => SshSandbox
+});
+import { execFile } from "child_process";
+import { randomUUID as randomUUID3 } from "crypto";
+import { stat } from "fs/promises";
+function literal(value) {
+  if (value.includes("\0")) throw new Error("NUL in sandbox argument");
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+var preamble, SshSandbox;
+var init_ssh_sandbox = __esm({
+  "src/sandbox/ssh-sandbox.ts"() {
+    "use strict";
+    init_ssh_config();
+    preamble = `set -euo pipefail
+umask 077
+export PATH=/usr/local/bin:/usr/bin:/bin:"$HOME/.local/bin"
+test "$(uname -s)" = Linux
+test "$(id -u)" != 0`;
+    SshSandbox = class {
+      constructor(name, config) {
+        this.name = name;
+        this.config = config;
+        validateSshSandbox(config);
+        this.target = { ...config.transport };
+        this.dir = (this.target.workspace_root || "/tmp") + "/visor-" + randomUUID3();
+      }
+      name;
+      config;
+      target;
+      dir;
+      ready;
+      stopped = false;
+      pending = /* @__PURE__ */ new Set();
+      async connect(script, timeout, maxBuffer, signal) {
+        const t = this.target;
+        const args = [
+          "-T",
+          "-F",
+          "/dev/null",
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "LogLevel=ERROR",
+          "-o",
+          "IdentitiesOnly=yes",
+          "-o",
+          "IdentityAgent=none",
+          "-o",
+          "ForwardAgent=no",
+          "-o",
+          "ClearAllForwardings=yes",
+          "-o",
+          "StrictHostKeyChecking=yes",
+          "-o",
+          "GlobalKnownHostsFile=/dev/null",
+          "-o",
+          "UpdateHostKeys=no",
+          "-o",
+          "UserKnownHostsFile=" + t.known_hosts_file,
+          "-o",
+          "ConnectTimeout=10",
+          "-o",
+          "ServerAliveInterval=10",
+          "-o",
+          "ServerAliveCountMax=2",
+          "-i",
+          t.identity_file,
+          "-p",
+          String(t.port || 22),
+          "-l",
+          t.user,
+          "--",
+          t.host,
+          "exec /bin/bash --noprofile --norc -s"
+        ];
+        signal?.throwIfAborted();
+        return new Promise((resolve10, reject) => {
+          const child = execFile(
+            "/usr/bin/ssh",
+            args,
+            {
+              signal,
+              timeout,
+              maxBuffer,
+              killSignal: "SIGKILL",
+              encoding: "utf8",
+              env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }
+            },
+            (error, stdout, stderr) => {
+              if (error && (error.killed || typeof error.code !== "number" || error.code === 255)) {
+                reject(
+                  new Error(
+                    signal?.aborted ? "SSH sandbox canceled" : error.killed ? "SSH sandbox timed out" : "SSH sandbox transport failed (" + error.code + ")"
+                  )
+                );
+              } else {
+                resolve10({ stdout, stderr, exitCode: Number(error?.code ?? 0) });
+              }
+            }
+          );
+          child.stdin?.on("error", () => {
+          }).end(preamble + "\n" + script + "\n");
+        });
+      }
+      async prepare() {
+        const t = this.target;
+        for (const file of [t.identity_file, t.known_hosts_file]) {
+          const info = await stat(file);
+          if (!info.isFile() || !info.size || info.uid !== 0 && info.uid !== process.getuid?.() || info.mode & (file === t.identity_file ? 63 : 18)) {
+            throw new Error("SSH sandbox requires protected identity and known_hosts files");
+          }
+        }
+        const root = t.workspace_root || "/tmp";
+        const src = t.source;
+        const setup = await this.connect(
+          `for bin in bwrap timeout flock; do command -v "$bin" >/dev/null; done
+test "$(realpath -e ${root})" = ${root}
+${root === "/tmp" ? "test -k /tmp" : `test "$(stat -c '%u:%a' ${root})" = "$(id -u):700"`}
+${src ? `test -d ${src}
+test "$(realpath -e ${src})" = ${src}` : ""}
+mkdir -m 700 -- ${this.dir}
+cd ${this.dir}
+trap 'cd /; rm -rf -- ${this.dir}' ERR
+mkdir home workspace
+printf '%s\\n' '127.0.0.1 localhost' '::1 localhost' > hosts
+${src ? `timeout -k 3 90 cp -a --no-preserve=ownership --reflink=auto -- ${src}/. workspace/` : ""}
+trap - ERR`,
+          11e4,
+          65536
+        );
+        if (setup.exitCode !== 0 || setup.stdout) throw new Error("SSH sandbox setup failed");
+      }
+      async exec(options) {
+        if (this.stopped) throw new Error("SSH sandbox has stopped");
+        if (Object.keys(options.env).length)
+          throw new Error("SSH sandbox does not forward environment");
+        const cmd = literal(options.command);
+        const limit = options.timeoutMs || 6e5;
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2147e6)
+          throw new Error("Invalid SSH timeout");
+        const signal = options.signal;
+        signal?.throwIfAborted();
+        await (this.ready ??= this.prepare());
+        if (this.stopped) throw new Error("SSH sandbox has stopped");
+        const run = this.connect(
+          `cd ${this.dir}
+exec 9<.
+flock -s 9
+${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ""}
+test "$(pwd -P)" = ${this.dir}
+args=(--unshare-all --new-session --die-with-parent --clearenv
+      --ro-bind /usr /usr --dev /dev --proc /proc --tmpfs /tmp
+      --bind "$PWD/home" /home/visor
+      ${this.config.read_only ? "--ro-bind" : "--bind"} "$PWD/workspace" /workspace
+      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp
+      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
+for d in /bin /lib /lib64; do
+  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
+done
+${this.config.network === true ? `args+=(--share-net)
+for f in /etc/resolv.conf /etc/hosts /etc/ssl/certs /etc/pki/tls/certs; do
+  if [[ -e "$f" ]]; then args+=(--ro-bind "$f" "$f"); fi
+done` : 'args+=(--ro-bind "$PWD/hosts" /etc/hosts)'}
+exec timeout -k 2 ${limit / 1e3}s bwrap "\${args[@]}" -- /bin/sh -c ${cmd} </dev/null`,
+          limit + 15e3,
+          options.maxBuffer || 52428800,
+          signal
+        );
+        this.pending.add(run);
+        try {
+          return await run;
+        } finally {
+          this.pending.delete(run);
+        }
+      }
+      async stop() {
+        this.stopped = true;
+        if (!this.ready) return;
+        try {
+          await this.ready;
+        } catch {
+          return;
+        }
+        await Promise.allSettled([...this.pending]);
+        const result = await this.connect(
+          `cd ${this.dir}
+exec 9<.
+flock -x -w 15 9
+test "$(pwd -P)" = ${this.dir}
+cd /
+rm -rf --one-file-system -- ${this.dir}`,
+          35e3,
+          65536
+        );
+        if (result.exitCode) throw new Error("SSH sandbox cleanup failed for " + this.dir);
+        this.ready = void 0;
+      }
     };
   }
 });
@@ -8609,7 +8974,7 @@ var sandbox_manager_exports = {};
 __export(sandbox_manager_exports, {
   SandboxManager: () => SandboxManager
 });
-import { resolve as resolve5, dirname as dirname2, join as join7 } from "path";
+import { resolve as resolve5, dirname as dirname2, join as join8 } from "path";
 import { existsSync as existsSync5, unlinkSync as unlinkSync2 } from "fs";
 var SandboxManager;
 var init_sandbox_manager = __esm({
@@ -8638,7 +9003,7 @@ var init_sandbox_manager = __esm({
         this.repoPath = resolve5(repoPath);
         this.gitBranch = gitBranch;
         this.cacheManager = new CacheVolumeManager();
-        this.visorDistPath = existsSync5(join7(__dirname, "index.js")) ? __dirname : resolve5(dirname2(__dirname));
+        this.visorDistPath = existsSync5(join8(__dirname, "index.js")) ? __dirname : resolve5(dirname2(__dirname));
       }
       /**
        * Resolve which sandbox a check should use.
@@ -8666,6 +9031,12 @@ var init_sandbox_manager = __esm({
         const config = this.sandboxDefs[name];
         if (!config) {
           throw new Error(`Sandbox '${name}' is not defined`);
+        }
+        if (config.transport !== void 0) {
+          const { SshSandbox: SshSandbox2 } = (init_ssh_sandbox(), __toCommonJS(ssh_sandbox_exports));
+          const instance = new SshSandbox2(name, config);
+          this.instances.set(name, instance);
+          return instance;
         }
         const mode = config.compose ? "compose" : "image";
         if (config.engine === "bubblewrap") {
@@ -8748,7 +9119,7 @@ var init_sandbox_manager = __esm({
           "visor.sandbox.startProjectServices",
           { "visor.project.id": projectId },
           async () => {
-            const outputDir = join7(workspacePath, ".visor");
+            const outputDir = join8(workspacePath, ".visor");
             const sandboxConfig = sandboxName ? this.sandboxDefs[sandboxName] : void 0;
             const result = await generateComposeFile({
               projectId,
@@ -9144,8 +9515,8 @@ __export(check_runner_exports, {
   CheckRunner: () => CheckRunner
 });
 import { writeFileSync as writeFileSync4, existsSync as existsSync7, unlinkSync as unlinkSync3 } from "fs";
-import { join as join8 } from "path";
-import { randomUUID as randomUUID3 } from "crypto";
+import { join as join9 } from "path";
+import { randomUUID as randomUUID4 } from "crypto";
 function serializePRInfo(prInfo) {
   return {
     number: prInfo.number,
@@ -9191,6 +9562,9 @@ var init_check_runner = __esm({
        * 5. Return as ReviewSummary
        */
       static async runCheck(sandboxManager, sandboxName, sandboxConfig, checkConfig, prInfo, dependencyResults, timeoutMs, workspaceDefaults, serviceEnvVars) {
+        if (sandboxConfig.transport?.type === "ssh") {
+          throw new Error("SSH sandboxes cannot run a serialized child Visor check");
+        }
         const checkName = checkConfig.name || "unknown";
         const engineerCheck = checkName === "engineer-task";
         return withActiveSpan2(
@@ -9224,8 +9598,8 @@ var init_check_runner = __esm({
             let hostTracePath;
             let traceTailer;
             if (!sandboxConfig.read_only) {
-              const traceFileName = `.visor-trace-${randomUUID3().slice(0, 8)}.ndjson`;
-              hostTracePath = join8(sandboxManager.getRepoPath(), traceFileName);
+              const traceFileName = `.visor-trace-${randomUUID4().slice(0, 8)}.ndjson`;
+              hostTracePath = join9(sandboxManager.getRepoPath(), traceFileName);
               const containerTracePath = `${workdir}/${traceFileName}`;
               try {
                 writeFileSync4(hostTracePath, "", "utf8");
@@ -9418,16 +9792,21 @@ function extractProjectMeta(dependencyResults) {
   }
   return result;
 }
-async function executeWithSandboxRouting(checkId, checkConfig, context2, prInfo, dependencyResults, timeout, hostExecute, projectMeta) {
+async function executeWithSandboxRouting(checkId, checkConfig, context2, prInfo, dependencyResults, timeout, executeProvider, projectMeta) {
   const sandboxManager = context2.sandboxManager;
   const engineerCheck = checkId === "engineer-task";
+  const required = requiredSandboxName(checkId, checkConfig, context2.config);
   if (!sandboxManager) {
-    return hostExecute();
+    if (required) throw new Error(`Check '${checkId}' requires a sandbox manager`);
+    return executeProvider();
   }
   const sandboxName = sandboxManager.resolveSandbox(
-    checkConfig.sandbox || checkConfig.workflowInputs?.sandbox || void 0,
+    required || checkConfig.sandbox || checkConfig.workflowInputs?.sandbox || void 0,
     context2.config.sandbox
   );
+  if (required && sandboxName !== required) {
+    throw new Error(`Check '${checkId}' could not resolve required sandbox '${required}'`);
+  }
   if (!sandboxName) {
     emitImmediateSpan("visor.sandbox.routing.host", {
       "visor.check.id": checkId,
@@ -9440,7 +9819,7 @@ async function executeWithSandboxRouting(checkId, checkConfig, context2, prInfo,
         "visor.sandbox.mode": "host"
       });
     }
-    return hostExecute();
+    return executeProvider();
   }
   emitImmediateSpan("visor.sandbox.routing.selected", {
     "visor.check.id": checkId,
@@ -9458,6 +9837,20 @@ async function executeWithSandboxRouting(checkId, checkConfig, context2, prInfo,
     throw new Error(`Sandbox '${sandboxName}' not found in sandboxes configuration`);
   }
   const projectMetas = projectMeta ? Array.isArray(projectMeta) ? projectMeta : [projectMeta] : extractProjectMeta(dependencyResults);
+  if (sandboxConfig.transport?.type === "ssh") {
+    if (required !== sandboxName) {
+      throw new Error(
+        `Check '${checkId}' must select SSH sandbox '${sandboxName}' in trusted config`
+      );
+    }
+    if (projectMetas.some((meta) => meta.services && Object.keys(meta.services).length > 0)) {
+      throw new Error("SSH sandbox does not support project services");
+    }
+    return remoteSandbox.run(
+      { exec: (options) => sandboxManager.exec(sandboxName, options) },
+      executeProvider
+    );
+  }
   let serviceEnvVars;
   for (const meta of projectMetas) {
     if (!meta.services || Object.keys(meta.services).length === 0) continue;
@@ -9505,6 +9898,8 @@ var init_sandbox_routing = __esm({
   "src/state-machine/dispatch/sandbox-routing.ts"() {
     "use strict";
     init_logger();
+    init_remote_context();
+    init_required_sandbox();
     init_trace_helpers();
   }
 });
@@ -11169,6 +11564,9 @@ async function executeInvocation(item, context2, scope, prInfo, dependencyResult
     if (!stepConfig) {
       throw new Error(`Step '${stepName}' not found in checks: section`);
     }
+    if (stepConfig.require_sandbox || requiredSandboxName(stepName, stepConfig, context2.config)) {
+      throw new Error(`Step '${stepName}' requires a sandbox and cannot run directly in on_init`);
+    }
     logger.info(`[OnInit] Executing step: ${stepName}`);
     const enrichedExecutionContext = {
       ...executionContext,
@@ -11244,6 +11642,7 @@ async function executeWorkflowInvocation(item, context2, scope, prInfo, dependen
 var init_on_init_handlers = __esm({
   "src/state-machine/dispatch/on-init-handlers.ts"() {
     "use strict";
+    init_required_sandbox();
     init_logger();
     init_liquid_extensions();
   }
@@ -14667,6 +15066,9 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
       };
       const sandboxFailure = (() => {
         try {
+          if (requiredSandboxName(checkId, checkConfig, context2.config)) {
+            return "MANAGED_SANDBOX_UNSUPPORTED";
+          }
           const selectedSandbox = context2.sandboxManager?.resolveSandbox(
             checkConfig.sandbox || checkConfig.workflowInputs?.sandbox,
             context2.config.sandbox
@@ -15760,6 +16162,7 @@ var init_level_dispatch = __esm({
   "src/state-machine/states/level-dispatch.ts"() {
     "use strict";
     init_logger();
+    init_required_sandbox();
     init_governed_proof_inspect_check_provider();
     init_instance_plan();
     init_routing();
@@ -16265,8 +16668,8 @@ var init_runner = __esm({
         stats.sort((a, b) => (b.errorMessage ? 1 : 0) - (a.errorMessage ? 1 : 0));
         const results = this.aggregateResultsFromJournal();
         let totalDuration = 0;
-        for (const stat of stats) {
-          totalDuration = Math.max(totalDuration, stat.totalDuration);
+        for (const stat2 of stats) {
+          totalDuration = Math.max(totalDuration, stat2.totalDuration);
         }
         try {
           for (const s of stats) {
@@ -17411,7 +17814,7 @@ var init_state_machine_execution_engine = __esm({
           logger.info("[StateMachine] Using state machine engine");
         }
         if (!config) {
-          const { ConfigManager } = await import("./config-H6DYO4YD.mjs");
+          const { ConfigManager } = await import("./config-U5RANXUI.mjs");
           const configManager = new ConfigManager();
           config = await configManager.getDefaultConfig();
           logger.debug("[StateMachine] Using default configuration (no config provided)");
@@ -17450,7 +17853,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-T545L5YC.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-QP6YVTLL.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17508,7 +17911,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = runContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-SBXKJIRN.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-KYKD5QDE.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -20745,15 +21148,15 @@ var init_mcp_custom_sse_server = __esm({
       }
       static KEEPALIVE_INTERVAL_MS = 3e4;
       // 30 seconds
-      constructor(tools, sessionId, debug = false, workflowContext) {
+      constructor(tools2, sessionId, debug = false, workflowContext) {
         this.sessionId = sessionId;
         this.debug = debug;
         this.eventBus = new EventEmitter();
-        this.tools = tools;
+        this.tools = tools2;
         this.workflowContext = workflowContext;
         const toolsRecord = {};
         const workflowToolNames = [];
-        for (const [name, tool] of tools.entries()) {
+        for (const [name, tool] of tools2.entries()) {
           if (isInlineWorkflowTool(tool) && !isWorkflowTool(tool)) {
             const workflowToolDef = this.convertInlineWorkflowTool(name, tool);
             if (workflowToolDef) {
@@ -20778,7 +21181,7 @@ var init_mcp_custom_sse_server = __esm({
         this.toolExecutor = new CustomToolExecutor(toolsRecord);
         if (this.debug) {
           const workflowToolCount = workflowToolNames.length;
-          const regularToolCount = tools.size - workflowToolCount;
+          const regularToolCount = tools2.size - workflowToolCount;
           logger.debug(
             `[CustomToolsSSEServer:${sessionId}] Initialized with ${regularToolCount} regular tools and ${workflowToolCount} workflow tools`
           );
@@ -21891,7 +22294,7 @@ var init_mcp_custom_sse_server = __esm({
 
 // src/utils/tool-resolver.ts
 function resolveTools(toolItems, globalTools, logPrefix = "[ToolResolver]") {
-  const tools = /* @__PURE__ */ new Map();
+  const tools2 = /* @__PURE__ */ new Map();
   const registry = WorkflowRegistry.getInstance();
   const registeredWorkflows = registry.list().map((w) => w.id);
   if (toolItems.some((item) => typeof item !== "string" && isWorkflowToolReference(item))) {
@@ -21903,14 +22306,14 @@ function resolveTools(toolItems, globalTools, logPrefix = "[ToolResolver]") {
     const workflowTool = resolveWorkflowToolFromItem(item);
     if (workflowTool) {
       logger.debug(`${logPrefix} Loaded workflow '${workflowTool.name}' as tool`);
-      tools.set(workflowTool.name, workflowTool);
+      tools2.set(workflowTool.name, workflowTool);
       continue;
     }
     if (typeof item === "string") {
       if (globalTools && globalTools[item]) {
         const tool = globalTools[item];
         tool.name = tool.name || item;
-        tools.set(item, tool);
+        tools2.set(item, tool);
         continue;
       }
       logger.warn(`${logPrefix} Tool '${item}' not found in global tools or workflow registry`);
@@ -21920,12 +22323,12 @@ function resolveTools(toolItems, globalTools, logPrefix = "[ToolResolver]") {
       );
     }
   }
-  if (tools.size === 0 && toolItems.length > 0 && !globalTools) {
+  if (tools2.size === 0 && toolItems.length > 0 && !globalTools) {
     logger.warn(
       `${logPrefix} Tools specified but no global tools found in configuration and no workflows matched`
     );
   }
-  return tools;
+  return tools2;
 }
 var init_tool_resolver = __esm({
   "src/utils/tool-resolver.ts"() {
@@ -22026,6 +22429,8 @@ var LUNA_READONLY_PROFILE2, LUNA_READONLY_TOOLS2, LUNA_ISOLATED_WRITER_PROFILE2,
 var init_ai_check_provider = __esm({
   "src/providers/ai-check-provider.ts"() {
     "use strict";
+    init_remote_context();
+    init_remote_ai_tools();
     init_check_provider_interface();
     init_response_recovery();
     init_skill_policy();
@@ -22255,8 +22660,8 @@ var init_ai_check_provider = __esm({
           }
           const fs14 = __require("fs").promises;
           try {
-            const stat = await fs14.stat(resolvedPath);
-            return stat.isFile();
+            const stat2 = await fs14.stat(resolvedPath);
+            return stat2.isFile();
           } catch {
             return hasFileExtension && (isRelativePath || isAbsolutePath || hasPathSeparators);
           }
@@ -22637,6 +23042,21 @@ ${preview}`);
         } catch {
         }
         const aiConfig = {};
+        const remote = remoteSandbox.getStore();
+        if (remote && (sessionInfo?.reuseSession || sessionInfo?.parentSessionId || sessionInfo?.governedCodexTransport || config.ai?.enable_scheduler || config.ai?.mcpServers || config.ai?.skill || config.ai?.skills || config.ai?.plugins || config.ai?.codex_execution_profile || [
+          "ai_custom_tools",
+          "ai_mcp_servers",
+          "ai_mcp_servers_js",
+          "ai_custom_tools_js",
+          "ai_allowed_tools_js",
+          "ai_bash_config_js",
+          "ai_extra_allowed_folders_js",
+          "reuse_ai_session",
+          "codex_execution_profile"
+        ].some((k) => config[k])))
+          throw new Error(
+            "SSH AI checks cannot reuse sessions, local tools or dynamic tool configuration"
+          );
         let customToolsServer = null;
         const exactStepName = String(config.checkName || "unknown");
         let exactStepMock;
@@ -23077,8 +23497,10 @@ ${preview}`);
               allowBash: aiConfig.allowBash,
               allowedTools: aiConfig.allowedTools
             });
-            if (skillGrant && decision.allowed !== true) {
-              throw new Error("Skill denied by capability policy");
+            if ((skillGrant || remote) && decision.allowed !== true) {
+              throw new Error(
+                remote ? "SSH AI check denied by capability policy" : "Skill denied by capability policy"
+              );
             }
             if (decision.capabilities) {
               if (decision.capabilities.allowEdit === false) aiConfig.allowEdit = false;
@@ -23094,7 +23516,7 @@ ${preview}`);
               }
             }
           } catch (err) {
-            if (skillGrant) throw err;
+            if (skillGrant || remote) throw err;
             try {
               const { logger: logger2 } = (init_logger(), __toCommonJS(logger_exports));
               logger2.warn(
@@ -23109,6 +23531,7 @@ ${preview}`);
             `codex_execution_profile ${LUNA_READONLY_PROFILE2} requires allowedTools exactly [search,extract,listFiles]`
           );
         }
+        if (remote) validateRemoteAI(aiConfig);
         const customPrompt = config.prompt;
         if (!customPrompt) {
           throw new Error(
@@ -23463,11 +23886,11 @@ ${preview}`);
                     variables: resolvedVariables
                   });
                   try {
-                    const tools = await client.getTools();
+                    const tools2 = await client.getTools();
                     logger.debug(
-                      `[AICheckProvider] UTCP entry '${entry.name}' discovered ${tools.length} tools: ${tools.map((t) => t.name).join(", ")}`
+                      `[AICheckProvider] UTCP entry '${entry.name}' discovered ${tools2.length} tools: ${tools2.map((t) => t.name).join(", ")}`
                     );
-                    for (const tool of tools) {
+                    for (const tool of tools2) {
                       const toolName = tool.name;
                       const toolDesc = tool.description;
                       const toolInputs = tool.inputs || tool.inputSchema;
@@ -24240,11 +24663,11 @@ ${processedPrompt}` : processedPrompt;
             );
             return null;
           }
-          const tools = result.filter((item) => typeof item === "string");
+          const tools2 = result.filter((item) => typeof item === "string");
           logger.debug(
-            `[AICheckProvider] ai_allowed_tools_js evaluated to ${tools.length} tools: ${tools.join(", ")}`
+            `[AICheckProvider] ai_allowed_tools_js evaluated to ${tools2.length} tools: ${tools2.join(", ")}`
           );
-          return tools;
+          return tools2;
         } catch (error) {
           logger.error(
             `[AICheckProvider] Failed to evaluate ai_allowed_tools_js: ${error instanceof Error ? error.message : "Unknown error"}`
@@ -26184,8 +26607,8 @@ var init_claude_code_check_provider = __esm({
             resolvedPath = path11.resolve(process.cwd(), str);
           }
           try {
-            const stat = await fs11.stat(resolvedPath);
-            return stat.isFile();
+            const stat2 = await fs11.stat(resolvedPath);
+            return stat2.isFile();
           } catch {
             return hasFileExtension && (isRelativePath || isAbsolutePath || hasPathSeparators);
           }
@@ -26510,6 +26933,7 @@ var init_command_check_provider = __esm({
     init_liquid_extensions();
     init_logger();
     init_env_resolver();
+    init_remote_context();
     init_command_executor();
     init_author_permissions();
     init_lazy_otel();
@@ -26552,6 +26976,10 @@ var init_command_check_provider = __esm({
             )}`
           );
         } catch {
+        }
+        const remote = remoteSandbox.getStore();
+        if (remote && config.env && Object.keys(config.env).length > 0) {
+          throw new Error("SSH command checks do not support check.env");
         }
         const command = config.exec;
         const transform = config.transform;
@@ -26610,7 +27038,7 @@ var init_command_check_provider = __esm({
           scope: context2?.scope ?? [],
           // Custom arguments from on_init 'with' directive
           args: context2?.args || {},
-          env: this.getSafeEnvironmentVariables()
+          env: remote ? {} : this.getSafeEnvironmentVariables()
         };
         logger.debug(
           `\u{1F527} Debug: Template outputs keys: ${Object.keys(templateContext.outputs || {}).join(", ")}`
@@ -26704,34 +27132,13 @@ var init_command_check_provider = __esm({
           if (command.includes("{{") || command.includes("{%")) {
             renderedCommand = await this.renderCommandTemplate(command, templateContext);
           }
-          logger.debug(`\u{1F527} Debug: Rendered command: ${renderedCommand}`);
-          const scriptEnv = {};
-          for (const [key, value] of Object.entries(process.env)) {
-            if (value !== void 0) {
-              scriptEnv[key] = value;
-            }
-          }
-          if (config.env) {
-            for (const [key, value] of Object.entries(config.env)) {
-              if (value !== void 0 && value !== null) {
-                scriptEnv[key] = String(EnvironmentResolver.resolveValue(value));
-              }
-            }
-          }
           const timeoutMs = config.timeout || 6e4;
-          const safeCommand = renderedCommand;
-          const parentContext = context2?._parentContext;
-          const workingDirectory = parentContext?.workingDirectory;
-          const workspaceEnabled = parentContext?.workspace?.isEnabled?.();
-          const cwd = workspaceEnabled && workingDirectory ? workingDirectory : void 0;
-          if (cwd) {
-            logger.debug(`[command] Using workspace working directory: ${cwd}`);
-          }
-          const execResult = await commandExecutor.execute(safeCommand, {
-            env: scriptEnv,
-            timeout: timeoutMs,
-            cwd
-          });
+          const execResult = remote ? await remote.exec({
+            command: renderedCommand,
+            env: {},
+            timeoutMs,
+            maxBuffer: 1024 * 1024
+          }) : await this.executeLocalCommand(renderedCommand, config, context2, timeoutMs);
           const { stdout, stderr, exitCode } = execResult;
           if (stderr) {
             logger.debug(`Command stderr: ${stderr}`);
@@ -27674,6 +28081,22 @@ ${stderrOutput}` : `Command execution failed: ${errorMessage}`;
           wrapped[k] = this.makeJsonSmart(v);
         }
         return wrapped;
+      }
+      executeLocalCommand(command, config, context2, timeout) {
+        logger.debug(`\u{1F527} Debug: Rendered command: ${command}`);
+        const env = {};
+        for (const [key, value] of Object.entries(process.env)) {
+          if (value !== void 0) env[key] = value;
+        }
+        for (const [key, value] of Object.entries(config.env || {})) {
+          if (value !== void 0 && value !== null) {
+            env[key] = String(EnvironmentResolver.resolveValue(value));
+          }
+        }
+        const parent = context2?._parentContext;
+        const cwd = parent?.workspace?.isEnabled?.() ? parent.workingDirectory : void 0;
+        if (cwd) logger.debug(`[command] Using workspace working directory: ${cwd}`);
+        return commandExecutor.execute(command, { env, timeout, cwd });
       }
       getSafeEnvironmentVariables() {
         const safeVars = {};
@@ -45138,11 +45561,11 @@ var init_mcp_check_provider = __esm({
       /**
        * Set custom tools for this provider
        */
-      setCustomTools(tools) {
+      setCustomTools(tools2) {
         if (!this.customToolExecutor) {
-          this.customToolExecutor = new CustomToolExecutor(tools);
+          this.customToolExecutor = new CustomToolExecutor(tools2);
         } else {
-          this.customToolExecutor.registerTools(tools);
+          this.customToolExecutor.registerTools(tools2);
         }
       }
       /**
@@ -46843,8 +47266,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-KOG4MPY5.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-SBXKJIRN.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-5AE5LLYB.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-KYKD5QDE.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -47375,23 +47798,23 @@ var init_script_check_provider = __esm({
               logger.warn(`[script] MCP server '${serverName}' has no command or url, skipping`);
               continue;
             }
-            let tools = [];
+            let tools2 = [];
             try {
               const listResult = await client.listTools();
-              tools = (listResult?.tools || []).map((t) => ({
+              tools2 = (listResult?.tools || []).map((t) => ({
                 name: t.name,
                 description: t.description,
                 inputSchema: t.inputSchema
               }));
               logger.debug(
-                `[script] MCP '${serverName}': ${tools.length} tools [${tools.map((t) => t.name).join(", ")}]`
+                `[script] MCP '${serverName}': ${tools2.length} tools [${tools2.map((t) => t.name).join(", ")}]`
               );
             } catch (err) {
               logger.warn(
                 `[script] Could not list tools from MCP '${serverName}': ${err instanceof Error ? err.message : String(err)}`
               );
             }
-            entries.push({ client, serverName, tools });
+            entries.push({ client, serverName, tools: tools2 });
           } catch (err) {
             logger.error(
               `[script] Failed to connect MCP '${serverName}': ${err instanceof Error ? err.message : String(err)}`
@@ -49882,11 +50305,11 @@ var init_check_provider_registry = __esm({
       /**
        * Set custom tools that can be used by the MCP provider
        */
-      setCustomTools(tools) {
-        this.customTools = tools;
+      setCustomTools(tools2) {
+        this.customTools = tools2;
         const mcpProvider = this.providers.get("mcp");
         if (mcpProvider) {
-          mcpProvider.setCustomTools(tools);
+          mcpProvider.setCustomTools(tools2);
         }
       }
       /**
@@ -49942,6 +50365,7 @@ var WorkflowExecutor;
 var init_workflow_executor = __esm({
   "src/workflow-executor.ts"() {
     "use strict";
+    init_required_sandbox();
     init_check_provider_registry();
     init_dependency_resolver();
     init_logger();
@@ -49992,6 +50416,11 @@ var init_workflow_executor = __esm({
                 });
                 continue;
               }
+            }
+            if (step.require_sandbox || requiredSandboxName(stepId, step, workflow)) {
+              throw new Error(
+                `Step '${stepId}' requires a sandbox and cannot run in the legacy executor`
+              );
             }
             const stepConfig = await this.prepareStepConfig(
               step,
@@ -50285,12 +50714,12 @@ var init_workflow_executor = __esm({
 
 // src/utils/toolkit-expander.ts
 function expandToolkit(toolkitConfig, overrides) {
-  const tools = toolkitConfig?.tools ?? toolkitConfig;
-  if (!tools || typeof tools !== "object" || Array.isArray(tools)) {
+  const tools2 = toolkitConfig?.tools ?? toolkitConfig;
+  if (!tools2 || typeof tools2 !== "object" || Array.isArray(tools2)) {
     throw new Error("Toolkit config does not contain a valid tools section");
   }
   const expanded = {};
-  for (const [name, def] of Object.entries(tools)) {
+  for (const [name, def] of Object.entries(tools2)) {
     if (def && typeof def === "object" && !Array.isArray(def) && overrides && Object.keys(overrides).length > 0) {
       expanded[name] = { ...def, ...overrides };
     } else {
@@ -50710,8 +51139,8 @@ var init_workflow_check_provider = __esm({
             for (const [k, v] of Object.entries(obj)) {
               const resolved = resolveExpressions(v, depth + 1);
               if (resolved && typeof resolved === "object" && !Array.isArray(resolved) && resolved.__toolkitExpanded) {
-                const { __toolkitExpanded, ...tools } = resolved;
-                Object.assign(result, tools);
+                const { __toolkitExpanded, ...tools2 } = resolved;
+                Object.assign(result, tools2);
               } else {
                 result[k] = resolved;
               }
@@ -51338,4 +51767,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-G2JVGEDU.mjs.map
+//# sourceMappingURL=chunk-VRRW3CEF.mjs.map
