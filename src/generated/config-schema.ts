@@ -1317,7 +1317,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1334,7 +1334,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1417,6 +1417,11 @@ export const configSchema = {
         sandbox: {
           type: 'string',
           description: 'Sandbox name to use for this check (overrides workspace-level default)',
+        },
+        require_sandbox: {
+          type: 'boolean',
+          description:
+            'Require an explicitly configured sandbox for this check and prohibit host fallback.',
         },
         policy: {
           $ref: '#/definitions/StepPolicyOverride',
@@ -2300,7 +2305,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2315,14 +2320,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>':
+    'Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>': {
+    'Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>': {
       type: 'object',
       additionalProperties: false,
     },
@@ -3049,6 +3054,10 @@ export const configSchema = {
           description:
             "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)",
         },
+        transport: {
+          $ref: '#/definitions/SshTransportConfig',
+          description: 'Remote execution is opt-in. SSH is supported only with Bubblewrap.',
+        },
         image: {
           type: 'string',
           description: 'Docker image to use (e.g., "node:20-alpine")',
@@ -3110,6 +3119,56 @@ export const configSchema = {
       },
       additionalProperties: false,
       description: 'Configuration for a single sandbox environment',
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    SshTransportConfig: {
+      type: 'object',
+      properties: {
+        type: {
+          type: 'string',
+          const: 'ssh',
+        },
+        host: {
+          type: 'string',
+          description: 'DNS name or IP address of the remote Linux host.',
+        },
+        user: {
+          type: 'string',
+          description: 'Unprivileged account on the remote host.',
+        },
+        identity_file: {
+          type: 'string',
+          description: 'Absolute path to the client identity on the Visor host.',
+        },
+        known_hosts_file: {
+          type: 'string',
+          description: 'Absolute path to a pinned known_hosts file on the Visor host.',
+        },
+        port: {
+          type: 'number',
+          description: 'SSH server port.',
+          minimum: 1,
+          maximum: 65535,
+          multipleOf: 1,
+        },
+        workspace_root: {
+          type: 'string',
+          description: 'Private parent directory on the remote host for per-run workspaces.',
+        },
+        exclusive: {
+          type: 'boolean',
+          description: 'Refuse overlapping commands sharing this private workspace root.',
+        },
+        source: {
+          type: 'string',
+          description: 'Pre-staged remote source directory to copy into each fresh workspace.',
+        },
+      },
+      required: ['type', 'host', 'user', 'identity_file', 'known_hosts_file'],
+      additionalProperties: false,
+      description: 'Fixed SSH destination selected by the operator, never by workflow inputs.',
       patternProperties: {
         '^x-': {},
       },

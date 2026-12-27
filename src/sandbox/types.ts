@@ -82,12 +82,41 @@ export interface ProjectEnvironment {
   started: boolean;
 }
 
+/** Fixed SSH destination selected by the operator, never by workflow inputs. */
+export interface SshTransportConfig {
+  type: 'ssh';
+  /** DNS name or IP address of the remote Linux host. */
+  host: string;
+  /** Unprivileged account on the remote host. */
+  user: string;
+  /** Absolute path to the client identity on the Visor host. */
+  identity_file: string;
+  /** Absolute path to a pinned known_hosts file on the Visor host. */
+  known_hosts_file: string;
+  /**
+   * SSH server port.
+   * @minimum 1
+   * @maximum 65535
+   * @multipleOf 1
+   */
+  port?: number;
+  /** Private parent directory on the remote host for per-run workspaces. */
+  workspace_root?: string;
+  /** Refuse overlapping commands sharing this private workspace root. */
+  exclusive?: boolean;
+  /** Pre-staged remote source directory to copy into each fresh workspace. */
+  source?: string;
+}
+
 /**
  * Configuration for a single sandbox environment
  */
 export interface SandboxConfig {
   /** Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec) */
   engine?: 'docker' | 'bubblewrap' | 'seatbelt';
+
+  /** Remote execution is opt-in. SSH is supported only with Bubblewrap. */
+  transport?: SshTransportConfig;
 
   // Mode 1: pre-built image (docker only)
   /** Docker image to use (e.g., "node:20-alpine") */
@@ -131,6 +160,8 @@ export interface SandboxConfig {
  * Options for executing a command inside a sandbox
  */
 export interface SandboxExecOptions {
+  /** Optional client-side cancellation for SSH execution */
+  signal?: AbortSignal;
   /** Command to execute */
   command: string;
   /** Environment variables to set */

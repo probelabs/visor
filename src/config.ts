@@ -18,8 +18,10 @@ import {
 import { CliOptions } from './types/cli';
 import { ConfigLoader, ConfigLoaderOptions } from './utils/config-loader';
 import { ConfigMerger } from './utils/config-merger';
+import { requiredSandboxName } from './sandbox/required-sandbox';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
+import { validateSshSandbox } from './sandbox/ssh-config';
 import { validateJsSyntax } from './utils/sandbox';
 import { compileClaimPlan } from './state-machine/graph/claim-plan';
 
@@ -755,6 +757,16 @@ export class ConfigManager {
         // 'on' field is optional - if not specified, check can run on any event
         this.validateCheckConfig(checkName, checkConfig, errors, config, warnings);
 
+        try {
+          requiredSandboxName(checkName, checkConfig, config);
+        } catch (error) {
+          errors.push({
+            field: `checks.${checkName}.require_sandbox`,
+            message: error instanceof Error ? error.message : String(error),
+            value: checkConfig.require_sandbox,
+          });
+        }
+
         // Unknown/typo keys at the check level are produced by Ajv.
 
         // Validate MCP servers at check-level (basic shape only)
@@ -1099,6 +1111,15 @@ export class ConfigManager {
         field: `sandboxes.${name}`,
         message: `Sandbox name '${name}' contains invalid characters. Only letters, numbers, dots, hyphens, underscores allowed.`,
       });
+    }
+
+    if (config.transport !== undefined) {
+      try {
+        validateSshSandbox(config);
+      } catch (err) {
+        errors.push({ field: `sandboxes.${name}.transport`, message: (err as Error).message });
+      }
+      return;
     }
 
     // Validate engine field if present

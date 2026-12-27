@@ -966,6 +966,8 @@ export interface CheckConfig {
   persist_worktree?: boolean;
   /** Sandbox name to use for this check (overrides workspace-level default) */
   sandbox?: string;
+  /** Require an explicitly configured sandbox for this check and prohibit host fallback. */
+  require_sandbox?: boolean;
   /** Per-step policy override (enterprise) */
   policy?: StepPolicyOverride;
 }

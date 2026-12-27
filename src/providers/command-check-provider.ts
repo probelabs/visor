@@ -8,6 +8,7 @@ import { createSecureSandbox, compileAndRun } from '../utils/sandbox';
 import { createExtendedLiquid } from '../liquid-extensions';
 import { logger } from '../logger';
 import { EnvironmentResolver } from '../utils/env-resolver';
+import { remoteSandbox } from '../sandbox/remote-context';
 import { commandExecutor } from '../utils/command-executor';
 import {
   createPermissionHelpers,
@@ -88,6 +89,10 @@ export class CommandCheckProvider extends CheckProvider {
         )}`
       );
     } catch {}
+    const remote = remoteSandbox.getStore();
+    if (remote && config.env && Object.keys(config.env).length > 0) {
+      throw new Error('SSH command checks do not support check.env');
+    }
     const command = config.exec as string;
     const transform = config.transform as string | undefined;
     const transformJs = config.transform_js as string | undefined;
@@ -149,7 +154,7 @@ export class CommandCheckProvider extends CheckProvider {
       scope: context?.scope ?? [],
       // Custom arguments from on_init 'with' directive
       args: context?.args || {},
-      env: this.getSafeEnvironmentVariables(),
+      env: remote ? {} : this.getSafeEnvironmentVariables(),
     };
 
     logger.debug(
@@ -275,47 +280,15 @@ export class CommandCheckProvider extends CheckProvider {
       if (command.includes('{{') || command.includes('{%')) {
         renderedCommand = await this.renderCommandTemplate(command, templateContext);
       }
-      logger.debug(`🔧 Debug: Rendered command: ${renderedCommand}`);
-
-      // Prepare environment variables - convert all to strings
-      const scriptEnv: Record<string, string> = {};
-      for (const [key, value] of Object.entries(process.env)) {
-        if (value !== undefined) {
-          scriptEnv[key] = value;
-        }
-      }
-      if (config.env) {
-        for (const [key, value] of Object.entries(config.env)) {
-          if (value !== undefined && value !== null) {
-            scriptEnv[key] = String(EnvironmentResolver.resolveValue(value));
-          }
-        }
-      }
-
-      // Get timeout from config (in milliseconds) or use default (60 seconds = 60000ms)
       const timeoutMs = (config.timeout as number) || 60000;
-
-      // Commands are executed via child_process.exec() which passes them through
-      // /bin/sh -c, so multiline scripts (e.g. node -e '...') work correctly as-is.
-      // The shell preserves newlines inside quoted arguments.
-      const safeCommand = renderedCommand;
-
-      // Determine working directory - use workspace if enabled, otherwise default
-      const parentContext = (context as any)?._parentContext;
-      const workingDirectory = parentContext?.workingDirectory;
-      const workspaceEnabled = parentContext?.workspace?.isEnabled?.();
-      const cwd = workspaceEnabled && workingDirectory ? workingDirectory : undefined;
-
-      if (cwd) {
-        logger.debug(`[command] Using workspace working directory: ${cwd}`);
-      }
-
-      // Use shared command executor
-      const execResult = await commandExecutor.execute(safeCommand, {
-        env: scriptEnv,
-        timeout: timeoutMs,
-        cwd,
-      });
+      const execResult = remote
+        ? await remote.exec({
+            command: renderedCommand,
+            env: {},
+            timeoutMs,
+            maxBuffer: 1024 * 1024,
+          })
+        : await this.executeLocalCommand(renderedCommand, config, context, timeoutMs);
 
       const { stdout, stderr, exitCode } = execResult;
 
@@ -1430,6 +1403,29 @@ ${bodyWithReturn}
       wrapped[k] = this.makeJsonSmart(v);
     }
     return wrapped;
+  }
+
+  private executeLocalCommand(
+    command: string,
+    config: CheckProviderConfig,
+    context: import('./check-provider.interface').ExecutionContext | undefined,
+    timeout: number
+  ) {
+    logger.debug(`🔧 Debug: Rendered command: ${command}`);
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined) env[key] = value;
+    }
+    for (const [key, value] of Object.entries(config.env || {})) {
+      if (value !== undefined && value !== null) {
+        env[key] = String(EnvironmentResolver.resolveValue(value));
+      }
+    }
+
+    const parent = (context as any)?._parentContext;
+    const cwd = parent?.workspace?.isEnabled?.() ? parent.workingDirectory : undefined;
+    if (cwd) logger.debug(`[command] Using workspace working directory: ${cwd}`);
+    return commandExecutor.execute(command, { env, timeout, cwd });
   }
 
   private getSafeEnvironmentVariables(): Record<string, string> {

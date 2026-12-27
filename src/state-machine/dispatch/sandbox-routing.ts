@@ -1,8 +1,7 @@
 /**
  * Sandbox routing utility for check execution.
  *
- * Decides whether a check should run inside a Docker sandbox (via CheckRunner)
- * or directly on the host (via provider.execute()).
+ * Selects local, sandboxed child or remote provider-tool execution.
  */
 
 import type { EngineContext } from '../../types/engine';
@@ -10,6 +9,8 @@ import type { CheckConfig } from '../../types/config';
 import type { ReviewSummary } from '../../reviewer';
 import type { PRInfo } from '../../pr-analyzer';
 import { logger } from '../../logger';
+import { remoteSandbox } from '../../sandbox/remote-context';
+import { requiredSandboxName } from '../../sandbox/required-sandbox';
 import { emitImmediateSpan } from '../../telemetry/trace-helpers';
 
 /**
@@ -75,14 +76,13 @@ export function extractProjectMeta(dependencyResults: Map<string, ReviewSummary>
 /**
  * Execute a check either in a sandbox container or on the host.
  *
- * When the check is configured with a sandbox (check-level or workspace-level default),
- * and a SandboxManager is available on the engine context, the check is serialized
- * and executed inside the sandbox via CheckRunner.runCheck().
+ * Local engines run a child Visor through CheckRunner. SSH keeps orchestration
+ * here and binds the selected execution capability for the duration of the call.
  *
  * If projectMeta is provided and includes services, those services are started
  * and their endpoints injected as environment variables ({SERVICE}_HOST, {SERVICE}_PORT).
  *
- * Otherwise, falls back to the normal provider.execute() path via the provided callback.
+ * Only optional checks can fall back to the host provider.
  */
 export async function executeWithSandboxRouting(
   checkId: string,
@@ -91,22 +91,27 @@ export async function executeWithSandboxRouting(
   prInfo: PRInfo | any,
   dependencyResults: Map<string, ReviewSummary>,
   timeout: number | undefined,
-  hostExecute: () => Promise<ReviewSummary>,
+  executeProvider: () => Promise<ReviewSummary>,
   projectMeta?: ProjectMeta | ProjectMeta[]
 ): Promise<ReviewSummary> {
   const sandboxManager = context.sandboxManager;
   const engineerCheck = checkId === 'engineer-task';
+  const required = requiredSandboxName(checkId, checkConfig, context.config);
   if (!sandboxManager) {
-    return hostExecute();
+    if (required) throw new Error(`Check '${checkId}' requires a sandbox manager`);
+    return executeProvider();
   }
 
   // Resolve which sandbox this check should use
   // Check step-level sandbox, then workflow input sandbox, then config-level default
   const sandboxName = sandboxManager.resolveSandbox(
-    checkConfig.sandbox || (checkConfig as any).workflowInputs?.sandbox || undefined,
+    required || checkConfig.sandbox || (checkConfig as any).workflowInputs?.sandbox || undefined,
     context.config.sandbox as string | undefined
   );
 
+  if (required && sandboxName !== required) {
+    throw new Error(`Check '${checkId}' could not resolve required sandbox '${required}'`);
+  }
   if (!sandboxName) {
     emitImmediateSpan('visor.sandbox.routing.host', {
       'visor.check.id': checkId,
@@ -119,7 +124,7 @@ export async function executeWithSandboxRouting(
         'visor.sandbox.mode': 'host',
       });
     }
-    return hostExecute();
+    return executeProvider();
   }
   emitImmediateSpan('visor.sandbox.routing.selected', {
     'visor.check.id': checkId,
@@ -145,6 +150,23 @@ export async function executeWithSandboxRouting(
       ? projectMeta
       : [projectMeta]
     : extractProjectMeta(dependencyResults);
+
+  // Keep the provider in Visor. SSH carries only commands and their results,
+  // never the child Visor payload, credentials or unrelated dependency data.
+  if (sandboxConfig.transport?.type === 'ssh') {
+    if (required !== sandboxName) {
+      throw new Error(
+        `Check '${checkId}' must select SSH sandbox '${sandboxName}' in trusted config`
+      );
+    }
+    if (projectMetas.some(meta => meta.services && Object.keys(meta.services).length > 0)) {
+      throw new Error('SSH sandbox does not support project services');
+    }
+    return remoteSandbox.run(
+      { exec: options => sandboxManager.exec(sandboxName, options) },
+      executeProvider
+    );
+  }
 
   // Start project services for all projects that define them, collect env vars
   // Services require Docker networking — warn if sandbox engine is not Docker

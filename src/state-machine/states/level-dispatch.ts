@@ -22,6 +22,7 @@ import type {
   GeneratedDispatchGateDecision,
 } from '../../types/engine';
 import { logger } from '../../logger';
+import { requiredSandboxName } from '../../sandbox/required-sandbox';
 import { realpathSync, statSync } from 'fs';
 import { isAbsolute } from 'path';
 import type { ReviewSummary, ReviewIssue } from '../../reviewer';
@@ -3567,6 +3568,9 @@ async function executeSingleCheck(
 
       const sandboxFailure = ((): ManagedRunAcquisitionFailureCode | undefined => {
         try {
+          if (requiredSandboxName(checkId, checkConfig, context.config)) {
+            return 'MANAGED_SANDBOX_UNSUPPORTED';
+          }
           const selectedSandbox = context.sandboxManager?.resolveSandbox(
             checkConfig.sandbox || (checkConfig as { workflowInputs?: { sandbox?: string } }).workflowInputs?.sandbox,
             context.config.sandbox as string | undefined
