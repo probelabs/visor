@@ -84,6 +84,13 @@ export class SandboxManager {
       throw new Error(`Sandbox '${name}' is not defined`);
     }
 
+    if (config.transport !== undefined) {
+      const { SshSandbox } = require('./ssh-sandbox');
+      const instance = new SshSandbox(name, config);
+      this.instances.set(name, instance);
+      return instance;
+    }
+
     const mode = config.compose ? 'compose' : 'image';
 
     // Bubblewrap engine: ephemeral per-exec, no persistent container

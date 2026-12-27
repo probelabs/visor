@@ -4,6 +4,7 @@
 
 export type {
   SandboxConfig,
+  SshTransportConfig,
   SandboxCacheConfig,
   SandboxResourceConfig,
   SandboxExecOptions,
@@ -23,3 +24,4 @@ export { CheckRunner } from './check-runner';
 export { CacheVolumeManager } from './cache-volume-manager';
 export { BubblewrapSandbox } from './bubblewrap-sandbox';
 export { SeatbeltSandbox } from './seatbelt-sandbox';
+export { SshSandbox } from './ssh-sandbox';

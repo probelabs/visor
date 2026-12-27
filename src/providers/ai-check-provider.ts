@@ -1,3 +1,5 @@
+import { remoteSandbox } from '../sandbox/remote-context';
+import { validateRemoteAI } from '../sandbox/remote-ai-tools';
 import { CheckProvider, CheckProviderConfig } from './check-provider.interface';
 import { PRInfo } from '../pr-analyzer';
 import { responseRecoveryOptions } from '../response-recovery';
@@ -1053,6 +1055,34 @@ export class AICheckProvider extends CheckProvider {
     // Extract AI configuration - only set properties that are explicitly provided.
     // Workspace / allowedFolders will be derived below from the execution context.
     const aiConfig: AIReviewConfig = {};
+    const remote = remoteSandbox.getStore();
+    if (
+      remote &&
+      (sessionInfo?.reuseSession ||
+        sessionInfo?.parentSessionId ||
+        sessionInfo?.governedCodexTransport ||
+        config.ai?.enable_scheduler ||
+        config.ai?.mcpServers ||
+        config.ai?.skill ||
+        config.ai?.skills ||
+        config.ai?.plugins ||
+        config.ai?.codex_execution_profile ||
+        [
+          'ai_custom_tools',
+          'ai_mcp_servers',
+          'ai_mcp_servers_js',
+          'ai_custom_tools_js',
+          'ai_allowed_tools_js',
+          'ai_bash_config_js',
+          'ai_extra_allowed_folders_js',
+          'reuse_ai_session',
+          'codex_execution_profile',
+        ].some(k => (config as any)[k]))
+    )
+      throw new Error(
+        'SSH AI checks cannot reuse sessions, local tools or dynamic tool configuration'
+      );
+
     let customToolsServer: CustomToolsSSEServer | null = null;
     // Native graph tests may provide an exact-step result for this check. Read
     // it once, before resolving an isolated writer dependency, so a fixture can
@@ -1642,8 +1672,12 @@ export class AICheckProvider extends CheckProvider {
           allowBash: aiConfig.allowBash,
           allowedTools: aiConfig.allowedTools,
         });
-        if (skillGrant && decision.allowed !== true) {
-          throw new Error('Skill denied by capability policy');
+        if ((skillGrant || remote) && decision.allowed !== true) {
+          throw new Error(
+            remote
+              ? 'SSH AI check denied by capability policy'
+              : 'Skill denied by capability policy'
+          );
         }
         if (decision.capabilities) {
           if (decision.capabilities.allowEdit === false) aiConfig.allowEdit = false;
@@ -1661,7 +1695,7 @@ export class AICheckProvider extends CheckProvider {
           }
         }
       } catch (err) {
-        if (skillGrant) throw err;
+        if (skillGrant || remote) throw err;
         // Policy evaluation failed — continue without filtering
         try {
           const { logger } = require('../logger');
@@ -1683,6 +1717,8 @@ export class AICheckProvider extends CheckProvider {
         `codex_execution_profile ${LUNA_READONLY_PROFILE} requires allowedTools exactly [search,extract,listFiles]`
       );
     }
+
+    if (remote) validateRemoteAI(aiConfig);
 
     // Get custom prompt from config - REQUIRED, no fallbacks
     const customPrompt = config.prompt;

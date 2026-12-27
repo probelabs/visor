@@ -45,6 +45,54 @@ steps:
     exec: npm run build
 ```
 
+## Run selected steps on a Linux machine over SSH
+
+Add `transport` to a named Bubblewrap sandbox. Select it with the usual `sandbox: linux` on each remote step. The [example](../examples/ssh-sandbox.yaml) creates a file on Linux, reads it from a second step and then runs the last step locally. The SSH host needs no Visor, Probe or model credentials.
+
+```yaml
+sandboxes:
+  linux:
+    engine: bubblewrap
+    network: false
+    transport:
+      type: ssh
+      host: linux.internal.example
+      user: visor
+      identity_file: /run/visor/id_ed25519
+      known_hosts_file: /run/visor/known_hosts
+      source: /srv/approved/project
+steps:
+  build:
+    type: command
+    sandbox: linux
+    exec: go build ./...
+```
+
+1. Use a dedicated non-root Linux account. Install Bash, Bubblewrap, GNU coreutils and flock. Enable unprivileged user namespaces and install the build tools on that host. Keep other users' data and host credentials off this machine. Set resource limits on the account. Bubblewrap shares the host kernel.
+2. On the Visor side install OpenSSH at `/usr/bin/ssh`. Mount an unencrypted identity file readable only by the service account and a known-hosts file verified through a trusted channel. Use fixed absolute paths. The client ignores SSH config, agents and forwards. Set `port` for a nonstandard SSH port and use the matching `[host]:port` known-hosts entry.
+3. Try `visor --config examples/ssh-sandbox.yaml --check report` after replacing its sample connection details. The first two steps should run on Linux. A bad pin, failed connection or unavailable sandbox must fail the remote step. Visor never retries it locally.
+
+Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. Visor copies it once, including untracked files. Exclude secrets. There is no automatic checkout upload, cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
+
+Network access defaults to off for SSH. Enabling it shares the remote host network, including its local services. Command steps forward no inherited environment and reject `env`. Templates and transforms run on the controller. Only use trusted workflows and never interpolate untrusted text directly into shell commands. Do not mount the host Docker socket. A lost connection can leave a scratch directory on the server. Use a host retention policy for abandoned workspaces.
+
+### Let Probe use the remote workspace
+
+The model runs on the controller. For an AI step select the same sandbox and an explicit API provider. Allow just the tools needed. For example, after the `prepare` step in the example use
+
+```yaml
+  explain:
+    type: ai
+    sandbox: linux
+    depends_on: [prepare]
+    ai:
+      provider: openai
+      allowedTools: [remote_read]
+    prompt: Read platform.txt with remote_read and report the OS.
+```
+
+Add `remote_write` and `allowEdit: true` to write files. `remote_shell` also needs `allowBash: true` and allows arbitrary shell commands in the sandbox. These steps cannot reuse a local agent session or add local tools, other MCP servers or delegation. Keep orchestration in the parent. A failed transport invalidates the AI result even if the model tries to report success.
+
 ## Require sandboxed execution for a step
 
 Set `require_sandbox: true` on the step that runs a provider. Pin a literal `sandbox` on that step or in the workspace default, and set `engine` explicitly on the named sandbox. The step selection takes precedence. Workflow inputs cannot redirect a required step.
@@ -395,7 +443,7 @@ No temp files are written and no global git config is modified, so credentials w
 
 ## Environment Variable Filtering
 
-Before commands execute in any sandbox engine, environment variables pass through `filterEnvForSandbox()` from `src/sandbox/env-filter.ts`. This applies glob-based patterns from `env_passthrough` config and a built-in passthrough list (`PATH`, `HOME`, `USER`, `CI`, `NODE_ENV`, `LANG`).
+SSH starts with an empty environment and rejects environment forwarding. For local engines, environment variables pass through `filterEnvForSandbox()` from `src/sandbox/env-filter.ts`. This applies glob-based patterns from `env_passthrough` config and a built-in passthrough list (`PATH`, `HOME`, `USER`, `CI`, `NODE_ENV`, `LANG`).
 
 Only filtered variables are passed into the sandbox:
 - **Bubblewrap**: Via `--setenv KEY VALUE` args

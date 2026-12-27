@@ -3054,6 +3054,10 @@ export const configSchema = {
           description:
             "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)",
         },
+        transport: {
+          $ref: '#/definitions/SshTransportConfig',
+          description: 'Remote execution is opt-in. SSH is supported only with Bubblewrap.',
+        },
         image: {
           type: 'string',
           description: 'Docker image to use (e.g., "node:20-alpine")',
@@ -3115,6 +3119,52 @@ export const configSchema = {
       },
       additionalProperties: false,
       description: 'Configuration for a single sandbox environment',
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    SshTransportConfig: {
+      type: 'object',
+      properties: {
+        type: {
+          type: 'string',
+          const: 'ssh',
+        },
+        host: {
+          type: 'string',
+          description: 'DNS name or IP address of the remote Linux host.',
+        },
+        user: {
+          type: 'string',
+          description: 'Unprivileged account on the remote host.',
+        },
+        identity_file: {
+          type: 'string',
+          description: 'Absolute path to the client identity on the Visor host.',
+        },
+        known_hosts_file: {
+          type: 'string',
+          description: 'Absolute path to a pinned known_hosts file on the Visor host.',
+        },
+        port: {
+          type: 'number',
+          description: 'SSH server port.',
+          minimum: 1,
+          maximum: 65535,
+          multipleOf: 1,
+        },
+        workspace_root: {
+          type: 'string',
+          description: 'Private parent directory on the remote host for per-run workspaces.',
+        },
+        source: {
+          type: 'string',
+          description: 'Pre-staged remote source directory to copy into each fresh workspace.',
+        },
+      },
+      required: ['type', 'host', 'user', 'identity_file', 'known_hosts_file'],
+      additionalProperties: false,
+      description: 'Fixed SSH destination selected by the operator, never by workflow inputs.',
       patternProperties: {
         '^x-': {},
       },

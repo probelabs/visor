@@ -14,6 +14,7 @@
  * - This allows efficient preprocessing without redundant work per item
  */
 
+import { requiredSandboxName } from '../../sandbox/required-sandbox';
 import type { EngineContext } from '../../types/engine';
 import type {
   OnInitToolInvocation,
@@ -148,7 +149,7 @@ async function executeInvocation(
     }
 
     // This path invokes providers directly and cannot honor a sandbox requirement.
-    if (stepConfig.require_sandbox) {
+    if (stepConfig.require_sandbox || requiredSandboxName(stepName, stepConfig, context.config)) {
       throw new Error(`Step '${stepName}' requires a sandbox and cannot run directly in on_init`);
     }
 

@@ -9,6 +9,7 @@ import {
   WorkflowInputMapping,
   WorkflowExecutionOptions,
 } from './types/workflow';
+import { requiredSandboxName } from './sandbox/required-sandbox';
 import { PRInfo } from './pr-analyzer';
 import { ReviewSummary } from './reviewer';
 import { CheckProviderRegistry } from './providers/check-provider-registry';
@@ -124,7 +125,7 @@ export class WorkflowExecutor {
         }
 
         // The legacy executor calls providers directly, outside sandbox routing.
-        if (step.require_sandbox) {
+        if (step.require_sandbox || requiredSandboxName(stepId, step, workflow)) {
           throw new Error(
             `Step '${stepId}' requires a sandbox and cannot run in the legacy executor`
           );

@@ -1,3 +1,5 @@
+import { remoteSandbox } from './sandbox/remote-context';
+import { connectRemoteTools } from './sandbox/remote-ai-tools';
 import { guardSkillTools } from './policy/skill-policy';
 import { recoverReview } from './utils/recover-review';
 import { localSearchTools } from './utils/review-options';
@@ -1412,7 +1414,7 @@ export class AIReviewService {
     } finally {
       // Governed profile agents are deliberately not registered for reuse.
       // Close the exact per-call instance once the call has settled.
-      if (profileSelected) {
+      if (profileSelected || remoteSandbox.getStore()) {
         await cleanupCreatedAgent();
       }
     }
@@ -3060,6 +3062,8 @@ ${'='.repeat(60)}
 
     // Create ProbeAgent instance with proper options
 
+    const remote = remoteSandbox.getStore();
+    let remoteTools: Awaited<ReturnType<typeof connectRemoteTools>> | undefined;
     log('🤖 Creating ProbeAgent for AI review...');
     log(`🆔 Session ID: ${sessionId}`);
     log(`📝 Prompt length: ${prompt.length} characters`);
@@ -3506,6 +3510,7 @@ If you receive a message that the time limit has been reached or your operation 
         }
         Object.assign(options, { skillBundle: this.config.skillBundle, searchDelegate: false });
       }
+      if (remote) remoteTools = await connectRemoteTools(remote, this.config, options);
       const agent = new ProbeAgent(options) as TracedProbeAgent;
       const verifySkillTools =
         this.config.skillBundle && this.config.requireSkillToolSuccess
@@ -3513,12 +3518,15 @@ If you receive a message that the time limit has been reached or your operation 
           : undefined;
       onAgentCreated?.(agent);
 
+      remoteTools?.verifyProvider(agent);
       // Initialize agent to enable CLI fallback detection (claude-code/codex)
       // This must be called before agent.answer() for auto-fallback to work.
       // Newer ProbeAgent versions may not expose initialize(); guard to avoid crash.
       if (typeof (agent as any).initialize === 'function') {
         await (agent as any).initialize();
       }
+
+      remoteTools?.verify(agent);
 
       // Wire agent timeout events to the extender so withTimeout tracks extensions
       this.wireTimeoutEvents(agent, extender);
@@ -3712,6 +3720,7 @@ If you receive a message that the time limit has been reached or your operation 
         extender
       );
 
+      remoteTools?.verify(agent);
       verifySkillTools?.();
 
       try {
@@ -3888,6 +3897,7 @@ ${'='.repeat(60)}
 
       // Register the session for potential reuse by dependent checks
       if (
+        !remote &&
         _checkName &&
         this.config.codexExecutionProfile !== LUNA_READONLY_PROFILE &&
         this.config.codexExecutionProfile !== LUNA_ISOLATED_WRITER_PROFILE
@@ -3932,6 +3942,7 @@ ${'='.repeat(60)}
           process.env[key] = originalEnv[key];
         }
       });
+      await remoteTools?.close();
     }
   }
 
