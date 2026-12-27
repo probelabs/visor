@@ -45,6 +45,28 @@ steps:
     exec: npm run build
 ```
 
+## Require sandboxed execution for a step
+
+Set `require_sandbox: true` on the step that runs a provider. Pin a literal `sandbox` on that step or in the workspace default, and set `engine` explicitly on the named sandbox. The step selection takes precedence. Workflow inputs cannot redirect a required step.
+
+```yaml
+sandboxes:
+  build:
+    engine: bubblewrap
+    network: false
+
+steps:
+  compile:
+    type: command
+    sandbox: build
+    require_sandbox: true
+    exec: go build ./...
+```
+
+A missing manager, unresolved name or unavailable engine fails the check without a host retry. Legacy workflow execution, direct `on_init` step invocations and managed providers without sandbox support reject required steps. Existing checks omit this flag by default and keep their current routing.
+
+The requirement covers the selected provider invocation. Configure each step that needs isolation. Keep workflow definitions, hooks, mounts and environment settings under operator control. The flag alone does not isolate host-side orchestration or change an engine's network and filesystem permissions.
+
 ## Configuration
 
 ### Common Options

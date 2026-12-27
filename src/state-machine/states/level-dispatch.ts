@@ -3567,6 +3567,7 @@ async function executeSingleCheck(
 
       const sandboxFailure = ((): ManagedRunAcquisitionFailureCode | undefined => {
         try {
+          if (checkConfig.require_sandbox) return 'MANAGED_SANDBOX_UNSUPPORTED';
           const selectedSandbox = context.sandboxManager?.resolveSandbox(
             checkConfig.sandbox || (checkConfig as { workflowInputs?: { sandbox?: string } }).workflowInputs?.sandbox,
             context.config.sandbox as string | undefined

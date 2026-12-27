@@ -1765,6 +1765,15 @@ describe('EXP-0123 managed graph-run ownership', () => {
       startCalls: 0,
     },
     {
+      name: 'managed required sandbox without manager',
+      mode: 'valid',
+      failureCode: 'MANAGED_SANDBOX_UNSUPPORTED',
+      configure: config => {
+        (config.subgraphs!['onboard-component'].checks.inspect as any).require_sandbox = true;
+      },
+      startCalls: 0,
+    },
+    {
       name: 'managed sandbox',
       mode: 'valid',
       failureCode: 'MANAGED_SANDBOX_UNSUPPORTED',

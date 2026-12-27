@@ -147,6 +147,11 @@ async function executeInvocation(
       throw new Error(`Step '${stepName}' not found in checks: section`);
     }
 
+    // This path invokes providers directly and cannot honor a sandbox requirement.
+    if (stepConfig.require_sandbox) {
+      throw new Error(`Step '${stepName}' requires a sandbox and cannot run directly in on_init`);
+    }
+
     logger.info(`[OnInit] Executing step: ${stepName}`);
 
     // Inject args into execution context

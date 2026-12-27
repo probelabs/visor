@@ -10,6 +10,7 @@ import type { CheckConfig } from '../../types/config';
 import type { ReviewSummary } from '../../reviewer';
 import type { PRInfo } from '../../pr-analyzer';
 import { logger } from '../../logger';
+import { requiredSandboxName } from '../../sandbox/required-sandbox';
 import { emitImmediateSpan } from '../../telemetry/trace-helpers';
 
 /**
@@ -82,7 +83,7 @@ export function extractProjectMeta(dependencyResults: Map<string, ReviewSummary>
  * If projectMeta is provided and includes services, those services are started
  * and their endpoints injected as environment variables ({SERVICE}_HOST, {SERVICE}_PORT).
  *
- * Otherwise, falls back to the normal provider.execute() path via the provided callback.
+ * Only optional checks can fall back to the host provider.
  */
 export async function executeWithSandboxRouting(
   checkId: string,
@@ -96,17 +97,22 @@ export async function executeWithSandboxRouting(
 ): Promise<ReviewSummary> {
   const sandboxManager = context.sandboxManager;
   const engineerCheck = checkId === 'engineer-task';
+  const required = requiredSandboxName(checkId, checkConfig, context.config);
   if (!sandboxManager) {
+    if (required) throw new Error(`Check '${checkId}' requires a sandbox manager`);
     return hostExecute();
   }
 
   // Resolve which sandbox this check should use
   // Check step-level sandbox, then workflow input sandbox, then config-level default
   const sandboxName = sandboxManager.resolveSandbox(
-    checkConfig.sandbox || (checkConfig as any).workflowInputs?.sandbox || undefined,
+    required || checkConfig.sandbox || (checkConfig as any).workflowInputs?.sandbox || undefined,
     context.config.sandbox as string | undefined
   );
 
+  if (required && sandboxName !== required) {
+    throw new Error(`Check '${checkId}' could not resolve required sandbox '${required}'`);
+  }
   if (!sandboxName) {
     emitImmediateSpan('visor.sandbox.routing.host', {
       'visor.check.id': checkId,

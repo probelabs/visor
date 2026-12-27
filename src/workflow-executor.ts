@@ -123,6 +123,13 @@ export class WorkflowExecutor {
           }
         }
 
+        // The legacy executor calls providers directly, outside sandbox routing.
+        if (step.require_sandbox) {
+          throw new Error(
+            `Step '${stepId}' requires a sandbox and cannot run in the legacy executor`
+          );
+        }
+
         // Prepare step configuration
         const stepConfig = await this.prepareStepConfig(
           step,
