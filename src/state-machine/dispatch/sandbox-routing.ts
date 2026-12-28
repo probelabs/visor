@@ -153,7 +153,7 @@ export async function executeWithSandboxRouting(
 
   // Keep the provider in Visor. SSH carries only commands and their results,
   // never the child Visor payload, credentials or unrelated dependency data.
-  if (sandboxConfig.transport?.type === 'ssh') {
+  if (sandboxConfig.transport !== undefined) {
     if (required !== sandboxName) {
       throw new Error(
         `Check '${checkId}' must select SSH sandbox '${sandboxName}' in trusted config`
@@ -161,6 +161,14 @@ export async function executeWithSandboxRouting(
     }
     if (projectMetas.some(meta => meta.services && Object.keys(meta.services).length > 0)) {
       throw new Error('SSH sandbox does not support project services');
+    }
+    const source = checkConfig.sandbox_checkout;
+    if (source !== undefined) {
+      await sandboxManager.checkouts.transfer(
+        source,
+        dependencyResults.get(source),
+        await sandboxManager.getOrStart(sandboxName)
+      );
     }
     return remoteSandbox.run(
       { exec: options => sandboxManager.exec(sandboxName, options) },

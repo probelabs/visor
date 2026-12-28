@@ -1317,7 +1317,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1334,7 +1334,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1422,6 +1422,11 @@ export const configSchema = {
           type: 'boolean',
           description:
             'Require an explicitly configured sandbox for this check and prohibit host fallback.',
+        },
+        sandbox_checkout: {
+          type: 'string',
+          description:
+            'Import a direct git-checkout dependency into /workspace/<step id> before remote execution.',
         },
         policy: {
           $ref: '#/definitions/StepPolicyOverride',
@@ -2312,7 +2317,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2327,14 +2332,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>':
+    'Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>': {
+    'Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>': {
       type: 'object',
       additionalProperties: false,
     },
@@ -3062,7 +3067,31 @@ export const configSchema = {
             "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)",
         },
         transport: {
-          $ref: '#/definitions/SshTransportConfig',
+          anyOf: [
+            {
+              $ref: '#/definitions/SshTransportConfig',
+            },
+            {
+              type: 'object',
+              properties: {
+                type: {
+                  type: 'string',
+                  const: 'socket',
+                },
+                path: {
+                  type: 'string',
+                },
+                target: {
+                  type: 'string',
+                },
+              },
+              required: ['type', 'path', 'target'],
+              additionalProperties: false,
+              patternProperties: {
+                '^x-': {},
+              },
+            },
+          ],
           description: 'Remote execution is opt-in. SSH is supported only with Bubblewrap.',
         },
         image: {

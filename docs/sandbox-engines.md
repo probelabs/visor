@@ -72,11 +72,73 @@ steps:
 2. On the Visor side install OpenSSH at `/usr/bin/ssh`. Mount an unencrypted identity file readable only by the service account and a known-hosts file verified through a trusted channel. Use fixed absolute paths. The client ignores SSH config, agents and forwards. Set `port` for a nonstandard SSH port and use the matching `[host]:port` known-hosts entry.
 3. Try `visor --config examples/ssh-sandbox.yaml --check report` after replacing its sample connection details. The first two steps should run on Linux. A bad pin, failed connection or unavailable sandbox must fail the remote step. Visor never retries it locally.
 
-Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. Visor copies it once, including untracked files. Exclude secrets. There is no automatic checkout upload, cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
+Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. Visor copies it once, including untracked files. Exclude secrets. Use `sandbox_checkout` below to upload a Git snapshot. There is no automatic cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
 
 Set `transport.exclusive: true` with a private `workspace_root` to run one command at a time across callers. A competing command returns exit status 75. Keep services that must share a lifetime in one command. The lock covers execution only. Each command still runs in a fresh namespace.
 
 Network access defaults to off for SSH. Enabling it shares the remote host network, including its local services. Command steps forward no inherited environment and reject `env`. Templates and transforms run on the controller. Only use trusted workflows and never interpolate untrusted text directly into shell commands. Do not mount the host Docker socket. A lost connection can leave a scratch directory on the server. Use a host retention policy for abandoned workspaces.
+
+### Keep the SSH key in a separate container
+
+Direct SSH is the simplest choice when every process in your runner may use
+the worker account. If the runner has other tools with local shell access,
+put the SSH settings and key in a second container running the same Visor build.
+
+1. Save just the `sandboxes` section of the SSH example above as
+   `/etc/visor/targets.yaml` in that container. Keep `network: false`.
+2. Share a private directory between the two containers. Run both under the
+   same UID and mount the directory read-only in the client.
+3. Start `visor sandbox-server --config /etc/visor/targets.yaml --socket /run/visor/worker.sock`.
+4. In the client's workflow, replace the SSH definition with the following.
+
+```yaml
+sandboxes:
+  linux:
+    engine: bubblewrap
+    network: false
+    transport: {type: socket, path: /run/visor/worker.sock, target: linux}
+```
+
+Any process with socket access can run arbitrary commands inside the configured
+offline sandboxes. Keep the socket away from untrusted clients. The server owns
+the SSH destination, host pin, identity and workspace root. It does not
+authenticate end users or authorize repository selection. Enforce those
+policies before dispatch. The server accepts one workspace at a time.
+A second caller gets a busy error. A disconnect aborts the session and triggers
+cleanup. If cleanup fails, inspect the remote workspace before restarting the
+server. Commands are never replayed automatically.
+
+### Stage a Git checkout for remote commands or AI
+
+Keep the `linux` sandbox above, remove `transport.source` and install GNU tar on the remote host. To build a repository selected by the workflow, use these steps.
+
+```yaml
+steps:
+  source:
+    type: git-checkout
+    repository: example/project
+    ref: main
+  prepare:
+    type: command
+    depends_on: [source]
+    sandbox: linux
+    sandbox_checkout: source
+    exec: cd /workspace/source && go build ./...
+  inspect:
+    type: ai
+    depends_on: [prepare]
+    sandbox: linux
+    ai:
+      provider: openai
+      allowedTools: [remote_read]
+    prompt: Read source/go.mod with remote_read and summarize its requirements.
+```
+
+The controller checks out the repository, verifies HEAD still matches the resolved commit and streams `git archive` to `/workspace/source`. The archive excludes Git metadata, uncommitted changes and untracked files. It honors `export-ignore` and does not populate submodules. Keep secrets out of committed files. Builds run offline, so preinstall or vendor dependencies.
+
+Set `sandbox_checkout` **once**, on the first command or AI step that needs the source. Subsequent steps reuse that named sandbox. The target must be writable, offline and able to import archives. An existing destination fails the import.
+
+Use a literal step ID and a direct `git-checkout` dependency in the same workflow. A path returned by a child workflow, a mock, a custom `working_directory` or a `forEach` checkout cannot supply the snapshot. If the repository comes from a Liquid expression, select an `owner/repo` slug from an operator-approved list. Keep repository and ref selection under trusted workflow control.
 
 ### Stream source with the SDK
 

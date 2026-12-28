@@ -69,7 +69,7 @@ export class CheckRunner {
     workspaceDefaults?: { env_passthrough?: string[] },
     serviceEnvVars?: Record<string, string>
   ): Promise<ReviewSummary> {
-    if (sandboxConfig.transport?.type === 'ssh') {
+    if (sandboxConfig.transport !== undefined) {
       throw new Error('SSH sandboxes cannot run a serialized child Visor check');
     }
     const checkName = (checkConfig as any).name || 'unknown';

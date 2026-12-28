@@ -21,7 +21,7 @@ import { ConfigMerger } from './utils/config-merger';
 import { requiredSandboxName } from './sandbox/required-sandbox';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { validateSshSandbox } from './sandbox/ssh-config';
+import { validateRemoteSandbox } from './sandbox/ssh-config';
 import { validateJsSyntax } from './utils/sandbox';
 import { compileClaimPlan } from './state-machine/graph/claim-plan';
 
@@ -1115,7 +1115,7 @@ export class ConfigManager {
 
     if (config.transport !== undefined) {
       try {
-        validateSshSandbox(config);
+        validateRemoteSandbox(config);
       } catch (err) {
         errors.push({ field: `sandboxes.${name}.transport`, message: (err as Error).message });
       }

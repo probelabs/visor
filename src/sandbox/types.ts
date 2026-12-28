@@ -116,7 +116,7 @@ export interface SandboxConfig {
   engine?: 'docker' | 'bubblewrap' | 'seatbelt';
 
   /** Remote execution is opt-in. SSH is supported only with Bubblewrap. */
-  transport?: SshTransportConfig;
+  transport?: SshTransportConfig | { type: 'socket'; path: string; target: string };
 
   // Mode 1: pre-built image (docker only)
   /** Docker image to use (e.g., "node:20-alpine") */
@@ -194,6 +194,8 @@ export interface SandboxInstance {
   config: SandboxConfig;
   /** Execute a command inside the sandbox */
   exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+  /** Stream a source archive into a new directory in this sandbox. */
+  importArchive?(source: import('node:stream').Readable, directory: string): Promise<void>;
   /** Stop and remove the sandbox container */
   stop(): Promise<void>;
 }

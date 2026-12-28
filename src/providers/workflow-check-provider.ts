@@ -3,6 +3,7 @@
  */
 
 import { CheckProvider, CheckProviderConfig, ExecutionContext } from './check-provider.interface';
+import { SandboxManager } from '../sandbox/sandbox-manager';
 import { requestedSkill } from '../policy/assistant-skills';
 import { PRInfo } from '../pr-analyzer';
 import { ReviewSummary } from '../reviewer';
@@ -817,7 +818,19 @@ export class WorkflowCheckProvider extends CheckProvider {
       };
     }
 
+    // Nested calls use their own runner, outside the root engine's sandbox lifecycle.
+    // Never share a remote workspace or its checkout registry across tool calls.
+    const definitions: WorkflowDefinition['sandboxes'] = workflowConfig.sandboxes;
+    const sandboxManager =
+      definitions && Object.values(definitions).some(def => def.transport)
+        ? new SandboxManager(
+            definitions,
+            parentContext?.workingDirectory || process.cwd(),
+            'unknown'
+          )
+        : undefined;
     const childContext = {
+      sandboxManager,
       mode: 'state-machine' as const,
       config: workflowConfig,
       checks: checksMetadata,
@@ -864,7 +877,9 @@ export class WorkflowCheckProvider extends CheckProvider {
     logger.info(
       `[WorkflowProvider] Executing nested workflow '${workflow.id}' at depth ${currentDepth + 1}`
     );
-    const result = await runner.run();
+    const result = await runner.run().finally(async () => {
+      await sandboxManager?.stopAll();
+    });
 
     // Propagate child journal entries to parent journal with prefixed checkIds
     // so nested step outputs are visible via dotted-path addressing (e.g. "route-intent.classify")
