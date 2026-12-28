@@ -78,6 +78,66 @@ test('Probe MCP tools share a sandbox, forward no parent env, and stop on transp
   }
 });
 test.each([
+  [undefined, 55_000],
+  [1, 1],
+  [1_200_000, 1_200_000],
+  [1_500_000, 1_500_000],
+])('applies %p to SSH and gives the MCP client a bounded margin', async (requested, expected) => {
+  const exec = jest.fn().mockResolvedValue({ stdout: 'ok', stderr: '', exitCode: 0 });
+  const options: ProbeAgentOptions = {};
+  const bridge = await connectRemoteTools(
+    { exec },
+    { ...config, remoteToolTimeoutMs: requested },
+    options
+  );
+  const client = new Client({ name: 'timeout-test', version: '1' });
+  try {
+    const remote = options.mcpConfig.mcpServers.remote;
+    expect(remote.timeout).toBe(expected + 300_000);
+    expect(remote.timeout).toBeLessThanOrEqual(1_800_000);
+    await client.connect(remote.transportInstance);
+    const call = { name: 'shell', arguments: { command: 'test' } };
+    const result = await client.callTool(call, undefined, { timeout: remote.timeout });
+    expect(result.isError).not.toBe(true);
+    expect(exec).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: expected }));
+    await expect(
+      client.callTool({ ...call, arguments: { ...call.arguments, timeoutMs: 20 } })
+    ).rejects.toThrow();
+    expect(exec).toHaveBeenCalledTimes(1);
+  } finally {
+    await client.close();
+    await bridge.close();
+  }
+});
+
+test.each([0, -1, 1.5, 1_500_001, NaN, Infinity, null, '1000'])(
+  'rejects invalid remote tool timeout %p before initialization',
+  async remoteToolTimeoutMs => {
+    const options: ProbeAgentOptions = {};
+    await expect(
+      connectRemoteTools(
+        { exec: jest.fn() },
+        { ...config, remoteToolTimeoutMs } as AIReviewConfig,
+        options
+      )
+    ).rejects.toThrow('remoteToolTimeoutMs');
+    expect(options.mcpConfig).toBeUndefined();
+  }
+);
+
+test('SSH provider checks the configured timeout before calling a model', async () => {
+  const provider = new AICheckProvider();
+  await expect(
+    remoteSandbox.run({ exec: jest.fn() }, () =>
+      provider.execute(
+        {} as any,
+        { type: 'ai', prompt: 'test', ai: { ...config, remoteToolTimeoutMs: 1_500_001 } } as any
+      )
+    )
+  ).rejects.toThrow('remoteToolTimeoutMs');
+});
+
+test.each([
   { allowedTools: ['bash'] },
   { allowedTools: ['*'] },
   { allowedTools: [] },

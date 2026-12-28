@@ -8,6 +8,12 @@ import type { ProbeAgentOptions } from '@probelabs/probe';
 import type { AIReviewConfig } from '../ai-review-service';
 import type { SandboxInstance } from './types';
 
+// Probe uses the per-server timeout for its own timer and the MCP SDK.
+// Reserve time for queueing, lazy SSH setup and returning the command result.
+const defaultToolTimeoutMs = 55_000;
+const transportMarginMs = 300_000;
+const maxToolTimeoutMs = 1_800_000 - transportMarginMs;
+
 const tools = [
   { name: 'read', description: 'Read a remote workspace text file', fields: ['path'] },
   { name: 'write', description: 'Replace a remote workspace text file', fields: ['path', 'text'] },
@@ -19,6 +25,13 @@ const tools = [
 ];
 
 export function validateRemoteAI(config: AIReviewConfig): string[] {
+  const timeout = config.remoteToolTimeoutMs;
+  if (
+    timeout !== undefined &&
+    (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > maxToolTimeoutMs)
+  ) {
+    throw new Error(`remoteToolTimeoutMs must be an integer from 1 to ${maxToolTimeoutMs}`);
+  }
   const allowed = config.allowedTools;
   if (
     !allowed?.length ||
@@ -98,6 +111,7 @@ export async function connectRemoteTools(
   options: ProbeAgentOptions
 ) {
   const allowed = validateRemoteAI(config);
+  const timeoutMs = config.remoteToolTimeoutMs ?? defaultToolTimeoutMs;
   const selected = tools.filter(t => allowed.includes('remote_' + t.name));
   const [client, peer] = InMemoryTransport.createLinkedPair();
   const server = new Server({ name: 'remote', version: '1' }, { capabilities: { tools: {} } });
@@ -124,7 +138,7 @@ export async function connectRemoteTools(
       const result = await sandbox.exec({
         command,
         env: {},
-        timeoutMs: 55_000,
+        timeoutMs,
         maxBuffer: 256 * 1024,
       });
       return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
@@ -149,7 +163,15 @@ export async function connectRemoteTools(
     searchDelegate: false,
     enableSkills: false,
     enableMcp: true,
-    mcpConfig: { mcpServers: { remote: { transport: 'memory', transportInstance: client } } },
+    mcpConfig: {
+      mcpServers: {
+        remote: {
+          transport: 'memory',
+          transportInstance: client,
+          timeout: timeoutMs + transportMarginMs,
+        },
+      },
+    },
   });
   function verifyProvider(agent: unknown) {
     // Check before initialize(), which can otherwise select a local CLI when credentials are absent.
