@@ -1,4 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { SshSandbox } from '../../src/sandbox/ssh-sandbox';
 import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { ProbeAgentOptions } from '@probelabs/probe';
@@ -70,6 +75,55 @@ live(
     await expect(
       target.exec({ command: 'true', env: {}, timeoutMs: 500, maxBuffer: 200 })
     ).rejects.toThrow(/stopped/);
+  },
+  150000
+);
+
+live(
+  'Linux SSH: import source without exposing the host or adjacent checkouts',
+  async () => {
+    const cfg = JSON.parse(readFileSync(path!, 'utf8')) as SandboxConfig;
+    const root = mkdtempSync(join(tmpdir(), 'fixture-'));
+    const tar = () =>
+      Readable.from([
+        execFileSync('tar', ['-cf', '-', '-C', root, 'entry', 'alias'], {
+          env: { PATH: process.env.PATH, COPYFILE_DISABLE: '1' },
+        }),
+      ]);
+    const dir = 'source-' + randomUUID();
+    const snapshot = () => new SshSandbox('snapshot', { ...cfg, network: false, read_only: false });
+    try {
+      const bytes = Buffer.from([0, 0xff, 0x24, 0x27, 0x0a]);
+      writeFileSync(join(root, 'entry'), bytes, { mode: 0o700 });
+      symlinkSync('entry', join(root, 'alias'));
+      const s = snapshot();
+      try {
+        await s.importArchive(tar(), dir);
+        const result = await s.exec({
+          command: `test -x ${dir}/entry && test -L ${dir}/alias && base64 < ${dir}/alias`,
+          env: {},
+          timeoutMs: 5000,
+          maxBuffer: 4096,
+        });
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout.trim()).toBe(bytes.toString('base64'));
+        await expect(s.importArchive(tar(), dir)).rejects.toThrow();
+      } finally {
+        await s.stop();
+      }
+      for (const target of ['../sibling/file', '/etc/passwd']) {
+        rmSync(join(root, 'alias'));
+        symlinkSync(target, join(root, 'alias'));
+        const bad = snapshot();
+        try {
+          await expect(bad.importArchive(tar(), dir)).rejects.toThrow('extraction failed');
+        } finally {
+          await bad.stop();
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   },
   150000
 );

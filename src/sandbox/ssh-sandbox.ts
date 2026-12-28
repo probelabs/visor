@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { boundedArchive, extractArchive } from './ssh-archive';
 import { validateSshSandbox } from './ssh-config';
 import type {
   SandboxConfig,
@@ -10,8 +13,8 @@ import type {
   SshTransportConfig,
 } from './types';
 
-// The outer shell gets a fixed script on stdin, never an interpolated SSH
-// command line. Only the inner /bin/sh in the namespace interprets user code.
+// Quote remote shell arguments. Only the inner shell in the namespace
+// interprets user commands. Archive streams never enter a command line.
 function literal(value: string): string {
   if (value.includes('\0')) throw new Error('NUL in sandbox argument');
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -43,9 +46,11 @@ export class SshSandbox implements SandboxInstance {
     script: string,
     timeout: number,
     maxBuffer: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    archive?: Readable
   ): Promise<SandboxExecResult> {
     const t = this.target;
+    const body = preamble + '\n' + script + '\n';
     const args = [
       '-T',
       '-F',
@@ -84,10 +89,13 @@ export class SshSandbox implements SandboxInstance {
       t.user,
       '--',
       t.host,
-      'exec /bin/bash --noprofile --norc -s',
+      archive
+        ? 'exec /bin/bash --noprofile --norc -c ' + literal(body)
+        : 'exec /bin/bash --noprofile --norc -s',
     ];
     signal?.throwIfAborted();
-    return new Promise((resolve, reject) => {
+    let upload: Promise<void> | undefined;
+    const result = new Promise<SandboxExecResult>((resolve, reject) => {
       const child = execFile(
         '/usr/bin/ssh',
         args,
@@ -115,10 +123,18 @@ export class SshSandbox implements SandboxInstance {
           }
         }
       );
-      // Early authentication or network failures can close the pipe before
-      // the write completes. execFile still reports the authoritative exit.
-      child.stdin?.on('error', () => {}).end(preamble + '\n' + script + '\n');
+      if (archive) {
+        upload = pipeline(archive, boundedArchive(), child.stdin!);
+      } else {
+        // Early failures can close the pipe. execFile reports the authoritative exit.
+        child.stdin?.on('error', () => {}).end(body);
+      }
     });
+    if (!upload) return result;
+    const [sent, remote] = await Promise.allSettled([upload, result]);
+    if (remote.status === 'rejected') throw remote.reason;
+    if (sent.status === 'rejected') throw sent.reason;
+    return remote.value;
   }
 
   private async prepare(): Promise<void> {
@@ -159,6 +175,68 @@ trap - ERR`,
     if (setup.exitCode !== 0 || setup.stdout) throw new Error('SSH sandbox setup failed');
   }
 
+  private setupNamespace(lock: 's' | 'x', mounts: string): string {
+    return `cd ${this.dir}
+exec 9<.
+flock -${lock} 9
+${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ''}
+test "$(pwd -P)" = ${this.dir}
+args=(--unshare-all --new-session --die-with-parent --clearenv
+      --ro-bind /usr /usr --dev /dev --tmpfs /tmp
+      ${mounts}
+      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
+for d in /bin /lib /lib64; do
+  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
+done`;
+  }
+
+  /** Import one uncompressed source snapshot before running workspace commands. */
+  async importArchive(source: Readable, directory: string): Promise<void> {
+    // A producer can fail while SSH is still preparing the workspace. Pipeline
+    // observes the stored stream error when it attaches.
+    const earlyError = () => {};
+    source.on('error', earlyError);
+    try {
+      if (this.stopped) throw new Error('SSH sandbox has stopped');
+      if (this.config.read_only || this.config.network)
+        throw new Error('SSH archive requires a writable offline sandbox');
+      if (typeof directory !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(directory))
+        throw new Error('Invalid SSH archive directory');
+      await (this.ready ??= this.prepare());
+      if (this.stopped) throw new Error('SSH sandbox has stopped');
+      const dest = '/workspace/' + directory;
+      const mounts = `--bind "$PWD/import" ${dest} --chdir ${dest}`;
+      const run = this.connect(
+        `${this.setupNamespace('x', mounts)}
+test ! -e workspace/${directory} && test ! -L workspace/${directory} || exit 1
+mkdir -m 700 -- import
+trap 'rm -rf --one-file-system -- import' EXIT
+timeout -k 2 300 bwrap "\${args[@]}" -- /bin/bash --noprofile --norc -c ${literal(extractArchive)}
+mv -T -- import workspace/${directory}`,
+        315000,
+        65536,
+        undefined,
+        source
+      );
+      this.pending.add(run);
+      try {
+        const result = await run;
+        if (result.exitCode !== 0 || result.stdout)
+          throw new Error('SSH archive extraction failed');
+      } finally {
+        this.pending.delete(run);
+      }
+    } catch (error) {
+      source.destroy();
+      // A failed producer may have already sent a valid prefix. Discard the
+      // entire job before returning, even if remote tar accepted that prefix.
+      await this.stop();
+      throw error;
+    } finally {
+      source.off('error', earlyError);
+    }
+  }
+
   async exec(options: SandboxExecOptions): Promise<SandboxExecResult> {
     if (this.stopped) throw new Error('SSH sandbox has stopped');
     if (Object.keys(options.env).length)
@@ -171,21 +249,12 @@ trap - ERR`,
     signal?.throwIfAborted();
     await (this.ready ??= this.prepare());
     if (this.stopped) throw new Error('SSH sandbox has stopped');
-    const run = this.connect(
-      `cd ${this.dir}
-exec 9<.
-flock -s 9
-${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ''}
-test "$(pwd -P)" = ${this.dir}
-args=(--unshare-all --new-session --die-with-parent --clearenv
-      --ro-bind /usr /usr --dev /dev --proc /proc --tmpfs /tmp
+    const mounts = `--proc /proc
       --bind "$PWD/home" /home/visor
       ${this.config.read_only ? '--ro-bind' : '--bind'} "$PWD/workspace" /workspace
-      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp
-      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
-for d in /bin /lib /lib64; do
-  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
-done
+      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp`;
+    const run = this.connect(
+      `${this.setupNamespace('s', mounts)}
 ${
   this.config.network === true
     ? `args+=(--share-net)
