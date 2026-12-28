@@ -1,5 +1,5 @@
 import type { CheckConfig, VisorConfig } from '../types/config';
-import { validateSshSandbox } from './ssh-config';
+import { validateRemoteSandbox } from './ssh-config';
 
 /**
  * Resolve the operator's mandatory route at both config load and dispatch.
@@ -20,7 +20,7 @@ export function requiredSandboxName(
   // The operator chooses the destination. A remote route cannot be redirected
   // by workflow inputs, or downgraded to host execution if SSH is unavailable.
   if (selected && selected.transport !== undefined) {
-    validateSshSandbox(selected);
+    validateRemoteSandbox(selected);
     if (check.type && !['command', 'ai'].includes(check.type)) {
       throw new Error(`Check '${checkId}': SSH sandbox supports only command and ai steps`);
     }

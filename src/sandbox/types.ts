@@ -116,7 +116,7 @@ export interface SandboxConfig {
   engine?: 'docker' | 'bubblewrap' | 'seatbelt';
 
   /** Remote execution is opt-in. SSH is supported only with Bubblewrap. */
-  transport?: SshTransportConfig;
+  transport?: SshTransportConfig | { type: 'socket'; path: string; target: string };
 
   // Mode 1: pre-built image (docker only)
   /** Docker image to use (e.g., "node:20-alpine") */

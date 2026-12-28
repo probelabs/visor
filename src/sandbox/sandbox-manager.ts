@@ -85,8 +85,11 @@ export class SandboxManager {
     }
 
     if (config.transport !== undefined) {
-      const { SshSandbox } = require('./ssh-sandbox');
-      const instance = new SshSandbox(name, config);
+      const Remote =
+        config.transport.type === 'socket'
+          ? require('./socket-sandbox').SocketSandbox
+          : require('./ssh-sandbox').SshSandbox;
+      const instance = new Remote(name, config);
       this.instances.set(name, instance);
       return instance;
     }

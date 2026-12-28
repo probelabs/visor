@@ -91,3 +91,21 @@ export function validateSshSandbox(
     throw new Error('SSH source and workspace_root must be separate directories');
   }
 }
+
+/** A local socket selects only an operator-defined target. It cannot override SSH options. */
+export function validateRemoteSandbox(config: SandboxConfig): void {
+  const t = config.transport;
+  if (t?.type !== 'socket') return validateSshSandbox(config);
+  if (
+    config.engine !== 'bubblewrap' ||
+    config.network !== false ||
+    Object.keys(config).some(k => !['engine', 'network', 'transport'].includes(k)) ||
+    Object.keys(t).some(k => !['type', 'path', 'target'].includes(k)) ||
+    typeof t.target !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(t.target)
+  ) {
+    throw new Error('Socket transport needs an offline Bubblewrap sandbox and a fixed target');
+  }
+  fixedPath('path', t.path);
+  if (Buffer.byteLength(t.path) > 100) throw new Error('Sandbox socket path is too long');
+}

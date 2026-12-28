@@ -153,7 +153,7 @@ export async function executeWithSandboxRouting(
 
   // Keep the provider in Visor. SSH carries only commands and their results,
   // never the child Visor payload, credentials or unrelated dependency data.
-  if (sandboxConfig.transport?.type === 'ssh') {
+  if (sandboxConfig.transport !== undefined) {
     if (required !== sandboxName) {
       throw new Error(
         `Check '${checkId}' must select SSH sandbox '${sandboxName}' in trusted config`

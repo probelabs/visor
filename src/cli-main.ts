@@ -1550,6 +1550,34 @@ export async function main(): Promise<void> {
       await handleValidateCommand(filteredArgv, configManager);
       return;
     }
+    if (filteredArgv[2] === 'sandbox-server') {
+      const args = filteredArgv.slice(3);
+      const getArg = (flag: string) =>
+        args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+      const socket = getArg('--socket');
+      const configPath = getArg('--config');
+      if (args.includes('--help') || !socket || !configPath) {
+        console.log('Usage: visor sandbox-server --config <trusted.yaml> --socket <absolute path>');
+        if (!args.includes('--help')) process.exitCode = 1;
+        return;
+      }
+      // Only load literal operator definitions. Never resolve plugins, templates or workflow input.
+      const doc = yaml.load(fs.readFileSync(configPath, 'utf8')) as VisorConfig;
+      if (!doc?.sandboxes || !Object.keys(doc.sandboxes).length)
+        throw Error('No sandbox targets configured');
+      const { serveSandboxes } = await import('./sandbox/socket-sandbox');
+      const server = await serveSandboxes(socket, doc.sandboxes);
+      await new Promise<void>((resolve, reject) => {
+        const stop = () => {
+          process.off('SIGTERM', stop);
+          process.off('SIGINT', stop);
+          server.close().then(resolve, reject);
+        };
+        process.once('SIGTERM', stop);
+        process.once('SIGINT', stop);
+      });
+      return;
+    }
     // Check for mcp-server subcommand
     if (filteredArgv.length > 2 && filteredArgv[2] === 'mcp-server') {
       // Parse MCP server specific arguments
