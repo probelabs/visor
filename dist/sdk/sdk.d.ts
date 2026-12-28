@@ -1,5 +1,6 @@
-import * as _octokit_rest from '@octokit/rest';
+import * as node_stream from 'node:stream';
 import { Readable } from 'node:stream';
+import * as _octokit_rest from '@octokit/rest';
 import { ProbeAgentOptions } from '@probelabs/probe';
 
 interface PRDiff {
@@ -230,10 +231,6 @@ interface StepPolicyOverride {
 }
 
 /**
- * Types for sandbox execution environments (Docker and Bubblewrap)
- */
-
-/**
  * Cache configuration for sandbox volumes
  */
 interface SandboxCacheConfig {
@@ -300,7 +297,11 @@ interface SandboxConfig {
     /** Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec) */
     engine?: 'docker' | 'bubblewrap' | 'seatbelt';
     /** Remote execution is opt-in. SSH is supported only with Bubblewrap. */
-    transport?: SshTransportConfig;
+    transport?: SshTransportConfig | {
+        type: 'socket';
+        path: string;
+        target: string;
+    };
     /** Docker image to use (e.g., "node:20-alpine") */
     image?: string;
     /** Path to Dockerfile (relative to config file or absolute) */
@@ -364,6 +365,8 @@ interface SandboxInstance {
     config: SandboxConfig;
     /** Execute a command inside the sandbox */
     exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+    /** Stream a source archive into a new directory in this sandbox. */
+    importArchive?(source: node_stream.Readable, directory: string): Promise<void>;
     /** Stop and remove the sandbox container */
     stop(): Promise<void>;
 }
@@ -1339,6 +1342,8 @@ interface CheckConfig {
     sandbox?: string;
     /** Require an explicitly configured sandbox for this check and prohibit host fallback. */
     require_sandbox?: boolean;
+    /** Import a direct git-checkout dependency into /workspace/<step id> before remote execution. */
+    sandbox_checkout?: string;
     /** Per-step policy override (enterprise) */
     policy?: StepPolicyOverride;
 }

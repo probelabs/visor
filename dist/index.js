@@ -337027,6 +337027,34 @@ async function main() {
             await handleValidateCommand(filteredArgv, configManager);
             return;
         }
+        if (filteredArgv[2] === 'sandbox-server') {
+            const args = filteredArgv.slice(3);
+            const getArg = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+            const socket = getArg('--socket');
+            const configPath = getArg('--config');
+            if (args.includes('--help') || !socket || !configPath) {
+                console.log('Usage: visor sandbox-server --config <trusted.yaml> --socket <absolute path>');
+                if (!args.includes('--help'))
+                    process.exitCode = 1;
+                return;
+            }
+            // Only load literal operator definitions. Never resolve plugins, templates or workflow input.
+            const doc = yaml.load(fs.readFileSync(configPath, 'utf8'));
+            if (!doc?.sandboxes || !Object.keys(doc.sandboxes).length)
+                throw Error('No sandbox targets configured');
+            const { serveSandboxes } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(36942)));
+            const server = await serveSandboxes(socket, doc.sandboxes);
+            await new Promise((resolve, reject) => {
+                const stop = () => {
+                    process.off('SIGTERM', stop);
+                    process.off('SIGINT', stop);
+                    server.close().then(resolve, reject);
+                };
+                process.once('SIGTERM', stop);
+                process.once('SIGINT', stop);
+            });
+            return;
+        }
         // Check for mcp-server subcommand
         if (filteredArgv.length > 2 && filteredArgv[2] === 'mcp-server') {
             // Parse MCP server specific arguments
@@ -340196,7 +340224,7 @@ class ConfigManager {
         }
         if (config.transport !== undefined) {
             try {
-                (0, ssh_config_1.validateSshSandbox)(config);
+                (0, ssh_config_1.validateRemoteSandbox)(config);
             }
             catch (err) {
                 errors.push({ field: `sandboxes.${name}.transport`, message: err.message });
@@ -348657,7 +348685,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -348673,7 +348701,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -348759,6 +348787,10 @@ exports.configSchema = {
                 require_sandbox: {
                     type: 'boolean',
                     description: 'Require an explicitly configured sandbox for this check and prohibit host fallback.',
+                },
+                sandbox_checkout: {
+                    type: 'string',
+                    description: 'Import a direct git-checkout dependency into /workspace/<step id> before remote execution.',
                 },
                 policy: {
                     $ref: '#/definitions/StepPolicyOverride',
@@ -349626,7 +349658,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -349641,13 +349673,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>': {
+        'Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>': {
+        'Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -350365,7 +350397,31 @@ exports.configSchema = {
                     description: "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)",
                 },
                 transport: {
-                    $ref: '#/definitions/SshTransportConfig',
+                    anyOf: [
+                        {
+                            $ref: '#/definitions/SshTransportConfig',
+                        },
+                        {
+                            type: 'object',
+                            properties: {
+                                type: {
+                                    type: 'string',
+                                    const: 'socket',
+                                },
+                                path: {
+                                    type: 'string',
+                                },
+                                target: {
+                                    type: 'string',
+                                },
+                            },
+                            required: ['type', 'path', 'target'],
+                            additionalProperties: false,
+                            patternProperties: {
+                                '^x-': {},
+                            },
+                        },
+                    ],
                     description: 'Remote execution is opt-in. SSH is supported only with Bubblewrap.',
                 },
                 image: {
@@ -367989,6 +368045,17 @@ class GitCheckoutProvider extends check_provider_interface_1.CheckProvider {
             else {
                 logger_1.logger.debug(`[GitCheckout] Workspace not enabled, skipping addProject`);
             }
+            const manager = context
+                ?._parentContext?.sandboxManager;
+            // Template values may select a repository slug, never a controller path or URL.
+            const trustedSource = checkoutConfig.repository === resolvedRepository ||
+                /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(resolvedRepository);
+            if (manager?.checkouts &&
+                checkoutConfig.checkName &&
+                !checkoutConfig.working_directory &&
+                trustedSource) {
+                manager.checkouts.record(checkoutConfig.checkName, worktree);
+            }
             logger_1.logger.info(`Successfully checked out ${resolvedRepository}@${resolvedRef} to ${worktree.path}`);
             return {
                 issues,
@@ -379220,6 +379287,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.WorkflowCheckProvider = void 0;
 const check_provider_interface_1 = __nccwpck_require__(95445);
+const sandbox_manager_1 = __nccwpck_require__(60728);
 const assistant_skills_1 = __nccwpck_require__(5911);
 const workflow_registry_1 = __nccwpck_require__(21546);
 const workflow_executor_1 = __nccwpck_require__(51600);
@@ -379909,7 +379977,14 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
                 },
             };
         }
+        // Nested calls use their own runner, outside the root engine's sandbox lifecycle.
+        // Never share a remote workspace or its checkout registry across tool calls.
+        const definitions = workflowConfig.sandboxes;
+        const sandboxManager = definitions && Object.values(definitions).some(def => def.transport)
+            ? new sandbox_manager_1.SandboxManager(definitions, parentContext?.workingDirectory || process.cwd(), 'unknown')
+            : undefined;
         const childContext = {
+            sandboxManager,
             mode: 'state-machine',
             config: workflowConfig,
             checks: checksMetadata,
@@ -379949,7 +380024,9 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
         childState.parentScope = parentState?.parentScope;
         // Execute the child workflow
         logger_1.logger.info(`[WorkflowProvider] Executing nested workflow '${workflow.id}' at depth ${currentDepth + 1}`);
-        const result = await runner.run();
+        const result = await runner.run().finally(async () => {
+            await sandboxManager?.stopAll();
+        });
         // Propagate child journal entries to parent journal with prefixed checkIds
         // so nested step outputs are visible via dotted-path addressing (e.g. "route-intent.classify")
         if (parentContext?.journal && parentContext?.sessionId) {
@@ -383064,7 +383141,7 @@ class CheckRunner {
      * 5. Return as ReviewSummary
      */
     static async runCheck(sandboxManager, sandboxName, sandboxConfig, checkConfig, prInfo, dependencyResults, timeoutMs, workspaceDefaults, serviceEnvVars) {
-        if (sandboxConfig.transport?.type === 'ssh') {
+        if (sandboxConfig.transport !== undefined) {
             throw new Error('SSH sandboxes cannot run a serialized child Visor check');
         }
         const checkName = checkConfig.name || 'unknown';
@@ -383281,6 +383358,93 @@ class CheckRunner {
     }
 }
 exports.CheckRunner = CheckRunner;
+
+
+/***/ }),
+
+/***/ 60785:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SandboxCheckouts = void 0;
+const node_child_process_1 = __nccwpck_require__(31421);
+const node_events_1 = __nccwpck_require__(78474);
+const promises_1 = __nccwpck_require__(51455);
+const node_path_1 = __nccwpck_require__(76760);
+const node_util_1 = __nccwpck_require__(57975);
+const git = (0, node_util_1.promisify)(node_child_process_1.execFile);
+const gitEnv = () => ({
+    PATH: process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_NO_REPLACE_OBJECTS: '1',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_TERMINAL_PROMPT: '0',
+});
+// Only the real git-checkout provider registers a source. Never open a path
+// from workflow output, which can be transformed, mocked or replayed.
+class SandboxCheckouts {
+    sources = new Map();
+    record(id, worktree) {
+        this.sources.set(id, { ...worktree, metadata: { ...worktree.metadata } });
+    }
+    async transfer(id, dependency, target) {
+        const tree = this.sources.get(id);
+        const output = dependency?.output;
+        if (!tree ||
+            dependency?.issues?.length ||
+            output?.success !== true ||
+            output.is_worktree !== true ||
+            output.skipped ||
+            output.error ||
+            output.path !== tree.path ||
+            output.worktree_id !== tree.id ||
+            output.commit !== tree.commit ||
+            output.repository !== tree.metadata.repository ||
+            !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree.commit))
+            throw new Error(`Missing or mismatched git-checkout evidence for '${id}'`);
+        if (typeof target.importArchive !== 'function')
+            throw new Error('Sandbox does not support checkout imports');
+        const [root, bare] = await Promise.all([
+            (0, promises_1.realpath)(tree.path),
+            (0, promises_1.realpath)(tree.metadata.bare_repo_path),
+        ]);
+        const { stdout } = await git('git', ['-C', root, 'rev-parse', '--show-toplevel', '--git-common-dir', 'HEAD'], {
+            env: gitEnv(),
+            timeout: 10000,
+        });
+        const [top, common, head] = stdout.trimEnd().split('\n');
+        if (!top ||
+            !common ||
+            head !== tree.commit ||
+            (await (0, promises_1.realpath)(top)) !== root ||
+            (await (0, promises_1.realpath)((0, node_path_1.resolve)(root, common))) !== bare) {
+            throw new Error(`Checkout '${id}' moved or changed before transfer`);
+        }
+        // Use the object database, not the working tree. No uncommitted files,
+        // checkout metadata or controller environment cross the transport.
+        const producer = (0, node_child_process_1.spawn)('git', ['--git-dir', bare, 'archive', '--format=tar', tree.commit], {
+            stdio: ['ignore', 'pipe', 'ignore'],
+            env: gitEnv(),
+            timeout: 450000,
+        });
+        try {
+            const [[code]] = await Promise.all([
+                (0, node_events_1.once)(producer, 'close'),
+                target.importArchive(producer.stdout, id),
+            ]);
+            if (code !== 0)
+                throw new Error(`Could not archive checkout '${id}'`);
+        }
+        finally {
+            if (producer.exitCode === null && producer.signalCode === null)
+                producer.kill();
+        }
+    }
+}
+exports.SandboxCheckouts = SandboxCheckouts;
 
 
 /***/ }),
@@ -384055,10 +384219,27 @@ function requiredSandboxName(checkId, check, config) {
     const definitions = config.sandboxes;
     const name = check.sandbox || config.sandbox;
     const selected = name && definitions?.[name];
+    const source = check.sandbox_checkout;
+    if (source !== undefined) {
+        if (!selected || !selected.transport || selected.network || selected.read_only) {
+            throw new Error(`Check '${checkId}': sandbox_checkout requires a writable offline remote sandbox`);
+        }
+        const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+        const steps = config.checks || config.steps;
+        if (typeof source !== 'string' ||
+            !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(source) ||
+            !deps.includes(source) ||
+            source === checkId ||
+            steps?.[source]?.type !== 'git-checkout' ||
+            steps[source].working_directory ||
+            steps[source].forEach) {
+            throw new Error(`Check '${checkId}': sandbox_checkout requires a literal, direct managed git-checkout dependency`);
+        }
+    }
     // The operator chooses the destination. A remote route cannot be redirected
     // by workflow inputs, or downgraded to host execution if SSH is unavailable.
     if (selected && selected.transport !== undefined) {
-        (0, ssh_config_1.validateSshSandbox)(selected);
+        (0, ssh_config_1.validateRemoteSandbox)(selected);
         if (check.type && !['command', 'ai'].includes(check.type)) {
             throw new Error(`Check '${checkId}': SSH sandbox supports only command and ai steps`);
         }
@@ -384109,11 +384290,13 @@ const path_1 = __nccwpck_require__(16928);
 const fs_1 = __nccwpck_require__(79896);
 const docker_image_sandbox_1 = __nccwpck_require__(89871);
 const docker_compose_sandbox_1 = __nccwpck_require__(25570);
+const checkout_1 = __nccwpck_require__(60785);
 const cache_volume_manager_1 = __nccwpck_require__(64952);
 const compose_generator_1 = __nccwpck_require__(11453);
 const logger_1 = __nccwpck_require__(62465);
 const sandbox_telemetry_1 = __nccwpck_require__(25496);
 class SandboxManager {
+    checkouts = new checkout_1.SandboxCheckouts();
     sandboxDefs;
     repoPath;
     gitBranch;
@@ -384167,8 +384350,10 @@ class SandboxManager {
             throw new Error(`Sandbox '${name}' is not defined`);
         }
         if (config.transport !== undefined) {
-            const { SshSandbox } = __nccwpck_require__(86633);
-            const instance = new SshSandbox(name, config);
+            const Remote = config.transport.type === 'socket'
+                ? (__nccwpck_require__(36942).SocketSandbox)
+                : (__nccwpck_require__(86633).SshSandbox);
+            const instance = new Remote(name, config);
             this.instances.set(name, instance);
             return instance;
         }
@@ -384350,6 +384535,8 @@ class SandboxManager {
                     logger_1.logger.info(`Stopped sandbox '${name}'`);
                 }
                 catch (err) {
+                    if (this.sandboxDefs[name]?.transport)
+                        throw err;
                     logger_1.logger.warn(`Failed to stop sandbox '${name}': ${err}`);
                 }
                 // Run cache eviction
@@ -384363,8 +384550,10 @@ class SandboxManager {
                     }
                 }
             });
-            await Promise.allSettled(stopPromises);
+            const results = await Promise.allSettled(stopPromises);
             this.instances.clear();
+            if (results.some(r => r.status === 'rejected'))
+                throw Error('Remote cleanup unconfirmed');
         });
     }
 }
@@ -384610,6 +384799,261 @@ exports.SeatbeltSandbox = SeatbeltSandbox;
 
 /***/ }),
 
+/***/ 36942:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SocketSandbox = void 0;
+exports.serveSandboxes = serveSandboxes;
+const node_events_1 = __nccwpck_require__(78474);
+const promises_1 = __nccwpck_require__(51455);
+const node_http_1 = __nccwpck_require__(37067);
+const promises_2 = __nccwpck_require__(46466);
+const ssh_archive_1 = __nccwpck_require__(47704);
+const ssh_config_1 = __nccwpck_require__(57762);
+const ssh_sandbox_1 = __nccwpck_require__(86633);
+const maxTimeout = 25 * 60_000;
+const maxOutput = 1024 * 1024;
+const maxCommand = 64 * 1024;
+const directoryName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+async function json(body, limit) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of body) {
+        size += chunk.length;
+        if (size > limit)
+            throw Error('Oversized sandbox message');
+        chunks.push(chunk);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString());
+}
+// A dedicated keep-alive connection owns the workspace. Only /open creates one.
+// A dropped connection must fail the job rather than replay a possibly completed command.
+class SocketSandbox {
+    name;
+    config;
+    agent = new node_http_1.Agent({ keepAlive: true, maxSockets: 1 });
+    path;
+    target;
+    pending = Promise.resolve();
+    opened = false;
+    stopping;
+    constructor(name, config) {
+        this.name = name;
+        this.config = config;
+        (0, ssh_config_1.validateRemoteSandbox)(config);
+        if (config.transport?.type !== 'socket' || config.network !== false)
+            throw Error('Expected offline socket sandbox');
+        this.path = config.transport.path;
+        this.target = config.transport.target;
+    }
+    async send(path, data, signal) {
+        const req = (0, node_http_1.request)({ method: 'POST', socketPath: this.path, agent: this.agent, path, signal });
+        const response = (0, node_events_1.once)(req, 'response').then(async ([message]) => {
+            const res = message;
+            if (res.statusCode !== 200) {
+                res.resume();
+                throw Error(res.statusCode === 409 ? 'Sandbox busy' : 'Sandbox request failed');
+            }
+            return json(res, 12 * maxOutput + 1024);
+        });
+        if (typeof data === 'string')
+            req.end(data);
+        else
+            return (await Promise.all([response, (0, promises_2.pipeline)(data, (0, ssh_archive_1.boundedArchive)(), req)]))[0];
+        return response;
+    }
+    enqueue(fn) {
+        if (this.stopping)
+            return Promise.reject(Error('Sandbox has stopped'));
+        const next = this.pending.then(async () => {
+            if (!this.opened) {
+                await this.send('/open/' + this.target, '', AbortSignal.timeout(15000));
+                this.opened = true;
+            }
+            return fn();
+        });
+        this.pending = next.then(() => undefined);
+        this.pending.catch(() => this.agent.destroy());
+        return next;
+    }
+    async importArchive(source, directory) {
+        const earlyError = () => { };
+        source.on('error', earlyError);
+        try {
+            await this.enqueue(async () => {
+                if (!directoryName.test(directory))
+                    throw Error('Invalid archive directory');
+                await this.send('/archive/' + directory, source, AbortSignal.timeout(450000));
+            });
+        }
+        catch (error) {
+            source.destroy();
+            throw error;
+        }
+        finally {
+            source.off('error', earlyError);
+        }
+    }
+    exec({ command, env, timeoutMs, maxBuffer, signal, }) {
+        return this.enqueue(async () => {
+            if (Object.keys(env).length)
+                throw Error('Socket sandbox does not forward environment');
+            const deadline = AbortSignal.timeout(maxTimeout + 150000);
+            const result = await this.send('/exec', JSON.stringify({ command, timeoutMs, maxBuffer }), signal ? AbortSignal.any([signal, deadline]) : deadline);
+            if (typeof result.stdout !== 'string' ||
+                typeof result.stderr !== 'string' ||
+                !Number.isInteger(result.exitCode))
+                throw Error('Invalid sandbox result');
+            return result;
+        });
+    }
+    stop() {
+        return (this.stopping ??= this.pending
+            .then(async () => {
+            if (this.opened)
+                await this.send('/stop', '', AbortSignal.timeout(45000));
+        })
+            .finally(() => this.agent.destroy()));
+    }
+}
+exports.SocketSandbox = SocketSandbox;
+// Mount the socket in trusted controllers only. SSH identities, destinations and
+// host paths belong to the server. The caller can only select an offline target.
+async function serveSandboxes(path, sandboxes) {
+    const targets = new Map();
+    for (const [name, config] of Object.entries(sandboxes)) {
+        (0, ssh_config_1.validateSshSandbox)(config);
+        (0, ssh_config_1.validateRemoteSandbox)({
+            engine: 'bubblewrap',
+            network: false,
+            transport: { type: 'socket', path, target: name },
+        });
+        if (config.network)
+            throw Error('Expected named offline SSH sandbox');
+        targets.set(name, { ...config, network: false, transport: { ...config.transport } });
+    }
+    if (!targets.size)
+        throw Error('Sandbox socket needs an absolute path and SSH targets');
+    let active;
+    let accepting = false;
+    function release(job) {
+        job.abort.abort();
+        return (job.cleanup ??= (async () => {
+            await job.pending?.catch(() => { });
+            await job.sandbox.stop();
+            // On cleanup failure keep the lease unavailable until operator reconciliation.
+            active = undefined;
+        })());
+    }
+    async function execute(job, req) {
+        if (req.url?.startsWith('/archive/')) {
+            const dir = req.url.slice('/archive/'.length);
+            if (job.started || !directoryName.test(dir) || job.imported.has(dir))
+                throw Error('Unexpected archive');
+            job.imported.add(dir);
+            await job.sandbox.importArchive(req, dir);
+            return {};
+        }
+        if (req.url !== '/exec')
+            throw Error('Unknown sandbox operation');
+        job.started = true;
+        const data = await json(req, 6 * maxCommand + 1024);
+        const { command, timeoutMs, maxBuffer } = data;
+        if (Object.keys(data).length !== 3 ||
+            typeof command !== 'string' ||
+            !command ||
+            command.includes('\0') ||
+            Buffer.byteLength(command) > maxCommand ||
+            !Number.isSafeInteger(timeoutMs) ||
+            timeoutMs < 1 ||
+            timeoutMs > maxTimeout ||
+            !Number.isSafeInteger(maxBuffer) ||
+            maxBuffer < 1)
+            throw Error('Invalid sandbox operation');
+        job.abort.signal.throwIfAborted();
+        return job.sandbox.exec({
+            command,
+            env: {},
+            timeoutMs,
+            maxBuffer: Math.min(maxBuffer, maxOutput),
+            signal: job.abort.signal,
+        });
+    }
+    const server = (0, node_http_1.createServer)({ requestTimeout: 450000 }, async (req, res) => {
+        const socket = req.socket;
+        const reject = (status) => {
+            res.writeHead(status, { Connection: 'close' }).end();
+        };
+        try {
+            if (!accepting || req.method !== 'POST')
+                return reject(400);
+            if (req.url?.startsWith('/open/')) {
+                if (active)
+                    return reject(409);
+                const name = req.url.slice('/open/'.length);
+                const config = targets.get(name);
+                if (!config)
+                    return reject(403);
+                const job = {
+                    socket,
+                    sandbox: new ssh_sandbox_1.SshSandbox(name, config),
+                    abort: new AbortController(),
+                    imported: new Set(),
+                    started: false,
+                };
+                active = job;
+                const life = setTimeout(() => socket.destroy(), 2 * 60 * 60_000).unref();
+                socket.once('close', () => {
+                    clearTimeout(life);
+                    release(job).catch(() => { });
+                });
+                return res.end('{}');
+            }
+            const job = active;
+            if (!job || job.socket !== socket || job.cleanup || job.pending)
+                return reject(409);
+            if (req.url === '/stop') {
+                await release(job);
+                res.setHeader('Connection', 'close');
+                return res.end('{}');
+            }
+            job.pending = execute(job, req);
+            const result = await job.pending;
+            job.pending = undefined;
+            res.end(JSON.stringify(result));
+        }
+        catch {
+            reject(500);
+        }
+    });
+    server.keepAliveTimeout = 20 * 60_000;
+    server.listen(path);
+    await (0, node_events_1.once)(server, 'listening');
+    try {
+        await (0, promises_1.chmod)(path, 0o600);
+        accepting = true;
+    }
+    catch (e) {
+        server.close();
+        throw e;
+    }
+    return {
+        async close() {
+            accepting = false;
+            server.close();
+            server.closeAllConnections();
+            if (active)
+                await release(active);
+        },
+    };
+}
+
+
+/***/ }),
+
 /***/ 47704:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
@@ -384699,6 +385143,7 @@ done`;
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.validateSshSandbox = validateSshSandbox;
+exports.validateRemoteSandbox = validateRemoteSandbox;
 const node_net_1 = __nccwpck_require__(77030);
 function fixedPath(key, value) {
     if (typeof value !== 'string' ||
@@ -384784,6 +385229,23 @@ function validateSshSandbox(config) {
             root.startsWith(t.source + '/'))) {
         throw new Error('SSH source and workspace_root must be separate directories');
     }
+}
+/** A local socket selects only an operator-defined target. It cannot override SSH options. */
+function validateRemoteSandbox(config) {
+    const t = config.transport;
+    if (t?.type !== 'socket')
+        return validateSshSandbox(config);
+    if (config.engine !== 'bubblewrap' ||
+        config.network !== false ||
+        Object.keys(config).some(k => !['engine', 'network', 'transport'].includes(k)) ||
+        Object.keys(t).some(k => !['type', 'path', 'target'].includes(k)) ||
+        typeof t.target !== 'string' ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(t.target)) {
+        throw new Error('Socket transport needs an offline Bubblewrap sandbox and a fixed target');
+    }
+    fixedPath('path', t.path);
+    if (Buffer.byteLength(t.path) > 100)
+        throw new Error('Sandbox socket path is too long');
 }
 
 
@@ -402439,12 +402901,16 @@ async function executeWithSandboxRouting(checkId, checkConfig, context, prInfo, 
         : extractProjectMeta(dependencyResults);
     // Keep the provider in Visor. SSH carries only commands and their results,
     // never the child Visor payload, credentials or unrelated dependency data.
-    if (sandboxConfig.transport?.type === 'ssh') {
+    if (sandboxConfig.transport !== undefined) {
         if (required !== sandboxName) {
             throw new Error(`Check '${checkId}' must select SSH sandbox '${sandboxName}' in trusted config`);
         }
         if (projectMetas.some(meta => meta.services && Object.keys(meta.services).length > 0)) {
             throw new Error('SSH sandbox does not support project services');
+        }
+        const source = checkConfig.sandbox_checkout;
+        if (source !== undefined) {
+            await sandboxManager.checkouts.transfer(source, dependencyResults.get(source), await sandboxManager.getOrStart(sandboxName));
         }
         return remote_context_1.remoteSandbox.run({ exec: options => sandboxManager.exec(sandboxName, options) }, executeProvider);
     }

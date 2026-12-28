@@ -584,6 +584,15 @@ function validateSshSandbox(config) {
     throw new Error("SSH source and workspace_root must be separate directories");
   }
 }
+function validateRemoteSandbox(config) {
+  const t = config.transport;
+  if (t?.type !== "socket") return validateSshSandbox(config);
+  if (config.engine !== "bubblewrap" || config.network !== false || Object.keys(config).some((k) => !["engine", "network", "transport"].includes(k)) || Object.keys(t).some((k) => !["type", "path", "target"].includes(k)) || typeof t.target !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(t.target)) {
+    throw new Error("Socket transport needs an offline Bubblewrap sandbox and a fixed target");
+  }
+  fixedPath("path", t.path);
+  if (Buffer.byteLength(t.path) > 100) throw new Error("Sandbox socket path is too long");
+}
 var init_ssh_config = __esm({
   "src/sandbox/ssh-config.ts"() {
     "use strict";
@@ -598,8 +607,23 @@ function requiredSandboxName(checkId, check, config) {
   const definitions = config.sandboxes;
   const name = check.sandbox || config.sandbox;
   const selected = name && definitions?.[name];
+  const source = check.sandbox_checkout;
+  if (source !== void 0) {
+    if (!selected || !selected.transport || selected.network || selected.read_only) {
+      throw new Error(
+        `Check '${checkId}': sandbox_checkout requires a writable offline remote sandbox`
+      );
+    }
+    const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+    const steps = config.checks || config.steps;
+    if (typeof source !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(source) || !deps.includes(source) || source === checkId || steps?.[source]?.type !== "git-checkout" || steps[source].working_directory || steps[source].forEach) {
+      throw new Error(
+        `Check '${checkId}': sandbox_checkout requires a literal, direct managed git-checkout dependency`
+      );
+    }
+  }
   if (selected && selected.transport !== void 0) {
-    validateSshSandbox(selected);
+    validateRemoteSandbox(selected);
     if (check.type && !["command", "ai"].includes(check.type)) {
       throw new Error(`Check '${checkId}': SSH sandbox supports only command and ai steps`);
     }
@@ -2161,7 +2185,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2177,7 +2201,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2263,6 +2287,10 @@ var init_config_schema = __esm({
             require_sandbox: {
               type: "boolean",
               description: "Require an explicitly configured sandbox for this check and prohibit host fallback."
+            },
+            sandbox_checkout: {
+              type: "string",
+              description: "Import a direct git-checkout dependency into /workspace/<step id> before remote execution."
             },
             policy: {
               $ref: "#/definitions/StepPolicyOverride",
@@ -3130,7 +3158,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3145,13 +3173,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>": {
+        "Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>": {
           type: "object",
           additionalProperties: false
         },
@@ -3869,7 +3897,31 @@ var init_config_schema = __esm({
               description: "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)"
             },
             transport: {
-              $ref: "#/definitions/SshTransportConfig",
+              anyOf: [
+                {
+                  $ref: "#/definitions/SshTransportConfig"
+                },
+                {
+                  type: "object",
+                  properties: {
+                    type: {
+                      type: "string",
+                      const: "socket"
+                    },
+                    path: {
+                      type: "string"
+                    },
+                    target: {
+                      type: "string"
+                    }
+                  },
+                  required: ["type", "path", "target"],
+                  additionalProperties: false,
+                  patternProperties: {
+                    "^x-": {}
+                  }
+                }
+              ],
               description: "Remote execution is opt-in. SSH is supported only with Bubblewrap."
             },
             image: {
@@ -6136,7 +6188,7 @@ ${errors}`);
         }
         if (config.transport !== void 0) {
           try {
-            validateSshSandbox(config);
+            validateRemoteSandbox(config);
           } catch (err) {
             errors.push({ field: `sandboxes.${name}.transport`, message: err.message });
           }
@@ -7055,6 +7107,7 @@ ${errors}`);
 
 export {
   validateSshSandbox,
+  validateRemoteSandbox,
   init_ssh_config,
   requiredSandboxName,
   init_required_sandbox,
@@ -7065,4 +7118,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-F2WGWKHI.mjs.map
+//# sourceMappingURL=chunk-RGQIT7NE.mjs.map

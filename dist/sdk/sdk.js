@@ -1047,7 +1047,7 @@ var init_file_span_exporter = __esm({
         }
       }
       shutdown() {
-        return new Promise((resolve20) => {
+        return new Promise((resolve21) => {
           try {
             if (this.ndjson) {
             } else {
@@ -1055,7 +1055,7 @@ var init_file_span_exporter = __esm({
             }
           } catch {
           }
-          resolve20();
+          resolve21();
         });
       }
       forceFlush() {
@@ -2279,11 +2279,11 @@ function getTracer() {
 }
 async function withActiveSpan(name, attrs, fn, root = false) {
   const tracer = getTracer();
-  return await new Promise((resolve20, reject) => {
+  return await new Promise((resolve21, reject) => {
     const callback = async (span) => {
       try {
         const res = await fn(span);
-        resolve20(res);
+        resolve21(res);
       } catch (err) {
         try {
           if (err instanceof Error) span.recordException(err);
@@ -3138,9 +3138,9 @@ async function handleWavePlanning(context2, state, transition) {
     const checksToRun = /* @__PURE__ */ new Set();
     if (!state.pendingRunScopes) state.pendingRunScopes = /* @__PURE__ */ new Map();
     const eventOverrides = /* @__PURE__ */ new Map();
-    for (const request of forwardRunRequests) {
-      const { target, gotoEvent } = request;
-      const scopeKey = request.scope && Array.isArray(request.scope) ? JSON.stringify(request.scope) : "root";
+    for (const request2 of forwardRunRequests) {
+      const { target, gotoEvent } = request2;
+      const scopeKey = request2.scope && Array.isArray(request2.scope) ? JSON.stringify(request2.scope) : "root";
       const dedupeKey2 = `${target}:${gotoEvent || "default"}:${state.wave}:${scopeKey}`;
       if (state.forwardRunGuards.has(dedupeKey2)) {
         if (context2.debug) {
@@ -3151,7 +3151,7 @@ async function handleWavePlanning(context2, state, transition) {
       state.forwardRunGuards.add(dedupeKey2);
       checksToRun.add(target);
       try {
-        const scope = request.scope;
+        const scope = request2.scope;
         if (scope && scope.length > 0) {
           const arr = state.pendingRunScopes.get(target) || [];
           const key = (s) => JSON.stringify(s);
@@ -3161,7 +3161,7 @@ async function handleWavePlanning(context2, state, transition) {
       } catch {
       }
       try {
-        const args = request.args;
+        const args = request2.args;
         if (args && Object.keys(args).length > 0) {
           if (!state.pendingRunArgs) state.pendingRunArgs = /* @__PURE__ */ new Map();
           const existingArgs = state.pendingRunArgs.get(target) || {};
@@ -3175,8 +3175,8 @@ async function handleWavePlanning(context2, state, transition) {
       if (gotoEvent) {
         eventOverrides.set(target, gotoEvent);
       }
-      const sourceCheck = request.sourceCheck;
-      if (sourceCheck && request.origin === "run") {
+      const sourceCheck = request2.sourceCheck;
+      if (sourceCheck && request2.origin === "run") {
         if (!state.allowedFailedDeps) {
           state.allowedFailedDeps = /* @__PURE__ */ new Map();
         }
@@ -3189,7 +3189,7 @@ async function handleWavePlanning(context2, state, transition) {
           );
         }
       }
-      const origin = request.origin;
+      const origin = request2.origin;
       const dependencies = findTransitiveDependencies(target, context2);
       for (const dep of dependencies) {
         const stats = state.stats.get(dep);
@@ -3204,7 +3204,7 @@ async function handleWavePlanning(context2, state, transition) {
       }
       let shouldIncludeDependents = true;
       try {
-        const origin2 = request.origin;
+        const origin2 = request2.origin;
         const cfg = context2.config.checks?.[target];
         const targetType = String(cfg?.type || "").toLowerCase();
         const execCtx = context2.executionContext || {};
@@ -3552,6 +3552,15 @@ function validateSshSandbox(config) {
     throw new Error("SSH source and workspace_root must be separate directories");
   }
 }
+function validateRemoteSandbox(config) {
+  const t = config.transport;
+  if (t?.type !== "socket") return validateSshSandbox(config);
+  if (config.engine !== "bubblewrap" || config.network !== false || Object.keys(config).some((k) => !["engine", "network", "transport"].includes(k)) || Object.keys(t).some((k) => !["type", "path", "target"].includes(k)) || typeof t.target !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(t.target)) {
+    throw new Error("Socket transport needs an offline Bubblewrap sandbox and a fixed target");
+  }
+  fixedPath("path", t.path);
+  if (Buffer.byteLength(t.path) > 100) throw new Error("Sandbox socket path is too long");
+}
 var import_node_net;
 var init_ssh_config = __esm({
   "src/sandbox/ssh-config.ts"() {
@@ -3568,8 +3577,23 @@ function requiredSandboxName(checkId, check, config) {
   const definitions = config.sandboxes;
   const name = check.sandbox || config.sandbox;
   const selected = name && definitions?.[name];
+  const source = check.sandbox_checkout;
+  if (source !== void 0) {
+    if (!selected || !selected.transport || selected.network || selected.read_only) {
+      throw new Error(
+        `Check '${checkId}': sandbox_checkout requires a writable offline remote sandbox`
+      );
+    }
+    const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+    const steps = config.checks || config.steps;
+    if (typeof source !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(source) || !deps.includes(source) || source === checkId || steps?.[source]?.type !== "git-checkout" || steps[source].working_directory || steps[source].forEach) {
+      throw new Error(
+        `Check '${checkId}': sandbox_checkout requires a literal, direct managed git-checkout dependency`
+      );
+    }
+  }
   if (selected && selected.transport !== void 0) {
-    validateSshSandbox(selected);
+    validateRemoteSandbox(selected);
     if (check.type && !["command", "ai"].includes(check.type)) {
       throw new Error(`Check '${checkId}': SSH sandbox supports only command and ai steps`);
     }
@@ -4385,14 +4409,14 @@ ${canonicalJson(reinspectionContext)}
 Compare current source with the prior candidate and account for every prior finding as retained or resolved; cite changed implementation lines and relevant regression-test function names and line numbers.`;
   return `${message}${runtime}${reviewedInstruction}${reinspection}`;
 }
-function renderGovernedProbePublicRequest(request) {
+function renderGovernedProbePublicRequest(request2) {
   return canonicalJson({
     version: "governed-probe-public-request/v1",
-    system: { role: "system", content: request.instructions },
-    user: { role: "user", content: renderGovernedProbeUserMessage(request.message, request.context, request.reinspectionContext) },
-    result_schema: request.resultSchema,
-    check_id: request.binding.checkId,
-    scope: request.binding.scope
+    system: { role: "system", content: request2.instructions },
+    user: { role: "user", content: renderGovernedProbeUserMessage(request2.message, request2.context, request2.reinspectionContext) },
+    result_schema: request2.resultSchema,
+    check_id: request2.binding.checkId,
+    scope: request2.binding.scope
   });
 }
 function emitGovernedProbeFailure(binding, phase, error) {
@@ -4477,13 +4501,13 @@ function profileFor(root) {
     retries: 0
   };
 }
-function createGovernedProbeRunner(request) {
+function createGovernedProbeRunner(request2) {
   const budget = governedProbeRunnerBudget.getStore();
   if (budget) {
     if (budget.consumed >= budget.limit) throw new Error("GOVERNED_PROOF_BUDGET_EXCEEDED");
     budget.consumed += 1;
   }
-  return new GovernedProbeAgentRunner(request);
+  return new GovernedProbeAgentRunner(request2);
 }
 var import_node_async_hooks3, import_node_crypto, import_node_path2, import_node_fs, import_probe, GOVERNED_PROOF_ROLE_MESSAGE, GOVERNED_PROOF_REVIEWED_COMPONENT_CONTEXT_VERSION, GOVERNED_PROOF_REVIEWED_COMPONENT_INSTRUCTION, ANSWER_FAILURE_STAGES, PROVIDER_ENGINE_FAILURE_BOUNDARIES, NATIVE_EVENT_FAILURE_BOUNDARIES, NATIVE_EVENT_FAILURE_RAW_ITEM_PREDICATES, NATIVE_EVENT_FAILURE_SUBREASONS, NATIVE_EVENT_FAILURE_CORRELATION_OPERANDS, NATIVE_EVENT_FAILURE_ATTESTATION_PREDICATES, SCHEMA_RESULT_VALIDATION_SUBREASONS, SCHEMA_RESULT_VALIDATION_KEYWORDS, GOVERNED_CANDIDATE_VERSIONS, GOVERNED_CANDIDATE_ORIGINS, GOVERNED_CANDIDATE_SHAPES, GOVERNED_CANDIDATE_CAPTURE_LIMIT, GOVERNED_CODEX_EXEC_FAILURE_CODES, GOVERNED_CODEX_EXEC_FAILURE_DIAGNOSTIC_VERSION, GOVERNED_CODEX_EXEC_STDERR_VERSION, GOVERNED_CODEX_EXEC_SAFE_MESSAGES, GOVERNED_CODEX_EXEC_STDERR_MAX_BYTES, GOVERNED_CODEX_EXEC_EVENT_VERSION, GOVERNED_CODEX_EXEC_FAILURE_EVENT_VERSION, GOVERNED_CODEX_EXEC_FAILURE_EVENT_TYPES, GOVERNED_CODEX_EXEC_SCHEMA_PROVIDER_ERROR, GOVERNED_CODEX_EXEC_EVENT_PREDICATES, GOVERNED_CODEX_EXEC_EVENT_TYPES, GOVERNED_CODEX_EXEC_EVENT_FIELD_NAME, GOVERNED_CODEX_EXEC_EVENT_MAX_FIELDS, GOVERNED_CANDIDATE_BOUNDARY_KEYS, GOVERNED_CANDIDATE_KEYS, PROBE_TOOLS, governedProbeRunnerBudget, GovernedProbeAgentRunner;
 var init_governed_probe_runner = __esm({
@@ -4673,21 +4697,21 @@ var init_governed_probe_runner = __esm({
       closePromise;
       candidateObservation;
       candidateFailureEmitted = false;
-      constructor(request) {
-        const root = controllerRoot(request.workingDirectory);
-        this.resultSchema = request.resultSchema;
-        this.invocationDigest = request.invocationDigest;
-        this.binding = request.binding;
-        if (typeof request.message !== "string" || request.message.length === 0 || Buffer.byteLength(request.message, "utf8") > 32768) {
+      constructor(request2) {
+        const root = controllerRoot(request2.workingDirectory);
+        this.resultSchema = request2.resultSchema;
+        this.invocationDigest = request2.invocationDigest;
+        this.binding = request2.binding;
+        if (typeof request2.message !== "string" || request2.message.length === 0 || Buffer.byteLength(request2.message, "utf8") > 32768) {
           throw new Error("GOVERNED_PROOF_INVALID: message is invalid");
         }
-        this.userMessage = renderGovernedProbeUserMessage(request.message, request.context, request.reinspectionContext);
+        this.userMessage = renderGovernedProbeUserMessage(request2.message, request2.context, request2.reinspectionContext);
         const governedCodexProfile = profileFor(root);
         const options = {
           provider: "codex",
           path: root,
           cwd: root,
-          systemPrompt: request.instructions,
+          systemPrompt: request2.instructions,
           allowEdit: false,
           enableDelegate: false,
           searchDelegate: false,
@@ -4703,14 +4727,14 @@ var init_governed_probe_runner = __esm({
             "message:assistant": (payload) => this.captureCandidate(payload)
           }
         };
-        if (request.governedCodexTransport !== void 0) {
-          if (request.governedCodexTransport !== "exec-jsonl-default-auth-v1" || typeof request.codexSha256 !== "string" || !/^(?:[0-9a-f]{64}|sha256:[0-9a-f]{64})$/.test(request.codexSha256) || typeof request.codexBin !== "string" || !(0, import_node_path2.isAbsolute)(request.codexBin)) {
+        if (request2.governedCodexTransport !== void 0) {
+          if (request2.governedCodexTransport !== "exec-jsonl-default-auth-v1" || typeof request2.codexSha256 !== "string" || !/^(?:[0-9a-f]{64}|sha256:[0-9a-f]{64})$/.test(request2.codexSha256) || typeof request2.codexBin !== "string" || !(0, import_node_path2.isAbsolute)(request2.codexBin)) {
             throw new Error("GOVERNED_PROOF_INVALID: governed Codex executable identity is invalid");
           }
-          options.governedCodexTransport = request.governedCodexTransport;
-          options.codexBin = request.codexBin;
-          options.codexSha256 = request.codexSha256;
-        } else if (request.codexBin !== void 0 || request.codexSha256 !== void 0) {
+          options.governedCodexTransport = request2.governedCodexTransport;
+          options.codexBin = request2.codexBin;
+          options.codexSha256 = request2.codexSha256;
+        } else if (request2.codexBin !== void 0 || request2.codexSha256 !== void 0) {
           throw new Error("GOVERNED_PROOF_INVALID: governed Codex executable requires an explicit transport");
         }
         this.agent = new import_probe.ProbeAgent(options);
@@ -5200,8 +5224,8 @@ function digest(domain, bytes) {
   length.writeBigUInt64BE(BigInt(bytes.length));
   return `sha256:${(0, import_crypto3.createHash)("sha256").update(domain).update(Buffer.from([0])).update(length).update(bytes).digest("hex")}`;
 }
-function parseRequest(request) {
-  const raw = Buffer.from(request, "utf8");
+function parseRequest(request2) {
+  const raw = Buffer.from(request2, "utf8");
   if (raw.length > REQUEST_LIMIT) fail("request exceeds bounded wire limit");
   try {
     new import_util.TextDecoder("utf-8", { fatal: true }).decode(raw);
@@ -5210,7 +5234,7 @@ function parseRequest(request) {
   }
   let outer;
   try {
-    outer = JSON.parse(request);
+    outer = JSON.parse(request2);
   } catch {
     fail("request is not JSON");
   }
@@ -5221,23 +5245,23 @@ function parseRequest(request) {
   if (!exact(candidate, candidateKeys) || !validUnicode2(candidate)) fail("candidate wire keys or Unicode are invalid");
   const wireMode = governedWireModeFromInvocation(candidate.Invocation);
   validateCandidateShape(candidate, wireMode);
-  const marker = request.indexOf('"candidate":');
+  const marker = request2.indexOf('"candidate":');
   const start = marker + '"candidate":'.length;
-  const end = jsonValueEnd(request, start);
-  const rawCandidate = end < 0 ? "" : request.slice(start, end);
+  const end = jsonValueEnd(request2, start);
+  const rawCandidate = end < 0 ? "" : request2.slice(start, end);
   const rawInvocation = rawObjectField(rawCandidate, "Invocation");
   const encoded = proofComponentCandidateEnvelopeJsonWithRaw(
     candidate,
     rawInvocation ? rawObjectField(rawInvocation, "component_authority") : void 0,
     rawInvocation ? rawObjectField(rawInvocation, "onboarding_stage") : void 0
   );
-  if (marker < 0 || rawCandidate !== encoded || request.slice(end) !== "}") fail("candidate wire is not canonical");
-  const byteStart = Buffer.byteLength(request.slice(0, start), "utf8");
+  if (marker < 0 || rawCandidate !== encoded || request2.slice(end) !== "}") fail("candidate wire is not canonical");
+  const byteStart = Buffer.byteLength(request2.slice(0, start), "utf8");
   const byteLength = Buffer.byteLength(rawCandidate, "utf8");
   return { raw, candidate, candidateRaw: raw.subarray(byteStart, byteStart + byteLength), wireMode };
 }
-function extractProofAdmissionCandidate(request) {
-  const parsed = parseRequest(request);
+function extractProofAdmissionCandidate(request2) {
+  const parsed = parseRequest(request2);
   return Object.freeze({
     candidate: parsed.candidate,
     candidateRaw: Buffer.from(parsed.candidateRaw),
@@ -5549,11 +5573,11 @@ function validateProofComponentAdmissionOutcome(candidateWire, admissionWire) {
 function executableStat(path34) {
   try {
     if (!path34.startsWith("/")) return void 0;
-    const realpath2 = (0, import_fs.realpathSync)(path34);
-    const stat3 = (0, import_fs.statSync)(realpath2);
+    const realpath3 = (0, import_fs.realpathSync)(path34);
+    const stat3 = (0, import_fs.statSync)(realpath3);
     if (!stat3.isFile() || (stat3.mode & 73) === 0) return void 0;
-    const bytes = (0, import_fs.readFileSync)(realpath2);
-    return Object.freeze({ realpath: realpath2, dev: stat3.dev, ino: stat3.ino, mode: stat3.mode, uid: stat3.uid, gid: stat3.gid, size: stat3.size, mtimeMs: stat3.mtimeMs, ctimeMs: stat3.ctimeMs, digest: (0, import_crypto3.createHash)("sha256").update(bytes).digest("hex") });
+    const bytes = (0, import_fs.readFileSync)(realpath3);
+    return Object.freeze({ realpath: realpath3, dev: stat3.dev, ino: stat3.ino, mode: stat3.mode, uid: stat3.uid, gid: stat3.gid, size: stat3.size, mtimeMs: stat3.mtimeMs, ctimeMs: stat3.ctimeMs, digest: (0, import_crypto3.createHash)("sha256").update(bytes).digest("hex") });
   } catch {
     return void 0;
   }
@@ -5592,7 +5616,7 @@ function signalGroup(pid, signal) {
 }
 function runBoundedProofCommand(executable, args, input, workingDirectory, stdoutLimit) {
   let cancelCommand = () => void 0;
-  const result = new Promise((resolve20, reject) => {
+  const result = new Promise((resolve21, reject) => {
     let child, pid, status = null, signal = null, stdout = Buffer.alloc(0), stderr = Buffer.alloc(0), stdoutEnded = false, stderrEnded = false, closeSeen = false, settled2 = false, terminationRequested = false, termSent = false, killSent = false, inputWritten = false, timedOut = false;
     let deadlineTimer, killTimer, reapTimer, reapDeadline = 0;
     const clearTimers = () => {
@@ -5646,7 +5670,7 @@ function runBoundedProofCommand(executable, args, input, workingDirectory, stdou
         reject(new Error(PROOF_ADMISSION_UNAVAILABLE));
         return;
       }
-      resolve20(Object.freeze({ status, signal, stdout, stderr }));
+      resolve21(Object.freeze({ status, signal, stdout, stderr }));
     };
     const forceStop = () => {
       terminationRequested = true;
@@ -5759,23 +5783,23 @@ function createProofAdmissionCapability(path34) {
 function createProofAdmissionCliChildForFocusedTest(path34) {
   return createProofAdmissionCapability(path34);
 }
-async function resolveProofRoleInvocation(capability, request, workingDirectory, signal) {
+async function resolveProofRoleInvocation(capability, request2, workingDirectory, signal) {
   const executable = capabilityIdentity(capability);
-  const component = plain(request) && Object.prototype.hasOwnProperty.call(request, "component_authority");
-  const staged = component && Object.prototype.hasOwnProperty.call(request, "onboarding_stage");
+  const component = plain(request2) && Object.prototype.hasOwnProperty.call(request2, "component_authority");
+  const staged = component && Object.prototype.hasOwnProperty.call(request2, "onboarding_stage");
   const requestKeys = staged ? C0_STAGED_COMPONENT_REQUEST_KEYS : component ? C0_COMPONENT_REQUEST_KEYS : C0_REQUEST_KEYS;
-  if (process.platform === "win32" || !executable || !workingDirectory.startsWith("/") || !exact(request, requestKeys)) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
+  if (process.platform === "win32" || !executable || !workingDirectory.startsWith("/") || !exact(request2, requestKeys)) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   if (!sameExecutable(executable, executableStat(executable.realpath))) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   if (staged) {
     try {
-      validateOnboardingStageContext(request.onboarding_stage);
+      validateOnboardingStageContext(request2.onboarding_stage);
     } catch {
       throw new Error(PROOF_ADMISSION_UNAVAILABLE);
     }
   }
-  const input = component ? componentRoleInvocationJson(request) : json(request);
+  const input = component ? componentRoleInvocationJson(request2) : json(request2);
   const inputLimit = staged ? PROOF_C0_REQUEST_MAX_BYTES : PROOF_C0_LEGACY_REQUEST_MAX_BYTES;
-  if (Buffer.byteLength(input, "utf8") > inputLimit || !validUnicode2(request)) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
+  if (Buffer.byteLength(input, "utf8") > inputLimit || !validUnicode2(request2)) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   let normalizedInput;
   if (component) {
     try {
@@ -5825,18 +5849,18 @@ async function resolveProofRoleInvocation(capability, request, workingDirectory,
     returnedAuthorityWire = rawObjectField(output, "component_authority");
     stagedMismatch = stagedMismatch || requestedStageWire === void 0 || returnedStageWire === void 0 || returnedStageWire !== requestedStageWire || requestedAuthorityWire === void 0 || returnedAuthorityWire === void 0 || returnedAuthorityWire !== requestedAuthorityWire;
   }
-  if (!exact(value, responseKeys) || (staged ? returnedAuthorityWire === void 0 || returnedStageWire === void 0 || componentResolvedRoleInvocationJson(value, returnedAuthorityWire, returnedStageWire) !== output : component ? componentResolvedRoleInvocationJson(value) !== output : json(value) !== output) || value.version !== "proof.role-invocation/v1" || value.role_id !== request.role_id || value.stance !== request.stance || !equalJson(value.subject, request.subject) || component && (!normalizedInput || proofCanonicalJson(value.component_authority) !== proofCanonicalJson(normalizedInput.component_authority)) || stagedMismatch || value.output_schema_id !== request.output_schema_id || value.output_schema !== request.output_schema || typeof value.instructions !== "string" || value.instructions.length === 0) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
+  if (!exact(value, responseKeys) || (staged ? returnedAuthorityWire === void 0 || returnedStageWire === void 0 || componentResolvedRoleInvocationJson(value, returnedAuthorityWire, returnedStageWire) !== output : component ? componentResolvedRoleInvocationJson(value) !== output : json(value) !== output) || value.version !== "proof.role-invocation/v1" || value.role_id !== request2.role_id || value.stance !== request2.stance || !equalJson(value.subject, request2.subject) || component && (!normalizedInput || proofCanonicalJson(value.component_authority) !== proofCanonicalJson(normalizedInput.component_authority)) || stagedMismatch || value.output_schema_id !== request2.output_schema_id || value.output_schema !== request2.output_schema || typeof value.instructions !== "string" || value.instructions.length === 0) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   return Object.freeze(value);
 }
 function validProofManagedCommand(value) {
   return Array.isArray(value) && (value.length === 1 && value[0] === "admit-candidate" || value.length === 2 && value[0] === "onboarding" && (value[1] === "inventory" || value[1] === "revalidate" || value[1] === "work-items" || value[1] === "reconcile"));
 }
-function startProofManagedCliChild(request, executablePath) {
-  if (process.platform === "win32" || !request.workingDirectory || !validProofManagedCommand(request.command) || typeof request.input !== "string" || !Number.isSafeInteger(request.inputLimit) || request.inputLimit < 0 || !Number.isSafeInteger(request.outputLimit) || request.outputLimit < 2 || typeof request.outputCanonical !== "boolean") {
+function startProofManagedCliChild(request2, executablePath) {
+  if (process.platform === "win32" || !request2.workingDirectory || !validProofManagedCommand(request2.command) || typeof request2.input !== "string" || !Number.isSafeInteger(request2.inputLimit) || request2.inputLimit < 0 || !Number.isSafeInteger(request2.outputLimit) || request2.outputLimit < 2 || typeof request2.outputCanonical !== "boolean") {
     throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   }
-  if (Buffer.byteLength(request.input, "utf8") > request.inputLimit) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
-  const binding = request.binding;
+  if (Buffer.byteLength(request2.input, "utf8") > request2.inputLimit) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
+  const binding = request2.binding;
   const executable = capabilityIdentity(executablePath);
   if (!executable) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   let child;
@@ -5857,18 +5881,18 @@ function startProofManagedCliChild(request, executablePath) {
   let reapDeadline = 0;
   let resolveStarted;
   let rejectStarted;
-  const started = new Promise((resolve20, reject) => {
-    resolveStarted = resolve20;
+  const started = new Promise((resolve21, reject) => {
+    resolveStarted = resolve21;
     rejectStarted = reject;
   });
   let resolveOutcome;
   let rejectCleanup;
   let resolveCleanup;
-  const outcome = new Promise((resolve20) => {
-    resolveOutcome = resolve20;
+  const outcome = new Promise((resolve21) => {
+    resolveOutcome = resolve21;
   });
-  const cleanup = new Promise((resolve20, reject) => {
-    resolveCleanup = resolve20;
+  const cleanup = new Promise((resolve21, reject) => {
+    resolveCleanup = resolve21;
     rejectCleanup = reject;
   });
   const failOnce = (reason) => {
@@ -5881,7 +5905,7 @@ function startProofManagedCliChild(request, executablePath) {
     const stderrLog = stderr.subarray(0, FAILED_LOG_STREAM_LIMIT);
     const record = {
       event: "proof_managed_cli_failed",
-      command: [...request.command],
+      command: [...request2.command],
       binding: {
         managedRunId: binding.managedRunId,
         checkId: binding.checkId,
@@ -6017,9 +6041,9 @@ function startProofManagedCliChild(request, executablePath) {
     resolveCleanup(Object.freeze({ version: 1, kind: "cleanup", binding, status: "clean", activeChildren: 0, activeResources: 0 }));
   };
   const inspectStdout = () => {
-    if (failed || stdout.length > request.outputLimit || stdout.length < 2 || stdout[stdout.length - 1] !== 10) return;
+    if (failed || stdout.length > request2.outputLimit || stdout.length < 2 || stdout[stdout.length - 1] !== 10) return;
     const raw = stdout.subarray(0, stdout.length - 1);
-    if (request.outputCanonical && raw.includes(10)) {
+    if (request2.outputCanonical && raw.includes(10)) {
       failOnce("decision framing invalid");
       return;
     }
@@ -6032,9 +6056,9 @@ function startProofManagedCliChild(request, executablePath) {
     }
     try {
       const parsedOutput = JSON.parse(decoded);
-      if (request.outputCanonical && !acceptedAdmissionDecisionWire(parsedOutput, decoded)) failOnce("decision is not canonical");
+      if (request2.outputCanonical && !acceptedAdmissionDecisionWire(parsedOutput, decoded)) failOnce("decision is not canonical");
       else {
-        output = freeze(request.projectOutput(parsedOutput, decoded));
+        output = freeze(request2.projectOutput(parsedOutput, decoded));
         accepted = true;
       }
     } catch {
@@ -6044,7 +6068,7 @@ function startProofManagedCliChild(request, executablePath) {
   const attach = (proc) => {
     proc.stdout?.on("data", (chunk) => {
       stdoutBytes += chunk.length;
-      const remaining = request.outputLimit - stdout.length;
+      const remaining = request2.outputLimit - stdout.length;
       const append = Math.min(chunk.length, remaining);
       if (append > 0) stdout = Buffer.concat([stdout, chunk.subarray(0, append)]);
       if (chunk.length > remaining) {
@@ -6099,7 +6123,7 @@ function startProofManagedCliChild(request, executablePath) {
   };
   if (!sameExecutable(executable, executableStat(executable.realpath))) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   try {
-    child = (0, import_child_process.spawn)(executable.realpath, [...request.command], { cwd: request.workingDirectory, env: PROOF_CHILD_ENV, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    child = (0, import_child_process.spawn)(executable.realpath, [...request2.command], { cwd: request2.workingDirectory, env: PROOF_CHILD_ENV, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
     attach(child);
     child.once("spawn", () => {
       pid = child?.pid;
@@ -6119,7 +6143,7 @@ function startProofManagedCliChild(request, executablePath) {
         killIfNeeded();
         return;
       }
-      if (request.input.length === 0) {
+      if (request2.input.length === 0) {
         writeDone = true;
         child?.stdin?.destroy();
         settle();
@@ -6128,7 +6152,7 @@ function startProofManagedCliChild(request, executablePath) {
           failOnce("request write failed");
           killIfNeeded();
         });
-        child?.stdin?.end(request.input, "utf8", () => {
+        child?.stdin?.end(request2.input, "utf8", () => {
           writeDone = true;
           settle();
         });
@@ -6171,13 +6195,13 @@ function startProofManagedCliChild(request, executablePath) {
     }
   });
 }
-function startProofAdmissionCliChild(request, executablePath) {
-  const parsed = parseRequest(request.proofAdmissionRequest);
+function startProofAdmissionCliChild(request2, executablePath) {
+  const parsed = parseRequest(request2.proofAdmissionRequest);
   return startProofManagedCliChild({
-    binding: request.binding,
-    workingDirectory: request.workingDirectory,
+    binding: request2.binding,
+    workingDirectory: request2.workingDirectory,
     command: ["admit-candidate"],
-    input: request.proofAdmissionRequest,
+    input: request2.proofAdmissionRequest,
     inputLimit: REQUEST_LIMIT,
     outputLimit: STDOUT_LIMIT,
     outputCanonical: true,
@@ -8781,14 +8805,14 @@ var init_proof_catalog_check_providers = __esm({
       async validateConfig(config) {
         return plain2(config) && config.type === PROOF_STRUCTURAL_INVENTORY_PROVIDER_TYPE && Object.keys(config).every((key) => ["type", "consumes", "emits"].includes(key));
       }
-      startManaged(request) {
-        const claims = onlyClaims(request.executionContext.claims, ["project"]);
+      startManaged(request2) {
+        const claims = onlyClaims(request2.executionContext.claims, ["project"]);
         const project = claim(claims.project, "project.discovery_item@1", "project");
         if (!plain2(project.payload) || typeof project.payload.project_id !== "string") invalid("project claim is invalid");
         const projectPayload = project.payload;
         return startProofManagedCliChild({
-          binding: request.binding,
-          workingDirectory: request.workingDirectory || "",
+          binding: request2.binding,
+          workingDirectory: request2.workingDirectory || "",
           command: ["onboarding", "inventory"],
           input: "",
           inputLimit: 0,
@@ -8808,8 +8832,8 @@ var init_proof_catalog_check_providers = __esm({
       async validateConfig(config) {
         return plain2(config) && config.type === PROOF_CATALOG_REVALIDATION_PROVIDER_TYPE && Object.keys(config).every((key) => ["type", "depends_on", "consumes", "emits"].includes(key));
       }
-      startManaged(request) {
-        const claims = onlyClaims(request.executionContext.claims, ["current_inventory", "candidate", "receipt"]);
+      startManaged(request2) {
+        const claims = onlyClaims(request2.executionContext.claims, ["current_inventory", "candidate", "receipt"]);
         const inventory = claim(claims.current_inventory, PROOF_STRUCTURAL_INVENTORY_CLAIM, "current inventory");
         const candidate = claim(claims.candidate, PROOF_CANDIDATE_CLAIM, "candidate");
         const admission = claim(claims.receipt, PROOF_ADMITTED_RECEIPT_CLAIM, "admission");
@@ -8829,8 +8853,8 @@ var init_proof_catalog_check_providers = __esm({
         }
         const input = governedCanonicalJson({ version: REVALIDATION_REQUEST_VERSION, candidate: candidate.payload, admission: admissionObject }, "proof");
         return startProofManagedCliChild({
-          binding: request.binding,
-          workingDirectory: request.workingDirectory || "",
+          binding: request2.binding,
+          workingDirectory: request2.workingDirectory || "",
           command: ["onboarding", "revalidate"],
           input,
           inputLimit: PROOF_REVALIDATION_REQUEST_MAX_BYTES,
@@ -9489,33 +9513,33 @@ var init_governed_proof_inspect_check_provider = __esm({
       getRequirements() {
         return [GOVERNED_PROBE_UNAVAILABLE];
       }
-      startManaged(request) {
-        const runtimeContextKind = requiresRuntimeContext(request.checkConfig);
+      startManaged(request2) {
+        const runtimeContextKind = requiresRuntimeContext(request2.checkConfig);
         const runtimeContextRequired = runtimeContextKind !== void 0;
-        const config = projectGovernedProofInspectConfig(request.checkConfig);
-        if (!/^[0-9a-f]{64}$/.test(request.executionConfigDigest)) fail2("executionConfigDigest is invalid");
-        if (typeof request.workingDirectory !== "string" || request.workingDirectory.length === 0) fail2("workingDirectory is invalid");
-        const binding = immutableCanonicalValue(request.binding);
-        const componentSelector = isGovernedProofComponentSelector(request.checkConfig.invocation);
-        const projectSelector = isGovernedProofProjectSelector(request.checkConfig.invocation);
-        const selector = componentSelector || isGovernedProofSpecReviewSelector(request.checkConfig.invocation) || projectSelector;
-        const reinspectionContext = request.reinspectionContext === void 0 ? void 0 : validateGovernedProofComponentReinspectionContext(request.reinspectionContext);
-        if (reinspectionContext && !isGovernedProofComponentSelector(request.checkConfig.invocation)) fail2("reinspection context requires a component selector");
-        const specReview = isGovernedProofSpecReviewSelector(request.checkConfig.invocation);
-        const onboardingStage = request.executionContext.proofOnboardingStageContext;
+        const config = projectGovernedProofInspectConfig(request2.checkConfig);
+        if (!/^[0-9a-f]{64}$/.test(request2.executionConfigDigest)) fail2("executionConfigDigest is invalid");
+        if (typeof request2.workingDirectory !== "string" || request2.workingDirectory.length === 0) fail2("workingDirectory is invalid");
+        const binding = immutableCanonicalValue(request2.binding);
+        const componentSelector = isGovernedProofComponentSelector(request2.checkConfig.invocation);
+        const projectSelector = isGovernedProofProjectSelector(request2.checkConfig.invocation);
+        const selector = componentSelector || isGovernedProofSpecReviewSelector(request2.checkConfig.invocation) || projectSelector;
+        const reinspectionContext = request2.reinspectionContext === void 0 ? void 0 : validateGovernedProofComponentReinspectionContext(request2.reinspectionContext);
+        if (reinspectionContext && !isGovernedProofComponentSelector(request2.checkConfig.invocation)) fail2("reinspection context requires a component selector");
+        const specReview = isGovernedProofSpecReviewSelector(request2.checkConfig.invocation);
+        const onboardingStage = request2.executionContext.proofOnboardingStageContext;
         if (specReview !== (onboardingStage !== void 0)) fail2("spec-review requires its paired controller onboarding context");
         let context2;
         if (runtimeContextKind === "project") {
           const invocation = config.invocation;
           const subject = plain3(invocation) && plain3(invocation.subject) ? invocation.subject : void 0;
           if (projectSelector) {
-            context2 = projectGovernedProofProjectDiscoveryContext(request.executionContext?.claims, binding);
+            context2 = projectGovernedProofProjectDiscoveryContext(request2.executionContext?.claims, binding);
           } else {
             if (!subject || subject.kind !== "project" || typeof subject.id !== "string" || typeof subject.fingerprint !== "string") fail2("project discovery invocation subject is invalid");
-            context2 = projectGovernedProofProjectDiscoveryContext(request.executionContext?.claims, binding, { projectId: subject.id, fingerprint: subject.fingerprint });
+            context2 = projectGovernedProofProjectDiscoveryContext(request2.executionContext?.claims, binding, { projectId: subject.id, fingerprint: subject.fingerprint });
           }
         } else if (runtimeContextKind === "component" || runtimeContextKind === "reviewed-component") {
-          context2 = projectGovernedProofRuntimeContext(request.executionContext?.claims, binding);
+          context2 = projectGovernedProofRuntimeContext(request2.executionContext?.claims, binding);
         }
         const contextDigest = context2 ? governedProofRuntimeContextDigest(context2) : void 0;
         if (selector && !this.capability) fail2(PROOF_ADMISSION_UNAVAILABLE2);
@@ -9544,10 +9568,10 @@ var init_governed_proof_inspect_check_provider = __esm({
                 output_schema: authored.output_schema
               };
             } else {
-              const authority = validateProofComponentInvocationAuthority(request.executionContext.proofComponentAuthority);
+              const authority = validateProofComponentInvocationAuthority(request2.executionContext.proofComponentAuthority);
               const subject = authority.subject;
               if (reinspectionContext && reinspectionContext.component_id !== subject.component_id) fail2("reinspection context component is detached from authority");
-              const componentClaim = request.executionContext.claims && request.executionContext.claims.component;
+              const componentClaim = request2.executionContext.claims && request2.executionContext.claims.component;
               if (!plain3(componentClaim) || !plain3(componentClaim.payload) || !plain3(componentClaim.payload.authority)) fail2("activated WorkItem authority is missing");
               const expectedCompact = { component_id: subject.component_id, work_item_digest: authority.work_item_digest, subject };
               if (canonicalJson(componentClaim.payload.authority) !== canonicalJson(expectedCompact)) fail2("component authority is detached from activated WorkItem");
@@ -9561,23 +9585,23 @@ var init_governed_proof_inspect_check_provider = __esm({
                 output_schema: authored.output_schema
               };
             }
-            const resolved = await proofAdmissionChild().resolveProofRoleInvocation(this.capability, c0Request, request.workingDirectory, c0Cancellation.signal);
+            const resolved = await proofAdmissionChild().resolveProofRoleInvocation(this.capability, c0Request, request2.workingDirectory, c0Cancellation.signal);
             if (cancelled || closed || c0Cancellation.signal.aborted) throw new Error(PROOF_ADMISSION_UNAVAILABLE2);
             const outputSchema = decodeSchema(resolved.output_schema);
             const resolvedConfig = { type: GOVERNED_PROOF_INSPECT_PROVIDER_NAME, message: projectSelector ? config.message : GOVERNED_PROOF_INSPECT_MESSAGE, instructions: resolved.instructions, invocation: c0Request, invocation_digest: resolved.invocation_digest, result_schema: outputSchema, profile: PROFILE };
             effective = projectSelector ? immutableCanonicalValue(resolvedConfig) : immutableProofCanonicalValue(resolvedConfig);
           }
           const invocation = effective.invocation;
-          const governedCodexTransport = request.executionContext.governedCodexTransport;
-          const codexBin = request.executionContext.codexBin;
-          const codexSha256 = request.executionContext.codexSha256;
+          const governedCodexTransport = request2.executionContext.governedCodexTransport;
+          const codexBin = request2.executionContext.codexBin;
+          const codexSha256 = request2.executionContext.codexSha256;
           if (governedCodexTransport !== void 0 && (governedCodexTransport !== "exec-jsonl-default-auth-v1" || typeof codexBin !== "string" || typeof codexSha256 !== "string" || !/^(?:[0-9a-f]{64}|sha256:[0-9a-f]{64})$/.test(codexSha256))) fail2("governed Codex transport identity is invalid");
           if (governedCodexTransport === void 0 && (codexBin !== void 0 || codexSha256 !== void 0)) fail2("governed Codex executable requires an explicit transport");
-          const runnerConfig = { message: effective.message, instructions: effective.instructions, invocation, invocationDigest: effective.invocation_digest, resultSchema: effective.result_schema, executionConfigDigest: request.executionConfigDigest, binding, workingDirectory: request.workingDirectory, ...governedCodexTransport ? { governedCodexTransport, codexBin, codexSha256 } : {}, ...context2 ? { context: context2, contextDigest } : {}, ...reinspectionContext ? { reinspectionContext, reinspectionContextDigest: governedProofComponentReinspectionContextDigest(reinspectionContext) } : {} };
+          const runnerConfig = { message: effective.message, instructions: effective.instructions, invocation, invocationDigest: effective.invocation_digest, resultSchema: effective.result_schema, executionConfigDigest: request2.executionConfigDigest, binding, workingDirectory: request2.workingDirectory, ...governedCodexTransport ? { governedCodexTransport, codexBin, codexSha256 } : {}, ...context2 ? { context: context2, contextDigest } : {}, ...reinspectionContext ? { reinspectionContext, reinspectionContextDigest: governedProofComponentReinspectionContextDigest(reinspectionContext) } : {} };
           runnerRequest = componentSelector || specReview ? immutableProofCanonicalValue(runnerConfig) : immutableCanonicalValue(runnerConfig);
           try {
-            request.executionContext.hooks?.onPromptCaptured?.({
-              step: request.binding.checkId,
+            request2.executionContext.hooks?.onPromptCaptured?.({
+              step: request2.binding.checkId,
               provider: GOVERNED_PROOF_INSPECT_PROVIDER_NAME,
               prompt: renderGovernedProbePublicRequest(runnerRequest)
             });
@@ -9591,7 +9615,7 @@ var init_governed_proof_inspect_check_provider = __esm({
         const answer = Promise.resolve().then(() => {
           acquisition = acquire();
           acquisition = acquisition.catch((error) => {
-            emitGovernedProbeFailure(request.binding, "acquire", error);
+            emitGovernedProbeFailure(request2.binding, "acquire", error);
             throw error;
           });
           return acquisition;
@@ -11879,8 +11903,8 @@ function deriveProofProjectReconciliationParentClaimIds(projection, generation) 
   return Object.freeze(parents);
 }
 function projectExpansionCoverage(claimProjection, projection, expansion, requestId) {
-  const request = projection.requestsById[requestId];
-  if (!request || request.expansionOwnerCheck !== expansion.expansionOwnerCheck) {
+  const request2 = projection.requestsById[requestId];
+  if (!request2 || request2.expansionOwnerCheck !== expansion.expansionOwnerCheck) {
     throw new InstanceKernelError("UNKNOWN_COVERAGE_REQUEST", `Unknown coverage request ${requestId}`);
   }
   if (!expansion.coverage) {
@@ -11888,9 +11912,9 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
   }
   const diagnostics = [];
   const denominator = [];
-  const catalog = request.catalogClaimId ? claimProjection.claims[request.catalogClaimId] : void 0;
-  const attempt = claimProjection.attempts[attemptProjectionKey(request.sessionId, request.expansionOwnerCheck, [])];
-  const exactCatalog = catalog && catalog.claimId === request.catalogClaimId && catalog.claim === expansion.catalogClaimRef && catalog.producerCheckId === request.expansionOwnerCheck && catalog.attemptId === request.attemptId && catalog.fence === request.fence && catalog.scope.length === 0 && attempt?.sessionId === request.sessionId && attempt.checkId === request.expansionOwnerCheck && attempt.scope.length === 0 && attempt.attemptId === request.attemptId && attempt.fence === request.fence && attempt.status === "completed" && request.status === "completed";
+  const catalog = request2.catalogClaimId ? claimProjection.claims[request2.catalogClaimId] : void 0;
+  const attempt = claimProjection.attempts[attemptProjectionKey(request2.sessionId, request2.expansionOwnerCheck, [])];
+  const exactCatalog = catalog && catalog.claimId === request2.catalogClaimId && catalog.claim === expansion.catalogClaimRef && catalog.producerCheckId === request2.expansionOwnerCheck && catalog.attemptId === request2.attemptId && catalog.fence === request2.fence && catalog.scope.length === 0 && attempt?.sessionId === request2.sessionId && attempt.checkId === request2.expansionOwnerCheck && attempt.scope.length === 0 && attempt.attemptId === request2.attemptId && attempt.fence === request2.fence && attempt.status === "completed" && request2.status === "completed";
   if (exactCatalog) {
     try {
       expansion.catalogValidator(catalog.payload);
@@ -11913,7 +11937,7 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
   const selectedKeys = new Set(denominator.map((item) => item.key));
   const items = denominator.map((selected) => {
     const instances = Object.values(projection.instancesById).filter(
-      (instance2) => instance2.sessionId === request.sessionId && instance2.expansionOwnerCheck === request.expansionOwnerCheck && !instance2.parentSubgraphInstanceId && instance2.itemKey === selected.key
+      (instance2) => instance2.sessionId === request2.sessionId && instance2.expansionOwnerCheck === request2.expansionOwnerCheck && !instance2.parentSubgraphInstanceId && instance2.itemKey === selected.key
     );
     let terminalClass = null;
     let outcomeClaimId = null;
@@ -11934,7 +11958,7 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
     const outcomes = generation.completedOutputClaimIds.map((claimId) => projection.claimsById[claimId]).filter((claim3) => claim3?.active && claim3.claim === expansion.coverage.outcomeClaimRef);
     outcomes.forEach((claim3) => observedClaimIds.add(claim3.claimId));
     const managed = generation.attemptId ? projection.managedRunsByAttemptId[generation.attemptId] : void 0;
-    const cancelled = generation.status === "failed" && generation.reason === "MANAGED_DEADLINE_EXCEEDED" && managed?.status === "terminated" && managed.cleanupStatus === "clean" && managed.controllerDecision === "failed" && managed.failureCode === "MANAGED_DEADLINE_EXCEEDED" && managed.cancellationRequested === true && managed.binding.sessionId === request.sessionId && managed.binding.checkId === generation.checkId && managed.binding.nodeInstanceId === generation.nodeInstanceId && managed.binding.nodeGenerationId === generation.nodeGenerationId && managed.binding.attemptId === generation.attemptId && managed.binding.fence === generation.fence && scopePathEquals(managed.binding.scope, generation.scope);
+    const cancelled = generation.status === "failed" && generation.reason === "MANAGED_DEADLINE_EXCEEDED" && managed?.status === "terminated" && managed.cleanupStatus === "clean" && managed.controllerDecision === "failed" && managed.failureCode === "MANAGED_DEADLINE_EXCEEDED" && managed.cancellationRequested === true && managed.binding.sessionId === request2.sessionId && managed.binding.checkId === generation.checkId && managed.binding.nodeInstanceId === generation.nodeInstanceId && managed.binding.nodeGenerationId === generation.nodeGenerationId && managed.binding.attemptId === generation.attemptId && managed.binding.fence === generation.fence && scopePathEquals(managed.binding.scope, generation.scope);
     if (outcomes.length === 1 && generation.status === "completed") {
       try {
         const value = resolveJsonPointer(outcomes[0].payload, expansion.coverage.classPointer);
@@ -11954,13 +11978,13 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
     return { ...selected, terminalClass, outcomeClaimId, outcomePayloadFingerprint };
   });
   for (const instance of Object.values(projection.instancesById)) {
-    if (instance.sessionId !== request.sessionId || instance.expansionOwnerCheck !== request.expansionOwnerCheck || instance.parentSubgraphInstanceId || instance.status !== "active") continue;
+    if (instance.sessionId !== request2.sessionId || instance.expansionOwnerCheck !== request2.expansionOwnerCheck || instance.parentSubgraphInstanceId || instance.status !== "active") continue;
     if (!selectedKeys.has(instance.itemKey)) diagnostics.push(`${instance.itemKey}:unknown`);
   }
   for (const claim3 of Object.values(projection.claimsById)) {
     if (!claim3.active || claim3.claim !== expansion.coverage.outcomeClaimRef) continue;
     const instance = projection.instancesById[claim3.subgraphInstanceId];
-    if (instance?.sessionId === request.sessionId && instance.expansionOwnerCheck === request.expansionOwnerCheck && !instance.parentSubgraphInstanceId && !observedClaimIds.has(claim3.claimId)) {
+    if (instance?.sessionId === request2.sessionId && instance.expansionOwnerCheck === request2.expansionOwnerCheck && !instance.parentSubgraphInstanceId && !observedClaimIds.has(claim3.claimId)) {
       diagnostics.push(`${instance.itemKey}:unknown-terminal`);
     }
   }
@@ -11972,7 +11996,7 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
     (value) => value === "error" || value === "guardrail_blocked" || value === "cancelled"
   ) ? "unverifiable" : classes.some((value) => value === "completed_with_findings") ? "findings" : "clean";
   const semantic = {
-    expansionOwnerCheck: request.expansionOwnerCheck,
+    expansionOwnerCheck: request2.expansionOwnerCheck,
     denominator,
     outcomes: items.map((item) => ({
       key: item.key,
@@ -11986,7 +12010,7 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
   };
   return immutableCanonicalValue({
     requestId,
-    expansionOwnerCheck: request.expansionOwnerCheck,
+    expansionOwnerCheck: request2.expansionOwnerCheck,
     denominator,
     items,
     closure,
@@ -11995,7 +12019,7 @@ function projectExpansionCoverage(claimProjection, projection, expansion, reques
     diagnostics: canonicalDiagnostics,
     semanticDigest: sha256Canonical({ v: 2, ...semantic }),
     provenance: {
-      ...request.catalogClaimId ? { catalogClaimId: request.catalogClaimId } : {},
+      ...request2.catalogClaimId ? { catalogClaimId: request2.catalogClaimId } : {},
       lastEventId: projection.lastEventId
     }
   });
@@ -12680,12 +12704,12 @@ function reduceGeneratedAttemptRetry(projection, next, event) {
 }
 function reduceRequestLifecycle(projection, next, event) {
   requireRootScopePath(event.scope);
-  const request = projection.requestsById[event.requestId];
-  if (!request || request.expansionOwnerCheck !== event.checkId || request.sessionId !== event.sessionId) {
+  const request2 = projection.requestsById[event.requestId];
+  if (!request2 || request2.expansionOwnerCheck !== event.checkId || request2.sessionId !== event.sessionId) {
     throw new InstanceKernelError("INVALID_REQUEST_BINDING", `Request ${event.requestId} is misbound`);
   }
   if (event.type === "AttemptStarted") {
-    if (request.status !== "pending") {
+    if (request2.status !== "pending") {
       throw new InstanceKernelError("INVALID_REQUEST_STATE", `Request ${event.requestId} is not pending`);
     }
     const oldestNonterminal = projection.requestOrder.find(
@@ -12707,7 +12731,7 @@ function reduceRequestLifecycle(projection, next, event) {
       throw new InstanceKernelError("DUPLICATE_ATTEMPT", `Attempt ${event.attemptId} already exists`);
     }
     next.requestsById[event.requestId] = {
-      ...request,
+      ...request2,
       status: "running",
       attemptId: event.attemptId,
       fence: event.fence
@@ -12716,7 +12740,7 @@ function reduceRequestLifecycle(projection, next, event) {
     return;
   }
   requireAttemptBinding(projection, event);
-  if (request.status !== "running" || request.attemptId !== event.attemptId || request.fence !== event.fence) {
+  if (request2.status !== "running" || request2.attemptId !== event.attemptId || request2.fence !== event.fence) {
     throw new InstanceKernelError("INVALID_REQUEST_STATE", `Request ${event.requestId} is not running`);
   }
   if (event.type === "CheckScheduled") return;
@@ -12725,14 +12749,14 @@ function reduceRequestLifecycle(projection, next, event) {
       throw new InstanceKernelError("INVALID_REQUEST_CATALOG", "Completed request catalog claim ID is invalid");
     }
     next.requestsById[event.requestId] = {
-      ...request,
+      ...request2,
       status: "completed",
       catalogClaimId: event.catalogClaimId
     };
     return;
   }
   next.requestsById[event.requestId] = {
-    ...request,
+    ...request2,
     status: "failed",
     reason: event.reason
   };
@@ -13958,19 +13982,19 @@ var init_proof_project_reconcile_check_provider = __esm({
       getRequirements() {
         return [PROOF_ADMISSION_UNAVAILABLE];
       }
-      startManaged(request) {
-        if (!this.capability || !proofAdmissionCapabilityValid(this.capability) || request.checkConfig.type !== PROOF_PROJECT_RECONCILE_PROVIDER_TYPE || typeof request.workingDirectory !== "string" || request.workingDirectory.length === 0 || !request.workingDirectory.startsWith("/") || typeof request.proofProjectReconciliationRequest !== "string" || request.proofProjectReconciliationRequest.length === 0 || request.proofAdmissionRequest !== void 0) {
+      startManaged(request2) {
+        if (!this.capability || !proofAdmissionCapabilityValid(this.capability) || request2.checkConfig.type !== PROOF_PROJECT_RECONCILE_PROVIDER_TYPE || typeof request2.workingDirectory !== "string" || request2.workingDirectory.length === 0 || !request2.workingDirectory.startsWith("/") || typeof request2.proofProjectReconciliationRequest !== "string" || request2.proofProjectReconciliationRequest.length === 0 || request2.proofAdmissionRequest !== void 0) {
           unavailable();
         }
-        const claims = request.executionContext?.claims;
+        const claims = request2.executionContext?.claims;
         if (claims !== void 0 && (!plain4(claims) || Object.keys(claims).length !== 0)) {
           unavailable();
         }
-        const input = request.proofProjectReconciliationRequest;
+        const input = request2.proofProjectReconciliationRequest;
         parseRequest2(input);
         return startProofManagedCliChild({
-          binding: request.binding,
-          workingDirectory: request.workingDirectory,
+          binding: request2.binding,
+          workingDirectory: request2.workingDirectory,
           command: ["onboarding", "reconcile"],
           input,
           inputLimit: PROOF_PROJECT_RECONCILIATION_INPUT_MAX_BYTES,
@@ -14538,17 +14562,17 @@ function validateCheckpointEventShape(value) {
     case "AttemptCompleted":
     case "AttemptFailed": {
       const node = eventHasNodeDiscriminator(event);
-      const request = eventHasRequestDiscriminator(event);
-      if (node && request) throw new GraphJournalCheckpointError("INVALID_CHECKPOINT_PREFIX", `${event.type} cannot carry request and node discriminators`);
+      const request2 = eventHasRequestDiscriminator(event);
+      if (node && request2) throw new GraphJournalCheckpointError("INVALID_CHECKPOINT_PREFIX", `${event.type} cannot carry request and node discriminators`);
       const keys = [...ATTEMPT_BASE_KEYS];
       if (node) keys.push("nodeInstanceId", "nodeGenerationId");
-      else if (request) keys.push("requestId");
+      else if (request2) keys.push("requestId");
       if (event.type === "CheckScheduled") keys.push("claimIds");
-      if (event.type === "AttemptCompleted" && request) keys.push("catalogClaimId");
+      if (event.type === "AttemptCompleted" && request2) keys.push("catalogClaimId");
       if (event.type === "AttemptFailed") keys.push("reason");
       exact4(keys);
       base();
-      if (typeof event.checkId !== "string" || typeof event.attemptId !== "string" || typeof event.fence !== "number" || !Number.isSafeInteger(event.fence) || event.fence < 1 || node && (typeof event.nodeInstanceId !== "string" || typeof event.nodeGenerationId !== "string") || request && typeof event.requestId !== "string" || event.type === "CheckScheduled" && !Array.isArray(event.claimIds) || event.type === "AttemptCompleted" && request && typeof event.catalogClaimId !== "string" || event.type === "AttemptFailed" && typeof event.reason !== "string") {
+      if (typeof event.checkId !== "string" || typeof event.attemptId !== "string" || typeof event.fence !== "number" || !Number.isSafeInteger(event.fence) || event.fence < 1 || node && (typeof event.nodeInstanceId !== "string" || typeof event.nodeGenerationId !== "string") || request2 && typeof event.requestId !== "string" || event.type === "CheckScheduled" && !Array.isArray(event.claimIds) || event.type === "AttemptCompleted" && request2 && typeof event.catalogClaimId !== "string" || event.type === "AttemptFailed" && typeof event.reason !== "string") {
         throw new GraphJournalCheckpointError("INVALID_CHECKPOINT_PREFIX", `${event.type} has invalid fields`);
       }
       return event;
@@ -15019,7 +15043,7 @@ function ensureCheckpointQuiescent(claimProjection, instanceProjection) {
   if (Object.values(claimProjection.attempts).some((attempt) => attempt.status === "started")) {
     throw new GraphJournalCheckpointError("CHECKPOINT_NOT_QUIESCENT", "Checkpoint contains a started root or catalog attempt");
   }
-  if (Object.values(instanceProjection.requestsById).some((request) => request.status === "pending" || request.status === "running")) {
+  if (Object.values(instanceProjection.requestsById).some((request2) => request2.status === "pending" || request2.status === "running")) {
     throw new GraphJournalCheckpointError("CHECKPOINT_NOT_QUIESCENT", "Checkpoint contains a pending or running catalog request");
   }
   if (Object.values(instanceProjection.generationsById).some((generation) => generation.status === "ready" || generation.status === "running")) {
@@ -15033,7 +15057,7 @@ function ensureCheckpointExportable(claimProjection, instanceProjection) {
   if (Object.values(claimProjection.attempts).some((attempt) => attempt.status === "started")) {
     throw new GraphJournalCheckpointError("CHECKPOINT_NOT_QUIESCENT", "Checkpoint contains a started root or catalog attempt");
   }
-  if (Object.values(instanceProjection.requestsById).some((request) => request.status === "pending" || request.status === "running")) {
+  if (Object.values(instanceProjection.requestsById).some((request2) => request2.status === "pending" || request2.status === "running")) {
     throw new GraphJournalCheckpointError("CHECKPOINT_NOT_QUIESCENT", "Checkpoint contains a pending or running catalog request");
   }
   if (Object.values(instanceProjection.generationsById).some((generation) => generation.status === "running" || generation.status === "ready" && (generation.scheduled || generation.attemptId !== void 0 || generation.fence !== void 0))) {
@@ -15381,10 +15405,10 @@ var init_snapshot_store = __esm({
         return id ? this.instanceProjection.requestsById[id] : void 0;
       }
       startCatalogRequestAttempt(requestId) {
-        const request = this.instanceProjection.requestsById[requestId];
-        if (!request || request.status !== "pending") throw new ClaimKernelError("INVALID_REQUEST_STATE", `Request ${requestId} is not pending`);
+        const request2 = this.instanceProjection.requestsById[requestId];
+        if (!request2 || request2.status !== "pending") throw new ClaimKernelError("INVALID_REQUEST_STATE", `Request ${requestId} is not pending`);
         const scope = [];
-        const authority = { sessionId: request.sessionId, checkId: request.expansionOwnerCheck, scope };
+        const authority = { sessionId: request2.sessionId, checkId: request2.expansionOwnerCheck, scope };
         const ordinalKey = canonicalJson(authority);
         const ordinal = (this.attemptOrdinals.get(ordinalKey) || 0) + 1;
         this.attemptOrdinals.set(ordinalKey, ordinal);
@@ -15398,24 +15422,24 @@ var init_snapshot_store = __esm({
         return event;
       }
       scheduleCatalogRequestAttempt(input) {
-        const request = this.instanceProjection.requestsById[input.requestId];
-        if (!request) {
+        const request2 = this.instanceProjection.requestsById[input.requestId];
+        if (!request2) {
           throw new ClaimKernelError("UNKNOWN_REQUEST", `Unknown catalog request ${input.requestId}`);
         }
         const scope = [];
         const claimIds = exactActiveClaimIds(
           this.requireClaimPlan(),
           this.claimProjection,
-          request.expansionOwnerCheck
+          request2.expansionOwnerCheck
         );
         const event = immutableCanonicalValue({
           version: 1,
           type: "CheckScheduled",
           eventId: this.nextRuntimeEventId(),
-          sessionId: request.sessionId,
-          checkId: request.expansionOwnerCheck,
+          sessionId: request2.sessionId,
+          checkId: request2.expansionOwnerCheck,
           scope,
-          requestId: request.requestId,
+          requestId: request2.requestId,
           attemptId: input.attemptId,
           fence: input.fence,
           claimIds: [...claimIds]
@@ -15972,7 +15996,7 @@ var init_snapshot_store = __esm({
         if (!catalog) componentAuthorityFailure("component catalog projection is unavailable");
         const admission = catalog.parentClaimIds.map((claimId) => this.instanceProjection.claimsById[claimId]).find((claim3) => claim3?.claim === PROOF_ADMITTED_RECEIPT_CLAIM);
         if (!admission?.nodeGenerationId) componentAuthorityFailure("admission generation is unavailable");
-        const request = this.getProofAdmissionRequest(admission.nodeGenerationId);
+        const request2 = this.getProofAdmissionRequest(admission.nodeGenerationId);
         const appliedAuthorityRecord = this.instanceProjection.appliedProofCatalogAuthorityByProject[project.subgraphInstanceId];
         const appliedAuthority = appliedAuthorityRecord && appliedAuthorityRecord.sourceCatalogClaimId === catalog.claimId ? appliedAuthorityRecord : void 0;
         const appliedRow = appliedAuthority?.components.find(
@@ -16001,7 +16025,7 @@ var init_snapshot_store = __esm({
             componentAuthorityFailure("applied Proof WorkItems output is detached from the active component claim");
           }
         }
-        const assembled = assembleProofComponentInvocationAuthority(this.instanceProjection, component, request, currentAuthorityBytes);
+        const assembled = assembleProofComponentInvocationAuthority(this.instanceProjection, component, request2, currentAuthorityBytes);
         if (!currentAuthorityBytes) return assembled;
         return validateProofComponentInvocationAuthority({
           ...assembled,
@@ -16041,8 +16065,8 @@ var init_snapshot_store = __esm({
         exactParentIds(admission.parentClaimIds, [candidate.claimId], "spec_review admission");
         if (typeof admission.nodeGenerationId !== "string") componentAuthorityFailure("spec_review admission generation is unavailable");
         const authority = this.getProofComponentInvocationAuthority(nodeGenerationId);
-        const request = this.getProofAdmissionRequest(admission.nodeGenerationId);
-        const extracted = extractProofAdmissionCandidate(request);
+        const request2 = this.getProofAdmissionRequest(admission.nodeGenerationId);
+        const extracted = extractProofAdmissionCandidate(request2);
         if (extracted.candidateRaw.length === 0 || proofComponentCandidateEnvelopeJson(extracted.candidate) !== extracted.candidateRaw.toString("utf8")) {
           componentAuthorityFailure("spec_review prior candidate bytes are not retained exactly");
         }
@@ -16971,8 +16995,8 @@ var init_snapshot_store = __esm({
         return immutableInstanceProjection(this.instanceProjection);
       }
       getExpansionCoverageProjection(requestId) {
-        const request = this.instanceProjection.requestsById[requestId];
-        const expansion = request ? this.requireClaimPlan().expansionPlan?.byOwner[request.expansionOwnerCheck] : void 0;
+        const request2 = this.instanceProjection.requestsById[requestId];
+        const expansion = request2 ? this.requireClaimPlan().expansionPlan?.byOwner[request2.expansionOwnerCheck] : void 0;
         if (!expansion) {
           throw new ClaimKernelError("UNKNOWN_COVERAGE_REQUEST", `Unknown coverage request ${requestId}`);
         }
@@ -16986,8 +17010,8 @@ var init_snapshot_store = __esm({
       replayExpansionCoverageProjection(requestId) {
         const instanceProjection = this.replayInstanceProjection();
         const claimProjection = this.replayClaimProjection();
-        const request = instanceProjection.requestsById[requestId];
-        const expansion = request ? this.requireClaimPlan().expansionPlan?.byOwner[request.expansionOwnerCheck] : void 0;
+        const request2 = instanceProjection.requestsById[requestId];
+        const expansion = request2 ? this.requireClaimPlan().expansionPlan?.byOwner[request2.expansionOwnerCheck] : void 0;
         if (!expansion) {
           throw new ClaimKernelError("UNKNOWN_COVERAGE_REQUEST", `Unknown coverage request ${requestId}`);
         }
@@ -18994,7 +19018,7 @@ function safeSerialize(value, maxLength = MAX_ATTRIBUTE_LENGTH) {
   try {
     if (value === void 0 || value === null) return String(value);
     const seen = /* @__PURE__ */ new WeakSet();
-    const json2 = JSON.stringify(value, (key, val) => {
+    const json3 = JSON.stringify(value, (key, val) => {
       if (typeof val === "object" && val !== null) {
         if (seen.has(val)) return "[Circular]";
         seen.add(val);
@@ -19004,10 +19028,10 @@ function safeSerialize(value, maxLength = MAX_ATTRIBUTE_LENGTH) {
       }
       return val;
     });
-    if (json2.length > maxLength) {
-      return json2.substring(0, maxLength) + "...[truncated]";
+    if (json3.length > maxLength) {
+      return json3.substring(0, maxLength) + "...[truncated]";
     }
-    return json2;
+    return json3;
   } catch (err) {
     return `[Error serializing: ${err instanceof Error ? err.message : String(err)}]`;
   }
@@ -19096,16 +19120,16 @@ function captureTransformJS(span, code, input, output) {
     span.setAttribute("visor.transform.error", String(err));
   }
 }
-function captureProviderCall(span, providerType, request, response) {
+function captureProviderCall(span, providerType, request2, response) {
   try {
     span.setAttribute("visor.provider.type", providerType);
     const fullCapture = process.env.VISOR_TELEMETRY_FULL_CAPTURE === "true" || process.env.VISOR_TELEMETRY_FULL_CAPTURE === "1";
-    if (request.model) span.setAttribute("visor.provider.request.model", String(request.model));
-    if (request.prompt) {
-      span.setAttribute("visor.provider.request.prompt.length", request.prompt.length);
-      span.setAttribute("visor.provider.request.prompt.preview", request.prompt.substring(0, 500));
+    if (request2.model) span.setAttribute("visor.provider.request.model", String(request2.model));
+    if (request2.prompt) {
+      span.setAttribute("visor.provider.request.prompt.length", request2.prompt.length);
+      span.setAttribute("visor.provider.request.prompt.preview", request2.prompt.substring(0, 500));
       if (fullCapture) {
-        span.setAttribute("visor.provider.request.prompt", safeSerialize(request.prompt));
+        span.setAttribute("visor.provider.request.prompt", safeSerialize(request2.prompt));
       }
     }
     if (response.content) {
@@ -19612,6 +19636,72 @@ var init_docker_compose_sandbox = __esm({
   }
 });
 
+// src/sandbox/checkout.ts
+var import_node_child_process, import_node_events, import_promises3, import_node_path3, import_node_util, git, gitEnv, SandboxCheckouts;
+var init_checkout = __esm({
+  "src/sandbox/checkout.ts"() {
+    "use strict";
+    import_node_child_process = require("child_process");
+    import_node_events = require("events");
+    import_promises3 = require("fs/promises");
+    import_node_path3 = require("path");
+    import_node_util = require("util");
+    git = (0, import_node_util.promisify)(import_node_child_process.execFile);
+    gitEnv = () => ({
+      PATH: process.env.PATH,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_NO_REPLACE_OBJECTS: "1",
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_TERMINAL_PROMPT: "0"
+    });
+    SandboxCheckouts = class {
+      sources = /* @__PURE__ */ new Map();
+      record(id, worktree) {
+        this.sources.set(id, { ...worktree, metadata: { ...worktree.metadata } });
+      }
+      async transfer(id, dependency, target) {
+        const tree = this.sources.get(id);
+        const output = dependency?.output;
+        if (!tree || dependency?.issues?.length || output?.success !== true || output.is_worktree !== true || output.skipped || output.error || output.path !== tree.path || output.worktree_id !== tree.id || output.commit !== tree.commit || output.repository !== tree.metadata.repository || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree.commit))
+          throw new Error(`Missing or mismatched git-checkout evidence for '${id}'`);
+        if (typeof target.importArchive !== "function")
+          throw new Error("Sandbox does not support checkout imports");
+        const [root, bare2] = await Promise.all([
+          (0, import_promises3.realpath)(tree.path),
+          (0, import_promises3.realpath)(tree.metadata.bare_repo_path)
+        ]);
+        const { stdout } = await git(
+          "git",
+          ["-C", root, "rev-parse", "--show-toplevel", "--git-common-dir", "HEAD"],
+          {
+            env: gitEnv(),
+            timeout: 1e4
+          }
+        );
+        const [top, common, head] = stdout.trimEnd().split("\n");
+        if (!top || !common || head !== tree.commit || await (0, import_promises3.realpath)(top) !== root || await (0, import_promises3.realpath)((0, import_node_path3.resolve)(root, common)) !== bare2) {
+          throw new Error(`Checkout '${id}' moved or changed before transfer`);
+        }
+        const producer = (0, import_node_child_process.spawn)("git", ["--git-dir", bare2, "archive", "--format=tar", tree.commit], {
+          stdio: ["ignore", "pipe", "ignore"],
+          env: gitEnv(),
+          timeout: 45e4
+        });
+        try {
+          const [[code]] = await Promise.all([
+            (0, import_node_events.once)(producer, "close"),
+            target.importArchive(producer.stdout, id)
+          ]);
+          if (code !== 0) throw new Error(`Could not archive checkout '${id}'`);
+        } finally {
+          if (producer.exitCode === null && producer.signalCode === null) producer.kill();
+        }
+      }
+    };
+  }
+});
+
 // src/sandbox/cache-volume-manager.ts
 function pathHash(containerPath) {
   return (0, import_crypto9.createHash)("sha256").update(containerPath).digest("hex").slice(0, 8);
@@ -19990,14 +20080,14 @@ function literal(value) {
   if (value.includes("\0")) throw new Error("NUL in sandbox argument");
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
-var import_node_child_process, import_node_crypto2, import_promises3, import_promises4, preamble, SshSandbox;
+var import_node_child_process2, import_node_crypto2, import_promises4, import_promises5, preamble, SshSandbox;
 var init_ssh_sandbox = __esm({
   "src/sandbox/ssh-sandbox.ts"() {
     "use strict";
-    import_node_child_process = require("child_process");
+    import_node_child_process2 = require("child_process");
     import_node_crypto2 = require("crypto");
-    import_promises3 = require("fs/promises");
-    import_promises4 = require("stream/promises");
+    import_promises4 = require("fs/promises");
+    import_promises5 = require("stream/promises");
     init_ssh_archive();
     init_ssh_config();
     preamble = `set -euo pipefail
@@ -20065,8 +20155,8 @@ test "$(id -u)" != 0`;
         ];
         signal?.throwIfAborted();
         let upload;
-        const result = new Promise((resolve20, reject) => {
-          const child = (0, import_node_child_process.execFile)(
+        const result = new Promise((resolve21, reject) => {
+          const child = (0, import_node_child_process2.execFile)(
             "/usr/bin/ssh",
             args,
             {
@@ -20085,12 +20175,12 @@ test "$(id -u)" != 0`;
                   )
                 );
               } else {
-                resolve20({ stdout, stderr, exitCode: Number(error?.code ?? 0) });
+                resolve21({ stdout, stderr, exitCode: Number(error?.code ?? 0) });
               }
             }
           );
           if (archive) {
-            upload = (0, import_promises4.pipeline)(archive, boundedArchive(), child.stdin);
+            upload = (0, import_promises5.pipeline)(archive, boundedArchive(), child.stdin);
           } else {
             child.stdin?.on("error", () => {
             }).end(body);
@@ -20105,7 +20195,7 @@ test "$(id -u)" != 0`;
       async prepare() {
         const t = this.target;
         for (const file of [t.identity_file, t.known_hosts_file]) {
-          const info = await (0, import_promises3.stat)(file);
+          const info = await (0, import_promises4.stat)(file);
           if (!info.isFile() || !info.size || info.uid !== 0 && info.uid !== process.getuid?.() || info.mode & (file === t.identity_file ? 63 : 18)) {
             throw new Error("SSH sandbox requires protected identity and known_hosts files");
           }
@@ -20242,6 +20332,237 @@ rm -rf --one-file-system -- ${this.dir}`,
         );
         if (result.exitCode) throw new Error("SSH sandbox cleanup failed for " + this.dir);
         this.ready = void 0;
+      }
+    };
+  }
+});
+
+// src/sandbox/socket-sandbox.ts
+var socket_sandbox_exports = {};
+__export(socket_sandbox_exports, {
+  SocketSandbox: () => SocketSandbox,
+  serveSandboxes: () => serveSandboxes
+});
+async function json2(body, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of body) {
+    size += chunk.length;
+    if (size > limit) throw Error("Oversized sandbox message");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+async function serveSandboxes(path34, sandboxes) {
+  const targets = /* @__PURE__ */ new Map();
+  for (const [name, config] of Object.entries(sandboxes)) {
+    validateSshSandbox(config);
+    validateRemoteSandbox({
+      engine: "bubblewrap",
+      network: false,
+      transport: { type: "socket", path: path34, target: name }
+    });
+    if (config.network) throw Error("Expected named offline SSH sandbox");
+    targets.set(name, { ...config, network: false, transport: { ...config.transport } });
+  }
+  if (!targets.size) throw Error("Sandbox socket needs an absolute path and SSH targets");
+  let active;
+  let accepting = false;
+  function release(job) {
+    job.abort.abort();
+    return job.cleanup ??= (async () => {
+      await job.pending?.catch(() => {
+      });
+      await job.sandbox.stop();
+      active = void 0;
+    })();
+  }
+  async function execute(job, req) {
+    if (req.url?.startsWith("/archive/")) {
+      const dir = req.url.slice("/archive/".length);
+      if (job.started || !directoryName.test(dir) || job.imported.has(dir))
+        throw Error("Unexpected archive");
+      job.imported.add(dir);
+      await job.sandbox.importArchive(req, dir);
+      return {};
+    }
+    if (req.url !== "/exec") throw Error("Unknown sandbox operation");
+    job.started = true;
+    const data = await json2(req, 6 * maxCommand + 1024);
+    const { command, timeoutMs, maxBuffer } = data;
+    if (Object.keys(data).length !== 3 || typeof command !== "string" || !command || command.includes("\0") || Buffer.byteLength(command) > maxCommand || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeout || !Number.isSafeInteger(maxBuffer) || maxBuffer < 1)
+      throw Error("Invalid sandbox operation");
+    job.abort.signal.throwIfAborted();
+    return job.sandbox.exec({
+      command,
+      env: {},
+      timeoutMs,
+      maxBuffer: Math.min(maxBuffer, maxOutput),
+      signal: job.abort.signal
+    });
+  }
+  const server = (0, import_node_http.createServer)({ requestTimeout: 45e4 }, async (req, res) => {
+    const socket = req.socket;
+    const reject = (status) => {
+      res.writeHead(status, { Connection: "close" }).end();
+    };
+    try {
+      if (!accepting || req.method !== "POST") return reject(400);
+      if (req.url?.startsWith("/open/")) {
+        if (active) return reject(409);
+        const name = req.url.slice("/open/".length);
+        const config = targets.get(name);
+        if (!config) return reject(403);
+        const job2 = {
+          socket,
+          sandbox: new SshSandbox(name, config),
+          abort: new AbortController(),
+          imported: /* @__PURE__ */ new Set(),
+          started: false
+        };
+        active = job2;
+        const life = setTimeout(() => socket.destroy(), 2 * 60 * 6e4).unref();
+        socket.once("close", () => {
+          clearTimeout(life);
+          release(job2).catch(() => {
+          });
+        });
+        return res.end("{}");
+      }
+      const job = active;
+      if (!job || job.socket !== socket || job.cleanup || job.pending) return reject(409);
+      if (req.url === "/stop") {
+        await release(job);
+        res.setHeader("Connection", "close");
+        return res.end("{}");
+      }
+      job.pending = execute(job, req);
+      const result = await job.pending;
+      job.pending = void 0;
+      res.end(JSON.stringify(result));
+    } catch {
+      reject(500);
+    }
+  });
+  server.keepAliveTimeout = 20 * 6e4;
+  server.listen(path34);
+  await (0, import_node_events2.once)(server, "listening");
+  try {
+    await (0, import_promises6.chmod)(path34, 384);
+    accepting = true;
+  } catch (e) {
+    server.close();
+    throw e;
+  }
+  return {
+    async close() {
+      accepting = false;
+      server.close();
+      server.closeAllConnections();
+      if (active) await release(active);
+    }
+  };
+}
+var import_node_events2, import_promises6, import_node_http, import_promises7, maxTimeout, maxOutput, maxCommand, directoryName, SocketSandbox;
+var init_socket_sandbox = __esm({
+  "src/sandbox/socket-sandbox.ts"() {
+    "use strict";
+    import_node_events2 = require("events");
+    import_promises6 = require("fs/promises");
+    import_node_http = require("http");
+    import_promises7 = require("stream/promises");
+    init_ssh_archive();
+    init_ssh_config();
+    init_ssh_sandbox();
+    maxTimeout = 25 * 6e4;
+    maxOutput = 1024 * 1024;
+    maxCommand = 64 * 1024;
+    directoryName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+    SocketSandbox = class {
+      constructor(name, config) {
+        this.name = name;
+        this.config = config;
+        validateRemoteSandbox(config);
+        if (config.transport?.type !== "socket" || config.network !== false)
+          throw Error("Expected offline socket sandbox");
+        this.path = config.transport.path;
+        this.target = config.transport.target;
+      }
+      name;
+      config;
+      agent = new import_node_http.Agent({ keepAlive: true, maxSockets: 1 });
+      path;
+      target;
+      pending = Promise.resolve();
+      opened = false;
+      stopping;
+      async send(path34, data, signal) {
+        const req = (0, import_node_http.request)({ method: "POST", socketPath: this.path, agent: this.agent, path: path34, signal });
+        const response = (0, import_node_events2.once)(req, "response").then(async ([message]) => {
+          const res = message;
+          if (res.statusCode !== 200) {
+            res.resume();
+            throw Error(res.statusCode === 409 ? "Sandbox busy" : "Sandbox request failed");
+          }
+          return json2(res, 12 * maxOutput + 1024);
+        });
+        if (typeof data === "string") req.end(data);
+        else return (await Promise.all([response, (0, import_promises7.pipeline)(data, boundedArchive(), req)]))[0];
+        return response;
+      }
+      enqueue(fn) {
+        if (this.stopping) return Promise.reject(Error("Sandbox has stopped"));
+        const next = this.pending.then(async () => {
+          if (!this.opened) {
+            await this.send("/open/" + this.target, "", AbortSignal.timeout(15e3));
+            this.opened = true;
+          }
+          return fn();
+        });
+        this.pending = next.then(() => void 0);
+        this.pending.catch(() => this.agent.destroy());
+        return next;
+      }
+      async importArchive(source, directory) {
+        const earlyError = () => {
+        };
+        source.on("error", earlyError);
+        try {
+          await this.enqueue(async () => {
+            if (!directoryName.test(directory)) throw Error("Invalid archive directory");
+            await this.send("/archive/" + directory, source, AbortSignal.timeout(45e4));
+          });
+        } catch (error) {
+          source.destroy();
+          throw error;
+        } finally {
+          source.off("error", earlyError);
+        }
+      }
+      exec({
+        command,
+        env,
+        timeoutMs,
+        maxBuffer,
+        signal
+      }) {
+        return this.enqueue(async () => {
+          if (Object.keys(env).length) throw Error("Socket sandbox does not forward environment");
+          const deadline = AbortSignal.timeout(maxTimeout + 15e4);
+          const result = await this.send(
+            "/exec",
+            JSON.stringify({ command, timeoutMs, maxBuffer }),
+            signal ? AbortSignal.any([signal, deadline]) : deadline
+          );
+          if (typeof result.stdout !== "string" || typeof result.stderr !== "string" || !Number.isInteger(result.exitCode))
+            throw Error("Invalid sandbox result");
+          return result;
+        });
+      }
+      stop() {
+        return this.stopping ??= this.pending.then(async () => {
+          if (this.opened) await this.send("/stop", "", AbortSignal.timeout(45e3));
+        }).finally(() => this.agent.destroy());
       }
     };
   }
@@ -20548,11 +20869,13 @@ var init_sandbox_manager = __esm({
     import_fs6 = require("fs");
     init_docker_image_sandbox();
     init_docker_compose_sandbox();
+    init_checkout();
     init_cache_volume_manager();
     init_compose_generator();
     init_logger();
     init_sandbox_telemetry();
     SandboxManager = class {
+      checkouts = new SandboxCheckouts();
       sandboxDefs;
       repoPath;
       gitBranch;
@@ -20599,8 +20922,8 @@ var init_sandbox_manager = __esm({
           throw new Error(`Sandbox '${name}' is not defined`);
         }
         if (config.transport !== void 0) {
-          const { SshSandbox: SshSandbox2 } = (init_ssh_sandbox(), __toCommonJS(ssh_sandbox_exports));
-          const instance = new SshSandbox2(name, config);
+          const Remote = config.transport.type === "socket" ? (init_socket_sandbox(), __toCommonJS(socket_sandbox_exports)).SocketSandbox : (init_ssh_sandbox(), __toCommonJS(ssh_sandbox_exports)).SshSandbox;
+          const instance = new Remote(name, config);
           this.instances.set(name, instance);
           return instance;
         }
@@ -20795,6 +21118,7 @@ var init_sandbox_manager = __esm({
               addEvent2("visor.sandbox.stopped", { "visor.sandbox.name": name });
               logger.info(`Stopped sandbox '${name}'`);
             } catch (err) {
+              if (this.sandboxDefs[name]?.transport) throw err;
               logger.warn(`Failed to stop sandbox '${name}': ${err}`);
             }
             const config = this.sandboxDefs[name];
@@ -20805,8 +21129,9 @@ var init_sandbox_manager = __esm({
               }
             }
           });
-          await Promise.allSettled(stopPromises);
+          const results = await Promise.allSettled(stopPromises);
           this.instances.clear();
+          if (results.some((r) => r.status === "rejected")) throw Error("Remote cleanup unconfirmed");
         });
       }
     };
@@ -21128,7 +21453,7 @@ var init_check_runner = __esm({
        * 5. Return as ReviewSummary
        */
       static async runCheck(sandboxManager, sandboxName, sandboxConfig, checkConfig, prInfo, dependencyResults, timeoutMs, workspaceDefaults, serviceEnvVars) {
-        if (sandboxConfig.transport?.type === "ssh") {
+        if (sandboxConfig.transport !== void 0) {
           throw new Error("SSH sandboxes cannot run a serialized child Visor check");
         }
         const checkName = checkConfig.name || "unknown";
@@ -21403,7 +21728,7 @@ async function executeWithSandboxRouting(checkId, checkConfig, context2, prInfo,
     throw new Error(`Sandbox '${sandboxName}' not found in sandboxes configuration`);
   }
   const projectMetas = projectMeta ? Array.isArray(projectMeta) ? projectMeta : [projectMeta] : extractProjectMeta(dependencyResults);
-  if (sandboxConfig.transport?.type === "ssh") {
+  if (sandboxConfig.transport !== void 0) {
     if (required !== sandboxName) {
       throw new Error(
         `Check '${checkId}' must select SSH sandbox '${sandboxName}' in trusted config`
@@ -21411,6 +21736,14 @@ async function executeWithSandboxRouting(checkId, checkConfig, context2, prInfo,
     }
     if (projectMetas.some((meta) => meta.services && Object.keys(meta.services).length > 0)) {
       throw new Error("SSH sandbox does not support project services");
+    }
+    const source = checkConfig.sandbox_checkout;
+    if (source !== void 0) {
+      await sandboxManager.checkouts.transfer(
+        source,
+        dependencyResults.get(source),
+        await sandboxManager.getOrStart(sandboxName)
+      );
     }
     return remoteSandbox.run(
       { exec: (options) => sandboxManager.exec(sandboxName, options) },
@@ -21542,7 +21875,7 @@ var init_debounce_manager = __esm({
         }
         const actualMs = effectiveDebounceMs(debounceMs);
         return new Promise(
-          (resolve20, reject) => {
+          (resolve21, reject) => {
             const existing = this.pending.get(key);
             if (existing) {
               clearTimeout(existing.timer);
@@ -21575,7 +21908,7 @@ var init_debounce_manager = __esm({
               this.executing.add(key);
               try {
                 const result = await fn();
-                resolve20({ outcome: "executed", result });
+                resolve21({ outcome: "executed", result });
               } catch (err) {
                 reject(err);
               } finally {
@@ -21587,7 +21920,7 @@ var init_debounce_manager = __esm({
               timer,
               invocations,
               firstInvocationTime: firstTime,
-              resolve: resolve20,
+              resolve: resolve21,
               reject,
               fn
             });
@@ -21693,8 +22026,8 @@ function controllerRejected(reason) {
 function mirrorNativePromise(value, code) {
   let resolveMirror;
   let rejectMirror;
-  const mirror = new ControllerPromise((resolve20, reject) => {
-    resolveMirror = resolve20;
+  const mirror = new ControllerPromise((resolve21, reject) => {
+    resolveMirror = resolve21;
     rejectMirror = reject;
   });
   try {
@@ -21750,12 +22083,12 @@ function snapshotReadonlyMap(source, copies) {
   const view = Object.freeze(shell);
   return view;
 }
-function snapshotManagedRunStartRequest(request) {
-  const hasProofAdmissionRequest = request.proofAdmissionRequest !== void 0;
-  const hasProofProjectReconciliationRequest = request.proofProjectReconciliationRequest !== void 0;
-  const hasReinspectionContext = request.reinspectionContext !== void 0;
-  const proofAdmission = request.checkConfig.type === "proof-admit";
-  const proofProjectReconciliation = request.checkConfig.type === PROOF_PROJECT_RECONCILE_PROVIDER_TYPE;
+function snapshotManagedRunStartRequest(request2) {
+  const hasProofAdmissionRequest = request2.proofAdmissionRequest !== void 0;
+  const hasProofProjectReconciliationRequest = request2.proofProjectReconciliationRequest !== void 0;
+  const hasReinspectionContext = request2.reinspectionContext !== void 0;
+  const proofAdmission = request2.checkConfig.type === "proof-admit";
+  const proofProjectReconciliation = request2.checkConfig.type === PROOF_PROJECT_RECONCILE_PROVIDER_TYPE;
   if (hasProofAdmissionRequest && hasProofProjectReconciliationRequest) {
     throw new Error("PROOF_REQUEST_FIELDS_MUTUALLY_EXCLUSIVE");
   }
@@ -21767,16 +22100,16 @@ function snapshotManagedRunStartRequest(request) {
   }
   const copies = /* @__PURE__ */ new WeakMap();
   const snapshot = {
-    prInfo: copyAndFreezePlainData(request.prInfo, copies),
-    checkConfig: copyAndFreezePlainData(request.checkConfig, copies),
-    dependencyResults: snapshotReadonlyMap(request.dependencyResults, copies),
-    executionContext: copyAndFreezePlainData(request.executionContext, copies),
-    binding: copyAndFreezePlainData(request.binding, copies),
-    executionConfigDigest: request.executionConfigDigest,
-    workingDirectory: request.workingDirectory,
-    ...hasProofAdmissionRequest ? { proofAdmissionRequest: request.proofAdmissionRequest } : {},
-    ...hasProofProjectReconciliationRequest ? { proofProjectReconciliationRequest: request.proofProjectReconciliationRequest } : {},
-    ...hasReinspectionContext ? { reinspectionContext: copyAndFreezePlainData(request.reinspectionContext, copies) } : {}
+    prInfo: copyAndFreezePlainData(request2.prInfo, copies),
+    checkConfig: copyAndFreezePlainData(request2.checkConfig, copies),
+    dependencyResults: snapshotReadonlyMap(request2.dependencyResults, copies),
+    executionContext: copyAndFreezePlainData(request2.executionContext, copies),
+    binding: copyAndFreezePlainData(request2.binding, copies),
+    executionConfigDigest: request2.executionConfigDigest,
+    workingDirectory: request2.workingDirectory,
+    ...hasProofAdmissionRequest ? { proofAdmissionRequest: request2.proofAdmissionRequest } : {},
+    ...hasProofProjectReconciliationRequest ? { proofProjectReconciliationRequest: request2.proofProjectReconciliationRequest } : {},
+    ...hasReinspectionContext ? { reinspectionContext: copyAndFreezePlainData(request2.reinspectionContext, copies) } : {}
   };
   return Object.freeze(snapshot);
 }
@@ -22025,13 +22358,13 @@ function frozenSettledResult(result) {
   return result.status === "fulfilled" ? Object.freeze({ status: "fulfilled", value: result.value }) : Object.freeze({ status: "rejected", reason: result.reason });
 }
 function settleCancelAndClose(cancel, close) {
-  return new ControllerPromise((resolve20) => {
+  return new ControllerPromise((resolve21) => {
     let remaining = 2;
     let cancelResult;
     let closeResult;
     const settled2 = () => {
       remaining--;
-      if (remaining === 0) resolve20([cancelResult, closeResult]);
+      if (remaining === 0) resolve21([cancelResult, closeResult]);
     };
     Reflect.apply(controllerPromiseThen, cancel, [
       (value) => {
@@ -22059,7 +22392,7 @@ function armManagedRunDeadline(input) {
   let didFire = false;
   let cleared = false;
   let timer;
-  const fired = new ControllerPromise((resolve20) => {
+  const fired = new ControllerPromise((resolve21) => {
     timer = setTimeout(() => {
       didFire = true;
       let cancelRequested = true;
@@ -22086,12 +22419,12 @@ function armManagedRunDeadline(input) {
       observeRejection(close);
       if (!cancel) {
         void Reflect.apply(controllerPromiseThen, close, [
-          (value) => resolve20(Object.freeze({
+          (value) => resolve21(Object.freeze({
             cancel: null,
             close: frozenSettledResult({ status: "fulfilled", value }),
             cancelRequested: false
           })),
-          (reason) => resolve20(Object.freeze({
+          (reason) => resolve21(Object.freeze({
             cancel: null,
             close: frozenSettledResult({
               status: "rejected",
@@ -22103,7 +22436,7 @@ function armManagedRunDeadline(input) {
         return;
       }
       void Reflect.apply(controllerPromiseThen, settleCancelAndClose(cancel, close), [
-        (results) => resolve20(Object.freeze({
+        (results) => resolve21(Object.freeze({
           cancel: frozenSettledResult(results[0]),
           close: frozenSettledResult(results[1]),
           cancelRequested: true
@@ -22584,7 +22917,7 @@ async function connectRemoteTools(sandbox, config, options) {
     }
   });
   await server.connect(peer);
-  const root = (0, import_node_fs2.mkdtempSync)((0, import_node_path3.join)((0, import_node_os2.tmpdir)(), "visor-empty-"));
+  const root = (0, import_node_fs2.mkdtempSync)((0, import_node_path4.join)((0, import_node_os2.tmpdir)(), "visor-empty-"));
   Object.assign(options, {
     path: root,
     cwd: root,
@@ -22633,13 +22966,13 @@ async function connectRemoteTools(sandbox, config, options) {
     }
   };
 }
-var import_node_fs2, import_node_os2, import_node_path3, import_inMemory, import_server, import_types, defaultToolTimeoutMs, transportMarginMs, maxToolTimeoutMs, tools;
+var import_node_fs2, import_node_os2, import_node_path4, import_inMemory, import_server, import_types, defaultToolTimeoutMs, transportMarginMs, maxToolTimeoutMs, tools;
 var init_remote_ai_tools = __esm({
   "src/sandbox/remote-ai-tools.ts"() {
     "use strict";
     import_node_fs2 = require("fs");
     import_node_os2 = require("os");
-    import_node_path3 = require("path");
+    import_node_path4 = require("path");
     import_inMemory = require("@modelcontextprotocol/sdk/inMemory.js");
     import_server = require("@modelcontextprotocol/sdk/server/index.js");
     import_types = require("@modelcontextprotocol/sdk/types.js");
@@ -22701,7 +23034,7 @@ function names(value, label) {
   return [...new Set(value)];
 }
 async function resolveSkillGrant(check, skill, policyPath = hostSkillPolicy, selection = {}) {
-  if (!policyPath || !(0, import_node_path4.isAbsolute)(policyPath))
+  if (!policyPath || !(0, import_node_path5.isAbsolute)(policyPath))
     throw new Error("Missing absolute VISOR_SKILL_POLICY");
   const selecting = selection.skills !== void 0 || selection.plugins !== void 0;
   if (!check || check === "unknown" || (skill === void 0 ? !selecting : typeof skill !== "string" || !/^[a-z0-9-]+$/.test(skill))) {
@@ -22728,7 +23061,7 @@ async function resolveSkillGrant(check, skill, policyPath = hostSkillPolicy, sel
   }
   let allow = catalogue ? names(binding.catalog, "catalogue") : [.../* @__PURE__ */ new Set([name, ...names(binding.dependencies ?? [], "skill dependencies")])];
   const { root, sha256 } = source ? await installPlugin(source, policyPath) : policy;
-  if (typeof root !== "string" || !(0, import_node_path4.isAbsolute)(root) || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) {
+  if (typeof root !== "string" || !(0, import_node_path5.isAbsolute)(root) || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) {
     throw new Error("Invalid skill bundle pin");
   }
   if (selecting) {
@@ -22783,24 +23116,24 @@ function guardSkillTools(events) {
     if (failed) throw new Error("Required skill tool failed. The result is incomplete.");
   };
 }
-var import_node_path4;
+var import_node_path5;
 var init_skill_policy = __esm({
   "src/policy/skill-policy.ts"() {
     "use strict";
     init_skill_host();
-    import_node_path4 = require("path");
+    import_node_path5 = require("path");
   }
 });
 
 // src/utils/recover-review.ts
-async function recoverReview(agent, request, response, schema, cleanup, signal) {
+async function recoverReview(agent, request2, response, schema, cleanup, signal) {
   const contract = JSON.parse(schema);
   const validate = new import_ajv2.default({ strict: false, allowUnionTypes: true }).compile(contract);
   const raw = response.match(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g) ?? [];
   const parse3 = (text2) => {
     try {
-      const json2 = text2.replace(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g, "").trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
-      return JSON.parse(json2);
+      const json3 = text2.replace(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g, "").trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
+      return JSON.parse(json3);
     } catch {
       return void 0;
     }
@@ -22841,7 +23174,7 @@ async function recoverReview(agent, request, response, schema, cleanup, signal) 
     if (signal?.aborted || agent.cancelled || child.fallbackManager || runtime.apiType !== child.apiType || runtime.model !== child.model) {
       throw new Error("Code-review recovery cancelled or provider changed");
     }
-    const original = typeof request === "function" ? await request() : request;
+    const original = typeof request2 === "function" ? await request2() : request2;
     if (signal?.aborted || agent.cancelled) throw new Error("Code-review recovery cancelled");
     const retryContract = {
       ...contract,
@@ -23456,7 +23789,7 @@ async function renderMermaidToPng(mermaidCode) {
     if (chromiumPath) {
       env.PUPPETEER_EXECUTABLE_PATH = chromiumPath;
     }
-    const result = await new Promise((resolve20) => {
+    const result = await new Promise((resolve21) => {
       const proc = (0, import_child_process7.spawn)(
         "npx",
         [
@@ -23490,13 +23823,13 @@ async function renderMermaidToPng(mermaidCode) {
       });
       proc.on("close", (code) => {
         if (code === 0) {
-          resolve20({ success: true });
+          resolve21({ success: true });
         } else {
-          resolve20({ success: false, error: stderr || `Exit code ${code}` });
+          resolve21({ success: false, error: stderr || `Exit code ${code}` });
         }
       });
       proc.on("error", (err) => {
-        resolve20({ success: false, error: err.message });
+        resolve21({ success: false, error: err.message });
       });
     });
     if (!result.success) {
@@ -24960,10 +25293,10 @@ var init_ai_review_service = __esm({
         let deadlineMs = ms;
         let timedOut = false;
         try {
-          const guardedCall = new Promise((resolve20, reject) => {
+          const guardedCall = new Promise((resolve21, reject) => {
             p.then(
               (value) => {
-                if (!timedOut) resolve20(value);
+                if (!timedOut) resolve21(value);
               },
               (error) => {
                 if (!timedOut) reject(error);
@@ -25101,7 +25434,7 @@ var init_ai_review_service = __esm({
       cleanupProbeAgent(agent) {
         const cleanup = agent.cleanup;
         if (typeof cleanup !== "function") return Promise.resolve();
-        return new Promise((resolve20) => {
+        return new Promise((resolve21) => {
           let settled2 = false;
           const finish = (warning) => {
             if (settled2) return;
@@ -25113,7 +25446,7 @@ var init_ai_review_service = __esm({
               } catch {
               }
             }
-            resolve20();
+            resolve21();
           };
           const timer = setTimeout(() => finish("timed_out"), PROBE_AGENT_CLEANUP_TIMEOUT_MS);
           let result;
@@ -27064,7 +27397,7 @@ ${"=".repeat(60)}
        * Generate mock response for testing
        */
       async generateMockResponse(_prompt, _checkName, _schema) {
-        await new Promise((resolve20) => setTimeout(resolve20, 500));
+        await new Promise((resolve21) => setTimeout(resolve21, 500));
         const name = (_checkName || "").toLowerCase();
         if (name.includes("extract-facts")) {
           const arr = Array.from({ length: 6 }, (_, i) => ({
@@ -27387,12 +27720,12 @@ __export(command_executor_exports, {
 function shellQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
-var import_child_process8, import_promises5, import_os2, import_path10, import_util9, E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandExecutor, commandExecutor;
+var import_child_process8, import_promises8, import_os2, import_path10, import_util9, E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandExecutor, commandExecutor;
 var init_command_executor = __esm({
   "src/utils/command-executor.ts"() {
     "use strict";
     import_child_process8 = require("child_process");
-    import_promises5 = require("fs/promises");
+    import_promises8 = require("fs/promises");
     import_os2 = require("os");
     import_path10 = require("path");
     import_util9 = require("util");
@@ -27457,12 +27790,12 @@ var init_command_executor = __esm({
        * Also strips the env to essential vars to avoid a second E2BIG from a bloated env.
        */
       async executeE2BigFallback(command, options, timeout) {
-        const tempDir = await (0, import_promises5.mkdtemp)((0, import_path10.join)((0, import_os2.tmpdir)(), E2BIG_FALLBACK_TEMP_PREFIX));
+        const tempDir = await (0, import_promises8.mkdtemp)((0, import_path10.join)((0, import_os2.tmpdir)(), E2BIG_FALLBACK_TEMP_PREFIX));
         try {
-          await (0, import_promises5.chmod)(tempDir, 448);
+          await (0, import_promises8.chmod)(tempDir, 448);
           const scriptPath = (0, import_path10.join)(tempDir, "command.sh");
-          await (0, import_promises5.writeFile)(scriptPath, command, { encoding: "utf8", mode: 384 });
-          await (0, import_promises5.chmod)(scriptPath, 384);
+          await (0, import_promises8.writeFile)(scriptPath, command, { encoding: "utf8", mode: 384 });
+          await (0, import_promises8.chmod)(scriptPath, 384);
           let fallbackEnv = options.env;
           if (fallbackEnv) {
             let envSize = 0;
@@ -27495,7 +27828,7 @@ var init_command_executor = __esm({
             return this.handleExecutionError(error, timeout);
           }
         } finally {
-          await (0, import_promises5.rm)(tempDir, { recursive: true, force: true });
+          await (0, import_promises8.rm)(tempDir, { recursive: true, force: true });
         }
       }
       /**
@@ -27548,7 +27881,7 @@ var init_command_executor = __esm({
        * Execute command with stdin input
        */
       executeWithStdin(command, options) {
-        return new Promise((resolve20, reject) => {
+        return new Promise((resolve21, reject) => {
           const childProcess = (0, import_child_process8.exec)(
             command,
             {
@@ -27560,9 +27893,9 @@ var init_command_executor = __esm({
               if (error && error.killed && (error.code === "ETIMEDOUT" || error.signal === "SIGTERM")) {
                 reject(new Error(`Command timed out after ${options.timeout || 3e4}ms`));
               } else if (error) {
-                resolve20(this.handleExecutionError(error, options.timeout || 3e4, { stdout, stderr }));
+                resolve21(this.handleExecutionError(error, options.timeout || 3e4, { stdout, stderr }));
               } else {
-                resolve20({
+                resolve21({
                   stdout: stdout || "",
                   stderr: stderr || "",
                   exitCode: 0
@@ -27694,7 +28027,7 @@ async function rateLimitedFetch(url, options, rateLimitConfig) {
     logger.verbose(
       `[rate-limiter] 429 on ${url} (bucket: ${key}), retry ${attempt + 1}/${maxRetries} in ${delayMs}ms`
     );
-    await new Promise((resolve20) => setTimeout(resolve20, delayMs));
+    await new Promise((resolve21) => setTimeout(resolve21, delayMs));
   }
   return fetch(url, options);
 }
@@ -27743,8 +28076,8 @@ var init_rate_limiter = __esm({
           return;
         }
         const waitMs = Math.ceil((1 - this.tokens) / this.refillRate);
-        return new Promise((resolve20) => {
-          const entry = { resolve: resolve20 };
+        return new Promise((resolve21) => {
+          const entry = { resolve: resolve21 };
           this.waitQueue.push(entry);
           setTimeout(() => {
             const idx = this.waitQueue.indexOf(entry);
@@ -27755,7 +28088,7 @@ var init_rate_limiter = __esm({
             if (this.tokens >= 1) {
               this.tokens -= 1;
             }
-            resolve20();
+            resolve21();
           }, waitMs);
         });
       }
@@ -27829,7 +28162,7 @@ async function readTextFromPathOrUrl(location) {
     }
     return await res.text();
   }
-  return await import_promises6.default.readFile(location, "utf8");
+  return await import_promises9.default.readFile(location, "utf8");
 }
 function parseJsonOrYaml(raw, location) {
   const ext = import_path11.default.extname(location).toLowerCase();
@@ -28491,11 +28824,11 @@ async function executeMappedApiTool(mappedTool, args) {
     clearTimeout(timeout);
   }
 }
-var import_promises6, import_path11, import_js_yaml2, import_swagger_parser, import_deepmerge, import_jsonpath_plus, import_minimatch, HTTP_METHODS, ApiToolRegistry;
+var import_promises9, import_path11, import_js_yaml2, import_swagger_parser, import_deepmerge, import_jsonpath_plus, import_minimatch, HTTP_METHODS, ApiToolRegistry;
 var init_api_tool_executor = __esm({
   "src/providers/api-tool-executor.ts"() {
     "use strict";
-    import_promises6 = __toESM(require("fs/promises"));
+    import_promises9 = __toESM(require("fs/promises"));
     import_path11 = __toESM(require("path"));
     import_js_yaml2 = __toESM(require("js-yaml"));
     import_swagger_parser = __toESM(require("@apidevtools/swagger-parser"));
@@ -32091,7 +32424,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -32107,7 +32440,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -32193,6 +32526,10 @@ var init_config_schema = __esm({
             require_sandbox: {
               type: "boolean",
               description: "Require an explicitly configured sandbox for this check and prohibit host fallback."
+            },
+            sandbox_checkout: {
+              type: "string",
+              description: "Import a direct git-checkout dependency into /workspace/<step id> before remote execution."
             },
             policy: {
               $ref: "#/definitions/StepPolicyOverride",
@@ -33060,7 +33397,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -33075,13 +33412,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>": {
+        "Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>": {
           type: "object",
           additionalProperties: false
         },
@@ -33799,7 +34136,31 @@ var init_config_schema = __esm({
               description: "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)"
             },
             transport: {
-              $ref: "#/definitions/SshTransportConfig",
+              anyOf: [
+                {
+                  $ref: "#/definitions/SshTransportConfig"
+                },
+                {
+                  type: "object",
+                  properties: {
+                    type: {
+                      type: "string",
+                      const: "socket"
+                    },
+                    path: {
+                      type: "string"
+                    },
+                    target: {
+                      type: "string"
+                    }
+                  },
+                  required: ["type", "path", "target"],
+                  additionalProperties: false,
+                  patternProperties: {
+                    "^x-": {}
+                  }
+                }
+              ],
               description: "Remote execution is opt-in. SSH is supported only with Bubblewrap."
             },
             image: {
@@ -35485,12 +35846,12 @@ var init_config = __esm({
        */
       async findGitRepositoryRoot() {
         try {
-          const git = (0, import_simple_git.default)();
-          const isRepo = await git.checkIsRepo();
+          const git2 = (0, import_simple_git.default)();
+          const isRepo = await git2.checkIsRepo();
           if (!isRepo) {
             return null;
           }
-          const rootDir = await git.revparse(["--show-toplevel"]);
+          const rootDir = await git2.revparse(["--show-toplevel"]);
           return rootDir.trim();
         } catch {
           return null;
@@ -36067,7 +36428,7 @@ ${errors}`);
         }
         if (config.transport !== void 0) {
           try {
-            validateSshSandbox(config);
+            validateRemoteSandbox(config);
           } catch (err) {
             errors.push({ field: `sandboxes.${name}.transport`, message: err.message });
           }
@@ -36994,6 +37355,7 @@ var init_workflow_check_provider = __esm({
   "src/providers/workflow-check-provider.ts"() {
     "use strict";
     init_check_provider_interface();
+    init_sandbox_manager();
     init_assistant_skills();
     init_workflow_registry();
     init_workflow_executor();
@@ -37543,7 +37905,14 @@ var init_workflow_check_provider = __esm({
             }
           };
         }
+        const definitions = workflowConfig.sandboxes;
+        const sandboxManager = definitions && Object.values(definitions).some((def) => def.transport) ? new SandboxManager(
+          definitions,
+          parentContext?.workingDirectory || process.cwd(),
+          "unknown"
+        ) : void 0;
         const childContext = {
+          sandboxManager,
           mode: "state-machine",
           config: workflowConfig,
           checks: checksMetadata,
@@ -37581,7 +37950,9 @@ var init_workflow_check_provider = __esm({
         logger.info(
           `[WorkflowProvider] Executing nested workflow '${workflow.id}' at depth ${currentDepth + 1}`
         );
-        const result = await runner.run();
+        const result = await runner.run().finally(async () => {
+          await sandboxManager?.stopAll();
+        });
         if (parentContext?.journal && parentContext?.sessionId) {
           const parentJournal = parentContext.journal;
           const childSnapshot = childJournal.beginSnapshot();
@@ -38725,7 +39096,7 @@ async function migrateJsonToBackend(jsonPath, backend) {
   const resolvedPath = import_path13.default.resolve(process.cwd(), jsonPath);
   let content;
   try {
-    content = await import_promises7.default.readFile(resolvedPath, "utf-8");
+    content = await import_promises10.default.readFile(resolvedPath, "utf-8");
   } catch (err) {
     if (err.code === "ENOENT") {
       return 0;
@@ -38772,7 +39143,7 @@ async function migrateJsonToBackend(jsonPath, backend) {
 async function renameToMigrated(resolvedPath) {
   const migratedPath = `${resolvedPath}.migrated`;
   try {
-    await import_promises7.default.rename(resolvedPath, migratedPath);
+    await import_promises10.default.rename(resolvedPath, migratedPath);
     logger.info(`[JsonMigrator] Backed up ${resolvedPath} \u2192 ${migratedPath}`);
   } catch (err) {
     logger.warn(
@@ -38780,11 +39151,11 @@ async function renameToMigrated(resolvedPath) {
     );
   }
 }
-var import_promises7, import_path13;
+var import_promises10, import_path13;
 var init_json_migrator = __esm({
   "src/scheduler/store/json-migrator.ts"() {
     "use strict";
-    import_promises7 = __toESM(require("fs/promises"));
+    import_promises10 = __toESM(require("fs/promises"));
     import_path13 = __toESM(require("path"));
     init_logger();
   }
@@ -46112,7 +46483,7 @@ var init_mcp_custom_sse_server = __esm({
        * Returns the actual bound port number
        */
       async start() {
-        return new Promise((resolve20, reject) => {
+        return new Promise((resolve21, reject) => {
           try {
             this.server = import_http.default.createServer((req, res) => {
               this.handleRequest(req, res).catch((error) => {
@@ -46146,7 +46517,7 @@ var init_mcp_custom_sse_server = __esm({
                 );
               }
               this.startKeepalive();
-              resolve20(this.port);
+              resolve21(this.port);
             });
           } catch (error) {
             reject(error);
@@ -46256,7 +46627,7 @@ var init_mcp_custom_sse_server = __esm({
             logger.debug(
               `[CustomToolsSSEServer:${this.sessionId}] Grace period before stop: ${waitMs}ms (activeToolCalls=${this.activeToolCalls})`
             );
-            await new Promise((resolve20) => setTimeout(resolve20, waitMs));
+            await new Promise((resolve21) => setTimeout(resolve21, waitMs));
           }
         }
         if (this.activeToolCalls > 0) {
@@ -46265,7 +46636,7 @@ var init_mcp_custom_sse_server = __esm({
             `[CustomToolsSSEServer:${this.sessionId}] Waiting for ${this.activeToolCalls} active tool call(s) before stop`
           );
           while (this.activeToolCalls > 0 && Date.now() - startedAt < effectiveDrainTimeoutMs) {
-            await new Promise((resolve20) => setTimeout(resolve20, 250));
+            await new Promise((resolve21) => setTimeout(resolve21, 250));
           }
           if (this.activeToolCalls > 0) {
             logger.warn(
@@ -46291,21 +46662,21 @@ var init_mcp_custom_sse_server = __esm({
         }
         this.connections.clear();
         if (this.server) {
-          await new Promise((resolve20, reject) => {
+          await new Promise((resolve21, reject) => {
             const timeout = setTimeout(() => {
               if (this.debug) {
                 logger.debug(
                   `[CustomToolsSSEServer:${this.sessionId}] Force closing server after timeout`
                 );
               }
-              this.server?.close(() => resolve20());
+              this.server?.close(() => resolve21());
             }, 5e3);
             this.server.close((error) => {
               clearTimeout(timeout);
               if (error) {
                 reject(error);
               } else {
-                resolve20();
+                resolve21();
               }
             });
           });
@@ -46544,18 +46915,18 @@ var init_mcp_custom_sse_server = __esm({
           return;
         }
         if (message.method === "tools/call") {
-          const request = message;
-          const argsPreview = JSON.stringify(request.params.arguments).substring(0, 200);
+          const request2 = message;
+          const argsPreview = JSON.stringify(request2.params.arguments).substring(0, 200);
           logger.info(
-            `[CustomToolsSSEServer:${this.sessionId}] Received tools/call for '${request.params.name}' id=${request.id} args=${argsPreview}`
+            `[CustomToolsSSEServer:${this.sessionId}] Received tools/call for '${request2.params.name}' id=${request2.id} args=${argsPreview}`
           );
           const response = await this.handleToolCall(
-            request.id,
-            request.params.name,
-            request.params.arguments
+            request2.id,
+            request2.params.name,
+            request2.params.arguments
           );
           logger.info(
-            `[CustomToolsSSEServer:${this.sessionId}] Sending response for '${request.params.name}' id=${request.id} hasError=${!!response.error}`
+            `[CustomToolsSSEServer:${this.sessionId}] Sending response for '${request2.params.name}' id=${request2.id} hasError=${!!response.error}`
           );
           this.sendSSE(connection, "message", response);
           return;
@@ -46880,7 +47251,7 @@ var init_mcp_custom_sse_server = __esm({
               logger.warn(
                 `[CustomToolsSSEServer:${this.sessionId}] Tool ${toolName} failed (attempt ${attempt + 1}/${retryCount + 1}): ${errorMsg}. Retrying in ${delay}ms`
               );
-              await new Promise((resolve20) => setTimeout(resolve20, delay));
+              await new Promise((resolve21) => setTimeout(resolve21, delay));
               attempt++;
             }
           }
@@ -47341,7 +47712,7 @@ function resolveIsolatedWriterWorktree(selector, dependencyResults, sessionInfo,
   aiConfig.codexWorkingDirectoryFrom = selector;
   return selectedRoot;
 }
-var import_promises8, import_fs14, import_child_process9, import_path15, LUNA_READONLY_PROFILE2, LUNA_READONLY_TOOLS2, LUNA_ISOLATED_WRITER_PROFILE2, LUNA_WRITER_TOOLS, AICheckProvider;
+var import_promises11, import_fs14, import_child_process9, import_path15, LUNA_READONLY_PROFILE2, LUNA_READONLY_TOOLS2, LUNA_ISOLATED_WRITER_PROFILE2, LUNA_WRITER_TOOLS, AICheckProvider;
 var init_ai_check_provider = __esm({
   "src/providers/ai-check-provider.ts"() {
     "use strict";
@@ -47354,7 +47725,7 @@ var init_ai_check_provider = __esm({
     init_env_resolver();
     init_issue_filter();
     init_liquid_extensions();
-    import_promises8 = __toESM(require("fs/promises"));
+    import_promises11 = __toESM(require("fs/promises"));
     import_fs14 = __toESM(require("fs"));
     import_child_process9 = require("child_process");
     import_path15 = __toESM(require("path"));
@@ -47613,7 +47984,7 @@ var init_ai_check_provider = __esm({
           throw new Error("Invalid prompt file path: path traversal detected");
         }
         try {
-          const promptContent = await import_promises8.default.readFile(resolvedPath, "utf-8");
+          const promptContent = await import_promises11.default.readFile(resolvedPath, "utf-8");
           return promptContent;
         } catch (error) {
           throw new Error(
@@ -51357,7 +51728,7 @@ var init_claude_code_types = __esm({
 function isClaudeCodeConstructor(value) {
   return typeof value === "function";
 }
-var import_promises9, import_path16, ClaudeCodeSDKNotInstalledError, ClaudeCodeAPIKeyMissingError, ClaudeCodeCheckProvider;
+var import_promises12, import_path16, ClaudeCodeSDKNotInstalledError, ClaudeCodeAPIKeyMissingError, ClaudeCodeCheckProvider;
 var init_claude_code_check_provider = __esm({
   "src/providers/claude-code-check-provider.ts"() {
     "use strict";
@@ -51365,7 +51736,7 @@ var init_claude_code_check_provider = __esm({
     init_env_resolver();
     init_issue_filter();
     init_liquid_extensions();
-    import_promises9 = __toESM(require("fs/promises"));
+    import_promises12 = __toESM(require("fs/promises"));
     import_path16 = __toESM(require("path"));
     init_claude_code_types();
     ClaudeCodeSDKNotInstalledError = class extends Error {
@@ -51530,7 +51901,7 @@ var init_claude_code_check_provider = __esm({
             resolvedPath = import_path16.default.resolve(process.cwd(), str);
           }
           try {
-            const stat3 = await import_promises9.default.stat(resolvedPath);
+            const stat3 = await import_promises12.default.stat(resolvedPath);
             return stat3.isFile();
           } catch {
             return hasFileExtension && (isRelativePath || isAbsolutePath || hasPathSeparators);
@@ -51563,7 +51934,7 @@ var init_claude_code_check_provider = __esm({
           throw new Error("Invalid prompt file path: path traversal detected");
         }
         try {
-          const promptContent = await import_promises9.default.readFile(resolvedPath, "utf-8");
+          const promptContent = await import_promises12.default.readFile(resolvedPath, "utf-8");
           return promptContent;
         } catch (error) {
           throw new Error(
@@ -56742,11 +57113,11 @@ var require_util2 = __commonJS({
       }
       return location;
     }
-    function requestCurrentURL(request) {
-      return request.urlList[request.urlList.length - 1];
+    function requestCurrentURL(request2) {
+      return request2.urlList[request2.urlList.length - 1];
     }
-    function requestBadPort(request) {
-      const url = requestCurrentURL(request);
+    function requestBadPort(request2) {
+      const url = requestCurrentURL(request2);
       if (urlIsHttpHttpsScheme(url) && badPortsSet.has(url.port)) {
         return "blocked";
       }
@@ -56813,7 +57184,7 @@ var require_util2 = __commonJS({
       }
       return true;
     }
-    function setRequestReferrerPolicyOnRedirect(request, actualResponse) {
+    function setRequestReferrerPolicyOnRedirect(request2, actualResponse) {
       const { headersList } = actualResponse;
       const policyHeader = (headersList.get("referrer-policy") ?? "").split(",");
       let policy = "";
@@ -56827,7 +57198,7 @@ var require_util2 = __commonJS({
         }
       }
       if (policy !== "") {
-        request.referrerPolicy = policy;
+        request2.referrerPolicy = policy;
       }
     }
     function crossOriginResourcePolicyCheck() {
@@ -56844,33 +57215,33 @@ var require_util2 = __commonJS({
       header = httpRequest.mode;
       httpRequest.headersList.set("sec-fetch-mode", header);
     }
-    function appendRequestOriginHeader(request) {
-      let serializedOrigin = request.origin;
-      if (request.responseTainting === "cors" || request.mode === "websocket") {
+    function appendRequestOriginHeader(request2) {
+      let serializedOrigin = request2.origin;
+      if (request2.responseTainting === "cors" || request2.mode === "websocket") {
         if (serializedOrigin) {
-          request.headersList.append("origin", serializedOrigin);
+          request2.headersList.append("origin", serializedOrigin);
         }
-      } else if (request.method !== "GET" && request.method !== "HEAD") {
-        switch (request.referrerPolicy) {
+      } else if (request2.method !== "GET" && request2.method !== "HEAD") {
+        switch (request2.referrerPolicy) {
           case "no-referrer":
             serializedOrigin = null;
             break;
           case "no-referrer-when-downgrade":
           case "strict-origin":
           case "strict-origin-when-cross-origin":
-            if (request.origin && urlHasHttpsScheme(request.origin) && !urlHasHttpsScheme(requestCurrentURL(request))) {
+            if (request2.origin && urlHasHttpsScheme(request2.origin) && !urlHasHttpsScheme(requestCurrentURL(request2))) {
               serializedOrigin = null;
             }
             break;
           case "same-origin":
-            if (!sameOrigin(request, requestCurrentURL(request))) {
+            if (!sameOrigin(request2, requestCurrentURL(request2))) {
               serializedOrigin = null;
             }
             break;
           default:
         }
         if (serializedOrigin) {
-          request.headersList.append("origin", serializedOrigin);
+          request2.headersList.append("origin", serializedOrigin);
         }
       }
     }
@@ -56902,26 +57273,26 @@ var require_util2 = __commonJS({
         referrerPolicy: policyContainer.referrerPolicy
       };
     }
-    function determineRequestsReferrer(request) {
-      const policy = request.referrerPolicy;
+    function determineRequestsReferrer(request2) {
+      const policy = request2.referrerPolicy;
       assert(policy);
       let referrerSource = null;
-      if (request.referrer === "client") {
+      if (request2.referrer === "client") {
         const globalOrigin = getGlobalOrigin();
         if (!globalOrigin || globalOrigin.origin === "null") {
           return "no-referrer";
         }
         referrerSource = new URL(globalOrigin);
-      } else if (request.referrer instanceof URL) {
-        referrerSource = request.referrer;
+      } else if (request2.referrer instanceof URL) {
+        referrerSource = request2.referrer;
       }
       let referrerURL = stripURLForReferrer(referrerSource);
       const referrerOrigin = stripURLForReferrer(referrerSource, true);
       if (referrerURL.toString().length > 4096) {
         referrerURL = referrerOrigin;
       }
-      const areSameOrigin = sameOrigin(request, referrerURL);
-      const isNonPotentiallyTrustWorthy = isURLPotentiallyTrustworthy(referrerURL) && !isURLPotentiallyTrustworthy(request.url);
+      const areSameOrigin = sameOrigin(request2, referrerURL);
+      const isNonPotentiallyTrustWorthy = isURLPotentiallyTrustworthy(referrerURL) && !isURLPotentiallyTrustworthy(request2.url);
       switch (policy) {
         case "origin":
           return referrerOrigin != null ? referrerOrigin : stripURLForReferrer(referrerSource, true);
@@ -56932,7 +57303,7 @@ var require_util2 = __commonJS({
         case "origin-when-cross-origin":
           return areSameOrigin ? referrerURL : referrerOrigin;
         case "strict-origin-when-cross-origin": {
-          const currentURL = requestCurrentURL(request);
+          const currentURL = requestCurrentURL(request2);
           if (sameOrigin(referrerURL, currentURL)) {
             return referrerURL;
           }
@@ -57092,7 +57463,7 @@ var require_util2 = __commonJS({
       }
       return true;
     }
-    function tryUpgradeRequestToAPotentiallyTrustworthyURL(request) {
+    function tryUpgradeRequestToAPotentiallyTrustworthyURL(request2) {
     }
     function sameOrigin(A, B) {
       if (A.origin === B.origin && A.origin === "null") {
@@ -57106,8 +57477,8 @@ var require_util2 = __commonJS({
     function createDeferredPromise() {
       let res;
       let rej;
-      const promise = new Promise((resolve20, reject) => {
-        res = resolve20;
+      const promise = new Promise((resolve21, reject) => {
+        res = resolve21;
         rej = reject;
       });
       return { promise, resolve: res, reject: rej };
@@ -58612,8 +58983,8 @@ Content-Type: ${value.type || "application/octet-stream"}\r
                 });
               }
             });
-            const busboyResolve = new Promise((resolve20, reject) => {
-              busboy.on("finish", resolve20);
+            const busboyResolve = new Promise((resolve21, reject) => {
+              busboy.on("finish", resolve21);
               busboy.on("error", (err) => reject(new TypeError(err)));
             });
             if (this.body !== null) for await (const chunk of consumeBody(this[kState].body)) busboy.write(chunk);
@@ -58981,25 +59352,25 @@ var require_request = __commonJS({
       static [kHTTP2BuildRequest](origin, opts, handler) {
         const headers = opts.headers;
         opts = { ...opts, headers: null };
-        const request = new _Request(origin, opts, handler);
-        request.headers = {};
+        const request2 = new _Request(origin, opts, handler);
+        request2.headers = {};
         if (Array.isArray(headers)) {
           if (headers.length % 2 !== 0) {
             throw new InvalidArgumentError("headers array must be even");
           }
           for (let i = 0; i < headers.length; i += 2) {
-            processHeader(request, headers[i], headers[i + 1], true);
+            processHeader(request2, headers[i], headers[i + 1], true);
           }
         } else if (headers && typeof headers === "object") {
           const keys = Object.keys(headers);
           for (let i = 0; i < keys.length; i++) {
             const key = keys[i];
-            processHeader(request, key, headers[key], true);
+            processHeader(request2, key, headers[key], true);
           }
         } else if (headers != null) {
           throw new InvalidArgumentError("headers must be an object or an array");
         }
-        return request;
+        return request2;
       }
       static [kHTTP2CopyHeaders](raw) {
         const rawHeaders = raw.split("\r\n");
@@ -59024,26 +59395,26 @@ var require_request = __commonJS({
       return skipAppend ? val : `${key}: ${val}\r
 `;
     }
-    function processHeader(request, key, val, skipAppend = false) {
+    function processHeader(request2, key, val, skipAppend = false) {
       if (val && (typeof val === "object" && !Array.isArray(val))) {
         throw new InvalidArgumentError(`invalid ${key} header`);
       } else if (val === void 0) {
         return;
       }
-      if (request.host === null && key.length === 4 && key.toLowerCase() === "host") {
+      if (request2.host === null && key.length === 4 && key.toLowerCase() === "host") {
         if (headerCharRegex.exec(val) !== null) {
           throw new InvalidArgumentError(`invalid ${key} header`);
         }
-        request.host = val;
-      } else if (request.contentLength === null && key.length === 14 && key.toLowerCase() === "content-length") {
-        request.contentLength = parseInt(val, 10);
-        if (!Number.isFinite(request.contentLength)) {
+        request2.host = val;
+      } else if (request2.contentLength === null && key.length === 14 && key.toLowerCase() === "content-length") {
+        request2.contentLength = parseInt(val, 10);
+        if (!Number.isFinite(request2.contentLength)) {
           throw new InvalidArgumentError("invalid content-length header");
         }
-      } else if (request.contentType === null && key.length === 12 && key.toLowerCase() === "content-type") {
-        request.contentType = val;
-        if (skipAppend) request.headers[key] = processHeaderValue(key, val, skipAppend);
-        else request.headers += processHeaderValue(key, val);
+      } else if (request2.contentType === null && key.length === 12 && key.toLowerCase() === "content-type") {
+        request2.contentType = val;
+        if (skipAppend) request2.headers[key] = processHeaderValue(key, val, skipAppend);
+        else request2.headers += processHeaderValue(key, val);
       } else if (key.length === 17 && key.toLowerCase() === "transfer-encoding") {
         throw new InvalidArgumentError("invalid transfer-encoding header");
       } else if (key.length === 10 && key.toLowerCase() === "connection") {
@@ -59051,7 +59422,7 @@ var require_request = __commonJS({
         if (value !== "close" && value !== "keep-alive") {
           throw new InvalidArgumentError("invalid connection header");
         } else if (value === "close") {
-          request.reset = true;
+          request2.reset = true;
         }
       } else if (key.length === 10 && key.toLowerCase() === "keep-alive") {
         throw new InvalidArgumentError("invalid keep-alive header");
@@ -59065,15 +59436,15 @@ var require_request = __commonJS({
         if (Array.isArray(val)) {
           for (let i = 0; i < val.length; i++) {
             if (skipAppend) {
-              if (request.headers[key]) request.headers[key] += `,${processHeaderValue(key, val[i], skipAppend)}`;
-              else request.headers[key] = processHeaderValue(key, val[i], skipAppend);
+              if (request2.headers[key]) request2.headers[key] += `,${processHeaderValue(key, val[i], skipAppend)}`;
+              else request2.headers[key] = processHeaderValue(key, val[i], skipAppend);
             } else {
-              request.headers += processHeaderValue(key, val[i]);
+              request2.headers += processHeaderValue(key, val[i]);
             }
           }
         } else {
-          if (skipAppend) request.headers[key] = processHeaderValue(key, val, skipAppend);
-          else request.headers += processHeaderValue(key, val);
+          if (skipAppend) request2.headers[key] = processHeaderValue(key, val, skipAppend);
+          else request2.headers += processHeaderValue(key, val);
         }
       }
     }
@@ -59147,9 +59518,9 @@ var require_dispatcher_base = __commonJS({
       }
       close(callback) {
         if (callback === void 0) {
-          return new Promise((resolve20, reject) => {
+          return new Promise((resolve21, reject) => {
             this.close((err, data) => {
-              return err ? reject(err) : resolve20(data);
+              return err ? reject(err) : resolve21(data);
             });
           });
         }
@@ -59187,12 +59558,12 @@ var require_dispatcher_base = __commonJS({
           err = null;
         }
         if (callback === void 0) {
-          return new Promise((resolve20, reject) => {
+          return new Promise((resolve21, reject) => {
             this.destroy(err, (err2, data) => {
               return err2 ? (
                 /* istanbul ignore next: should never error */
                 reject(err2)
-              ) : resolve20(data);
+              ) : resolve21(data);
             });
           });
         }
@@ -59956,7 +60327,7 @@ var require_client = __commonJS({
     var assert = require("assert");
     var net = require("net");
     var http3 = require("http");
-    var { pipeline: pipeline2 } = require("stream");
+    var { pipeline: pipeline3 } = require("stream");
     var util = require_util();
     var timers = require_timers();
     var Request = require_request();
@@ -60239,10 +60610,10 @@ var require_client = __commonJS({
       }
       [kDispatch](opts, handler) {
         const origin = opts.origin || this[kUrl].origin;
-        const request = this[kHTTPConnVersion] === "h2" ? Request[kHTTP2BuildRequest](origin, opts, handler) : Request[kHTTP1BuildRequest](origin, opts, handler);
-        this[kQueue].push(request);
+        const request2 = this[kHTTPConnVersion] === "h2" ? Request[kHTTP2BuildRequest](origin, opts, handler) : Request[kHTTP1BuildRequest](origin, opts, handler);
+        this[kQueue].push(request2);
         if (this[kResuming]) {
-        } else if (util.bodyLength(request.body) == null && util.isIterable(request.body)) {
+        } else if (util.bodyLength(request2.body) == null && util.isIterable(request2.body)) {
           this[kResuming] = 1;
           process.nextTick(resume, this);
         } else {
@@ -60254,27 +60625,27 @@ var require_client = __commonJS({
         return this[kNeedDrain] < 2;
       }
       async [kClose]() {
-        return new Promise((resolve20) => {
+        return new Promise((resolve21) => {
           if (!this[kSize]) {
-            resolve20(null);
+            resolve21(null);
           } else {
-            this[kClosedResolve] = resolve20;
+            this[kClosedResolve] = resolve21;
           }
         });
       }
       async [kDestroy](err) {
-        return new Promise((resolve20) => {
+        return new Promise((resolve21) => {
           const requests = this[kQueue].splice(this[kPendingIdx]);
           for (let i = 0; i < requests.length; i++) {
-            const request = requests[i];
-            errorRequest(this, request, err);
+            const request2 = requests[i];
+            errorRequest(this, request2, err);
           }
           const callback = () => {
             if (this[kClosedResolve]) {
               this[kClosedResolve]();
               this[kClosedResolve] = null;
             }
-            resolve20();
+            resolve21();
           };
           if (this[kHTTP2Session] != null) {
             util.destroy(this[kHTTP2Session], err);
@@ -60315,13 +60686,13 @@ var require_client = __commonJS({
         assert(this[kPending] === 0);
         const requests = client[kQueue].splice(client[kRunningIdx]);
         for (let i = 0; i < requests.length; i++) {
-          const request = requests[i];
-          errorRequest(this, request, err);
+          const request2 = requests[i];
+          errorRequest(this, request2, err);
         }
       } else if (client[kRunning] > 0) {
-        const request = client[kQueue][client[kRunningIdx]];
+        const request2 = client[kQueue][client[kRunningIdx]];
         client[kQueue][client[kRunningIdx]++] = null;
-        errorRequest(client, request, err);
+        errorRequest(client, request2, err);
       }
       client[kPendingIdx] = client[kRunningIdx];
       assert(client[kRunning] === 0);
@@ -60529,8 +60900,8 @@ var require_client = __commonJS({
         if (socket.destroyed) {
           return -1;
         }
-        const request = client[kQueue][client[kRunningIdx]];
-        if (!request) {
+        const request2 = client[kQueue][client[kRunningIdx]];
+        if (!request2) {
           return -1;
         }
       }
@@ -60570,12 +60941,12 @@ var require_client = __commonJS({
       onUpgrade(head) {
         const { upgrade, client, socket, headers, statusCode } = this;
         assert(upgrade);
-        const request = client[kQueue][client[kRunningIdx]];
-        assert(request);
+        const request2 = client[kQueue][client[kRunningIdx]];
+        assert(request2);
         assert(!socket.destroyed);
         assert(socket === client[kSocket]);
         assert(!this.paused);
-        assert(request.upgrade || request.method === "CONNECT");
+        assert(request2.upgrade || request2.method === "CONNECT");
         this.statusCode = null;
         this.statusText = "";
         this.shouldKeepAlive = null;
@@ -60592,7 +60963,7 @@ var require_client = __commonJS({
         client[kQueue][client[kRunningIdx]++] = null;
         client.emit("disconnect", client[kUrl], [client], new InformationalError("upgrade"));
         try {
-          request.onUpgrade(statusCode, headers, socket);
+          request2.onUpgrade(statusCode, headers, socket);
         } catch (err) {
           util.destroy(socket, err);
         }
@@ -60603,8 +60974,8 @@ var require_client = __commonJS({
         if (socket.destroyed) {
           return -1;
         }
-        const request = client[kQueue][client[kRunningIdx]];
-        if (!request) {
+        const request2 = client[kQueue][client[kRunningIdx]];
+        if (!request2) {
           return -1;
         }
         assert(!this.upgrade);
@@ -60613,23 +60984,23 @@ var require_client = __commonJS({
           util.destroy(socket, new SocketError("bad response", util.getSocketInfo(socket)));
           return -1;
         }
-        if (upgrade && !request.upgrade) {
+        if (upgrade && !request2.upgrade) {
           util.destroy(socket, new SocketError("bad upgrade", util.getSocketInfo(socket)));
           return -1;
         }
         assert.strictEqual(this.timeoutType, TIMEOUT_HEADERS);
         this.statusCode = statusCode;
         this.shouldKeepAlive = shouldKeepAlive || // Override llhttp value which does not allow keepAlive for HEAD.
-        request.method === "HEAD" && !socket[kReset] && this.connection.toLowerCase() === "keep-alive";
+        request2.method === "HEAD" && !socket[kReset] && this.connection.toLowerCase() === "keep-alive";
         if (this.statusCode >= 200) {
-          const bodyTimeout = request.bodyTimeout != null ? request.bodyTimeout : client[kBodyTimeout];
+          const bodyTimeout = request2.bodyTimeout != null ? request2.bodyTimeout : client[kBodyTimeout];
           this.setTimeout(bodyTimeout, TIMEOUT_BODY);
         } else if (this.timeout) {
           if (this.timeout.refresh) {
             this.timeout.refresh();
           }
         }
-        if (request.method === "CONNECT") {
+        if (request2.method === "CONNECT") {
           assert(client[kRunning] === 1);
           this.upgrade = true;
           return 2;
@@ -60660,11 +61031,11 @@ var require_client = __commonJS({
         } else {
           socket[kReset] = true;
         }
-        const pause = request.onHeaders(statusCode, headers, this.resume, statusText) === false;
-        if (request.aborted) {
+        const pause = request2.onHeaders(statusCode, headers, this.resume, statusText) === false;
+        if (request2.aborted) {
           return -1;
         }
-        if (request.method === "HEAD") {
+        if (request2.method === "HEAD") {
           return 1;
         }
         if (statusCode < 200) {
@@ -60681,8 +61052,8 @@ var require_client = __commonJS({
         if (socket.destroyed) {
           return -1;
         }
-        const request = client[kQueue][client[kRunningIdx]];
-        assert(request);
+        const request2 = client[kQueue][client[kRunningIdx]];
+        assert(request2);
         assert.strictEqual(this.timeoutType, TIMEOUT_BODY);
         if (this.timeout) {
           if (this.timeout.refresh) {
@@ -60695,7 +61066,7 @@ var require_client = __commonJS({
           return -1;
         }
         this.bytesRead += buf.length;
-        if (request.onData(buf) === false) {
+        if (request2.onData(buf) === false) {
           return constants2.ERROR.PAUSED;
         }
       }
@@ -60707,8 +61078,8 @@ var require_client = __commonJS({
         if (upgrade) {
           return;
         }
-        const request = client[kQueue][client[kRunningIdx]];
-        assert(request);
+        const request2 = client[kQueue][client[kRunningIdx]];
+        assert(request2);
         assert(statusCode >= 100);
         this.statusCode = null;
         this.statusText = "";
@@ -60722,11 +61093,11 @@ var require_client = __commonJS({
         if (statusCode < 200) {
           return;
         }
-        if (request.method !== "HEAD" && contentLength && bytesRead !== parseInt(contentLength, 10)) {
+        if (request2.method !== "HEAD" && contentLength && bytesRead !== parseInt(contentLength, 10)) {
           util.destroy(socket, new ResponseContentLengthMismatchError());
           return -1;
         }
-        request.onComplete(headers);
+        request2.onComplete(headers);
         client[kQueue][client[kRunningIdx]++] = null;
         if (socket[kWriting]) {
           assert.strictEqual(client[kRunning], 0);
@@ -60784,8 +61155,8 @@ var require_client = __commonJS({
         assert(client[kPendingIdx] === client[kRunningIdx]);
         const requests = client[kQueue].splice(client[kRunningIdx]);
         for (let i = 0; i < requests.length; i++) {
-          const request = requests[i];
-          errorRequest(client, request, err);
+          const request2 = requests[i];
+          errorRequest(client, request2, err);
         }
         assert(client[kSize] === 0);
       }
@@ -60815,13 +61186,13 @@ var require_client = __commonJS({
         assert(client[kPending] === 0);
         const requests = client[kQueue].splice(client[kRunningIdx]);
         for (let i = 0; i < requests.length; i++) {
-          const request = requests[i];
-          errorRequest(client, request, err);
+          const request2 = requests[i];
+          errorRequest(client, request2, err);
         }
       } else if (client[kRunning] > 0 && err.code !== "UND_ERR_INFO") {
-        const request = client[kQueue][client[kRunningIdx]];
+        const request2 = client[kQueue][client[kRunningIdx]];
         client[kQueue][client[kRunningIdx]++] = null;
-        errorRequest(client, request, err);
+        errorRequest(client, request2, err);
       }
       client[kPendingIdx] = client[kRunningIdx];
       assert(client[kRunning] === 0);
@@ -60854,7 +61225,7 @@ var require_client = __commonJS({
         });
       }
       try {
-        const socket = await new Promise((resolve20, reject) => {
+        const socket = await new Promise((resolve21, reject) => {
           client[kConnector]({
             host,
             hostname,
@@ -60866,7 +61237,7 @@ var require_client = __commonJS({
             if (err) {
               reject(err);
             } else {
-              resolve20(socket2);
+              resolve21(socket2);
             }
           });
         });
@@ -60954,8 +61325,8 @@ var require_client = __commonJS({
         if (err.code === "ERR_TLS_CERT_ALTNAME_INVALID") {
           assert(client[kRunning] === 0);
           while (client[kPending] > 0 && client[kQueue][client[kPendingIdx]].servername === client[kServerName]) {
-            const request = client[kQueue][client[kPendingIdx]++];
-            errorRequest(client, request, err);
+            const request2 = client[kQueue][client[kPendingIdx]++];
+            errorRequest(client, request2, err);
           }
         } else {
           onError(client, err);
@@ -61009,8 +61380,8 @@ var require_client = __commonJS({
             }
           } else if (client[kRunning] > 0 && socket[kParser].statusCode < 200) {
             if (socket[kParser].timeoutType !== TIMEOUT_HEADERS) {
-              const request2 = client[kQueue][client[kRunningIdx]];
-              const headersTimeout = request2.headersTimeout != null ? request2.headersTimeout : client[kHeadersTimeout];
+              const request3 = client[kQueue][client[kRunningIdx]];
+              const headersTimeout = request3.headersTimeout != null ? request3.headersTimeout : client[kHeadersTimeout];
               socket[kParser].setTimeout(headersTimeout, TIMEOUT_HEADERS);
             }
           }
@@ -61032,13 +61403,13 @@ var require_client = __commonJS({
         if (client[kRunning] >= (client[kPipelining] || 1)) {
           return;
         }
-        const request = client[kQueue][client[kPendingIdx]];
-        if (client[kUrl].protocol === "https:" && client[kServerName] !== request.servername) {
+        const request2 = client[kQueue][client[kPendingIdx]];
+        if (client[kUrl].protocol === "https:" && client[kServerName] !== request2.servername) {
           if (client[kRunning] > 0) {
             return;
           }
-          client[kServerName] = request.servername;
-          if (socket && socket.servername !== request.servername) {
+          client[kServerName] = request2.servername;
+          if (socket && socket.servername !== request2.servername) {
             util.destroy(socket, new InformationalError("servername changed"));
             return;
           }
@@ -61053,16 +61424,16 @@ var require_client = __commonJS({
         if (socket.destroyed || socket[kWriting] || socket[kReset] || socket[kBlocking]) {
           return;
         }
-        if (client[kRunning] > 0 && !request.idempotent) {
+        if (client[kRunning] > 0 && !request2.idempotent) {
           return;
         }
-        if (client[kRunning] > 0 && (request.upgrade || request.method === "CONNECT")) {
+        if (client[kRunning] > 0 && (request2.upgrade || request2.method === "CONNECT")) {
           return;
         }
-        if (client[kRunning] > 0 && util.bodyLength(request.body) !== 0 && (util.isStream(request.body) || util.isAsyncIterable(request.body))) {
+        if (client[kRunning] > 0 && util.bodyLength(request2.body) !== 0 && (util.isStream(request2.body) || util.isAsyncIterable(request2.body))) {
           return;
         }
-        if (!request.aborted && write(client, request)) {
+        if (!request2.aborted && write(client, request2)) {
           client[kPendingIdx]++;
         } else {
           client[kQueue].splice(client[kPendingIdx], 1);
@@ -61072,12 +61443,12 @@ var require_client = __commonJS({
     function shouldSendContentLength(method) {
       return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE" && method !== "CONNECT";
     }
-    function write(client, request) {
+    function write(client, request2) {
       if (client[kHTTPConnVersion] === "h2") {
-        writeH2(client, client[kHTTP2Session], request);
+        writeH2(client, client[kHTTP2Session], request2);
         return;
       }
-      const { body, method, path: path34, host, upgrade, headers, blocking, reset } = request;
+      const { body, method, path: path34, host, upgrade, headers, blocking, reset } = request2;
       const expectsPayload = method === "PUT" || method === "POST" || method === "PATCH";
       if (body && typeof body.read === "function") {
         body.read(0);
@@ -61085,31 +61456,31 @@ var require_client = __commonJS({
       const bodyLength = util.bodyLength(body);
       let contentLength = bodyLength;
       if (contentLength === null) {
-        contentLength = request.contentLength;
+        contentLength = request2.contentLength;
       }
       if (contentLength === 0 && !expectsPayload) {
         contentLength = null;
       }
-      if (shouldSendContentLength(method) && contentLength > 0 && request.contentLength !== null && request.contentLength !== contentLength) {
+      if (shouldSendContentLength(method) && contentLength > 0 && request2.contentLength !== null && request2.contentLength !== contentLength) {
         if (client[kStrictContentLength]) {
-          errorRequest(client, request, new RequestContentLengthMismatchError());
+          errorRequest(client, request2, new RequestContentLengthMismatchError());
           return false;
         }
         process.emitWarning(new RequestContentLengthMismatchError());
       }
       const socket = client[kSocket];
       try {
-        request.onConnect((err) => {
-          if (request.aborted || request.completed) {
+        request2.onConnect((err) => {
+          if (request2.aborted || request2.completed) {
             return;
           }
-          errorRequest(client, request, err || new RequestAbortedError());
+          errorRequest(client, request2, err || new RequestAbortedError());
           util.destroy(socket, new InformationalError("aborted"));
         });
       } catch (err) {
-        errorRequest(client, request, err);
+        errorRequest(client, request2, err);
       }
-      if (request.aborted) {
+      if (request2.aborted) {
         return false;
       }
       if (method === "HEAD") {
@@ -61148,7 +61519,7 @@ upgrade: ${upgrade}\r
         header += headers;
       }
       if (channels.sendHeaders.hasSubscribers) {
-        channels.sendHeaders.publish({ request, headers: header, socket });
+        channels.sendHeaders.publish({ request: request2, headers: header, socket });
       }
       if (!body || bodyLength === 0) {
         if (contentLength === 0) {
@@ -61160,7 +61531,7 @@ upgrade: ${upgrade}\r
           socket.write(`${header}\r
 `, "latin1");
         }
-        request.onRequestSent();
+        request2.onRequestSent();
       } else if (util.isBuffer(body)) {
         assert(contentLength === body.byteLength, "buffer body must have content length");
         socket.cork();
@@ -61169,46 +61540,46 @@ upgrade: ${upgrade}\r
 `, "latin1");
         socket.write(body);
         socket.uncork();
-        request.onBodySent(body);
-        request.onRequestSent();
+        request2.onBodySent(body);
+        request2.onRequestSent();
         if (!expectsPayload) {
           socket[kReset] = true;
         }
       } else if (util.isBlobLike(body)) {
         if (typeof body.stream === "function") {
-          writeIterable({ body: body.stream(), client, request, socket, contentLength, header, expectsPayload });
+          writeIterable({ body: body.stream(), client, request: request2, socket, contentLength, header, expectsPayload });
         } else {
-          writeBlob({ body, client, request, socket, contentLength, header, expectsPayload });
+          writeBlob({ body, client, request: request2, socket, contentLength, header, expectsPayload });
         }
       } else if (util.isStream(body)) {
-        writeStream({ body, client, request, socket, contentLength, header, expectsPayload });
+        writeStream({ body, client, request: request2, socket, contentLength, header, expectsPayload });
       } else if (util.isIterable(body)) {
-        writeIterable({ body, client, request, socket, contentLength, header, expectsPayload });
+        writeIterable({ body, client, request: request2, socket, contentLength, header, expectsPayload });
       } else {
         assert(false);
       }
       return true;
     }
-    function writeH2(client, session, request) {
-      const { body, method, path: path34, host, upgrade, expectContinue, signal, headers: reqHeaders } = request;
+    function writeH2(client, session, request2) {
+      const { body, method, path: path34, host, upgrade, expectContinue, signal, headers: reqHeaders } = request2;
       let headers;
       if (typeof reqHeaders === "string") headers = Request[kHTTP2CopyHeaders](reqHeaders.trim());
       else headers = reqHeaders;
       if (upgrade) {
-        errorRequest(client, request, new Error("Upgrade not supported for H2"));
+        errorRequest(client, request2, new Error("Upgrade not supported for H2"));
         return false;
       }
       try {
-        request.onConnect((err) => {
-          if (request.aborted || request.completed) {
+        request2.onConnect((err) => {
+          if (request2.aborted || request2.completed) {
             return;
           }
-          errorRequest(client, request, err || new RequestAbortedError());
+          errorRequest(client, request2, err || new RequestAbortedError());
         });
       } catch (err) {
-        errorRequest(client, request, err);
+        errorRequest(client, request2, err);
       }
-      if (request.aborted) {
+      if (request2.aborted) {
         return false;
       }
       let stream;
@@ -61219,11 +61590,11 @@ upgrade: ${upgrade}\r
         session.ref();
         stream = session.request(headers, { endStream: false, signal });
         if (stream.id && !stream.pending) {
-          request.onUpgrade(null, null, stream);
+          request2.onUpgrade(null, null, stream);
           ++h2State.openStreams;
         } else {
           stream.once("ready", () => {
-            request.onUpgrade(null, null, stream);
+            request2.onUpgrade(null, null, stream);
             ++h2State.openStreams;
           });
         }
@@ -61241,14 +61612,14 @@ upgrade: ${upgrade}\r
       }
       let contentLength = util.bodyLength(body);
       if (contentLength == null) {
-        contentLength = request.contentLength;
+        contentLength = request2.contentLength;
       }
       if (contentLength === 0 || !expectsPayload) {
         contentLength = null;
       }
-      if (shouldSendContentLength(method) && contentLength > 0 && request.contentLength != null && request.contentLength !== contentLength) {
+      if (shouldSendContentLength(method) && contentLength > 0 && request2.contentLength != null && request2.contentLength !== contentLength) {
         if (client[kStrictContentLength]) {
-          errorRequest(client, request, new RequestContentLengthMismatchError());
+          errorRequest(client, request2, new RequestContentLengthMismatchError());
           return false;
         }
         process.emitWarning(new RequestContentLengthMismatchError());
@@ -61273,15 +61644,15 @@ upgrade: ${upgrade}\r
       ++h2State.openStreams;
       stream.once("response", (headers2) => {
         const { [HTTP2_HEADER_STATUS]: statusCode, ...realHeaders } = headers2;
-        if (request.onHeaders(Number(statusCode), realHeaders, stream.resume.bind(stream), "") === false) {
+        if (request2.onHeaders(Number(statusCode), realHeaders, stream.resume.bind(stream), "") === false) {
           stream.pause();
         }
       });
       stream.once("end", () => {
-        request.onComplete([]);
+        request2.onComplete([]);
       });
       stream.on("data", (chunk) => {
-        if (request.onData(chunk) === false) {
+        if (request2.onData(chunk) === false) {
           stream.pause();
         }
       });
@@ -61299,7 +61670,7 @@ upgrade: ${upgrade}\r
       });
       stream.once("frameError", (type, code) => {
         const err = new InformationalError(`HTTP/2: "frameError" received - type ${type}, code ${code}`);
-        errorRequest(client, request, err);
+        errorRequest(client, request2, err);
         if (client[kHTTP2Session] && !client[kHTTP2Session].destroyed && !this.closed && !this.destroyed) {
           h2State.streams -= 1;
           util.destroy(stream, err);
@@ -61308,20 +61679,20 @@ upgrade: ${upgrade}\r
       return true;
       function writeBodyH2() {
         if (!body) {
-          request.onRequestSent();
+          request2.onRequestSent();
         } else if (util.isBuffer(body)) {
           assert(contentLength === body.byteLength, "buffer body must have content length");
           stream.cork();
           stream.write(body);
           stream.uncork();
           stream.end();
-          request.onBodySent(body);
-          request.onRequestSent();
+          request2.onBodySent(body);
+          request2.onRequestSent();
         } else if (util.isBlobLike(body)) {
           if (typeof body.stream === "function") {
             writeIterable({
               client,
-              request,
+              request: request2,
               contentLength,
               h2stream: stream,
               expectsPayload,
@@ -61333,7 +61704,7 @@ upgrade: ${upgrade}\r
             writeBlob({
               body,
               client,
-              request,
+              request: request2,
               contentLength,
               expectsPayload,
               h2stream: stream,
@@ -61345,7 +61716,7 @@ upgrade: ${upgrade}\r
           writeStream({
             body,
             client,
-            request,
+            request: request2,
             contentLength,
             expectsPayload,
             socket: client[kSocket],
@@ -61356,7 +61727,7 @@ upgrade: ${upgrade}\r
           writeIterable({
             body,
             client,
-            request,
+            request: request2,
             contentLength,
             expectsPayload,
             header: "",
@@ -61368,13 +61739,13 @@ upgrade: ${upgrade}\r
         }
       }
     }
-    function writeStream({ h2stream, body, client, request, socket, contentLength, header, expectsPayload }) {
+    function writeStream({ h2stream, body, client, request: request2, socket, contentLength, header, expectsPayload }) {
       assert(contentLength !== 0 || client[kRunning] === 0, "stream body cannot be pipelined");
       if (client[kHTTPConnVersion] === "h2") {
         let onPipeData = function(chunk) {
-          request.onBodySent(chunk);
+          request2.onBodySent(chunk);
         };
-        const pipe = pipeline2(
+        const pipe = pipeline3(
           body,
           h2stream,
           (err) => {
@@ -61382,7 +61753,7 @@ upgrade: ${upgrade}\r
               util.destroy(body, err);
               util.destroy(h2stream, err);
             } else {
-              request.onRequestSent();
+              request2.onRequestSent();
             }
           }
         );
@@ -61394,7 +61765,7 @@ upgrade: ${upgrade}\r
         return;
       }
       let finished = false;
-      const writer = new AsyncWriter({ socket, request, contentLength, client, expectsPayload, header });
+      const writer = new AsyncWriter({ socket, request: request2, contentLength, client, expectsPayload, header });
       const onData = function(chunk) {
         if (finished) {
           return;
@@ -61450,7 +61821,7 @@ upgrade: ${upgrade}\r
       }
       socket.on("drain", onDrain).on("error", onFinished);
     }
-    async function writeBlob({ h2stream, body, client, request, socket, contentLength, header, expectsPayload }) {
+    async function writeBlob({ h2stream, body, client, request: request2, socket, contentLength, header, expectsPayload }) {
       assert(contentLength === body.size, "blob body must have content length");
       const isH2 = client[kHTTPConnVersion] === "h2";
       try {
@@ -61470,8 +61841,8 @@ upgrade: ${upgrade}\r
           socket.write(buffer);
           socket.uncork();
         }
-        request.onBodySent(buffer);
-        request.onRequestSent();
+        request2.onBodySent(buffer);
+        request2.onRequestSent();
         if (!expectsPayload) {
           socket[kReset] = true;
         }
@@ -61480,7 +61851,7 @@ upgrade: ${upgrade}\r
         util.destroy(isH2 ? h2stream : socket, err);
       }
     }
-    async function writeIterable({ h2stream, body, client, request, socket, contentLength, header, expectsPayload }) {
+    async function writeIterable({ h2stream, body, client, request: request2, socket, contentLength, header, expectsPayload }) {
       assert(contentLength !== 0 || client[kRunning] === 0, "iterator body cannot be pipelined");
       let callback = null;
       function onDrain() {
@@ -61490,12 +61861,12 @@ upgrade: ${upgrade}\r
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve20, reject) => {
+      const waitForDrain = () => new Promise((resolve21, reject) => {
         assert(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve20;
+          callback = resolve21;
         }
       });
       if (client[kHTTPConnVersion] === "h2") {
@@ -61506,7 +61877,7 @@ upgrade: ${upgrade}\r
               throw socket[kError];
             }
             const res = h2stream.write(chunk);
-            request.onBodySent(chunk);
+            request2.onBodySent(chunk);
             if (!res) {
               await waitForDrain();
             }
@@ -61514,14 +61885,14 @@ upgrade: ${upgrade}\r
         } catch (err) {
           h2stream.destroy(err);
         } finally {
-          request.onRequestSent();
+          request2.onRequestSent();
           h2stream.end();
           h2stream.off("close", onDrain).off("drain", onDrain);
         }
         return;
       }
       socket.on("close", onDrain).on("drain", onDrain);
-      const writer = new AsyncWriter({ socket, request, contentLength, client, expectsPayload, header });
+      const writer = new AsyncWriter({ socket, request: request2, contentLength, client, expectsPayload, header });
       try {
         for await (const chunk of body) {
           if (socket[kError]) {
@@ -61539,9 +61910,9 @@ upgrade: ${upgrade}\r
       }
     }
     var AsyncWriter = class {
-      constructor({ socket, request, contentLength, client, expectsPayload, header }) {
+      constructor({ socket, request: request2, contentLength, client, expectsPayload, header }) {
         this.socket = socket;
-        this.request = request;
+        this.request = request2;
         this.contentLength = contentLength;
         this.client = client;
         this.bytesWritten = 0;
@@ -61550,7 +61921,7 @@ upgrade: ${upgrade}\r
         socket[kWriting] = true;
       }
       write(chunk) {
-        const { socket, request, contentLength, client, bytesWritten, expectsPayload, header } = this;
+        const { socket, request: request2, contentLength, client, bytesWritten, expectsPayload, header } = this;
         if (socket[kError]) {
           throw socket[kError];
         }
@@ -61589,7 +61960,7 @@ ${len.toString(16)}\r
         this.bytesWritten += len;
         const ret = socket.write(chunk);
         socket.uncork();
-        request.onBodySent(chunk);
+        request2.onBodySent(chunk);
         if (!ret) {
           if (socket[kParser].timeout && socket[kParser].timeoutType === TIMEOUT_HEADERS) {
             if (socket[kParser].timeout.refresh) {
@@ -61600,8 +61971,8 @@ ${len.toString(16)}\r
         return ret;
       }
       end() {
-        const { socket, contentLength, client, bytesWritten, expectsPayload, header, request } = this;
-        request.onRequestSent();
+        const { socket, contentLength, client, bytesWritten, expectsPayload, header, request: request2 } = this;
+        request2.onRequestSent();
         socket[kWriting] = false;
         if (socket[kError]) {
           throw socket[kError];
@@ -61644,10 +62015,10 @@ ${len.toString(16)}\r
         }
       }
     };
-    function errorRequest(client, request, err) {
+    function errorRequest(client, request2, err) {
       try {
-        request.onError(err);
-        assert(request.aborted);
+        request2.onError(err);
+        assert(request2.aborted);
       } catch (err2) {
         client.emit("error", err2);
       }
@@ -61841,8 +62212,8 @@ var require_pool_base = __commonJS({
         if (this[kQueue].isEmpty()) {
           return Promise.all(this[kClients].map((c) => c.close()));
         } else {
-          return new Promise((resolve20) => {
-            this[kClosedResolve] = resolve20;
+          return new Promise((resolve21) => {
+            this[kClosedResolve] = resolve21;
           });
         }
       }
@@ -62191,7 +62562,7 @@ var require_agent = __commonJS({
     function defaultFactory(origin, opts) {
       return opts && opts.connections === 1 ? new Client2(origin, opts) : new Pool(origin, opts);
     }
-    var Agent2 = class extends DispatcherBase {
+    var Agent3 = class extends DispatcherBase {
       constructor({ factory = defaultFactory, maxRedirections = 0, connect, ...options } = {}) {
         super();
         if (typeof factory !== "function") {
@@ -62282,7 +62653,7 @@ var require_agent = __commonJS({
         await Promise.all(destroyPromises);
       }
     };
-    module2.exports = Agent2;
+    module2.exports = Agent3;
   }
 });
 
@@ -62420,7 +62791,7 @@ var require_readable = __commonJS({
         if (this.closed) {
           return Promise.resolve(null);
         }
-        return new Promise((resolve20, reject) => {
+        return new Promise((resolve21, reject) => {
           const signalListenerCleanup = signal ? util.addAbortListener(signal, () => {
             this.destroy();
           }) : noop;
@@ -62429,7 +62800,7 @@ var require_readable = __commonJS({
             if (signal && signal.aborted) {
               reject(signal.reason || Object.assign(new Error("The operation was aborted"), { name: "AbortError" }));
             } else {
-              resolve20(null);
+              resolve21(null);
             }
           }).on("error", noop).on("data", function(chunk) {
             limit -= chunk.length;
@@ -62451,11 +62822,11 @@ var require_readable = __commonJS({
         throw new TypeError("unusable");
       }
       assert(!stream[kConsume]);
-      return new Promise((resolve20, reject) => {
+      return new Promise((resolve21, reject) => {
         stream[kConsume] = {
           type,
           stream,
-          resolve: resolve20,
+          resolve: resolve21,
           reject,
           length: 0,
           body: []
@@ -62490,12 +62861,12 @@ var require_readable = __commonJS({
       }
     }
     function consumeEnd(consume2) {
-      const { type, body, resolve: resolve20, stream, length } = consume2;
+      const { type, body, resolve: resolve21, stream, length } = consume2;
       try {
         if (type === "text") {
-          resolve20(toUSVString(Buffer.concat(body)));
+          resolve21(toUSVString(Buffer.concat(body)));
         } else if (type === "json") {
-          resolve20(JSON.parse(Buffer.concat(body)));
+          resolve21(JSON.parse(Buffer.concat(body)));
         } else if (type === "arrayBuffer") {
           const dst = new Uint8Array(length);
           let pos = 0;
@@ -62503,12 +62874,12 @@ var require_readable = __commonJS({
             dst.set(buf, pos);
             pos += buf.byteLength;
           }
-          resolve20(dst.buffer);
+          resolve21(dst.buffer);
         } else if (type === "blob") {
           if (!Blob2) {
             Blob2 = require("buffer").Blob;
           }
-          resolve20(new Blob2(body, { type: stream[kContentType] }));
+          resolve21(new Blob2(body, { type: stream[kContentType] }));
         }
         consumeFinish(consume2);
       } catch (err) {
@@ -62763,11 +63134,11 @@ var require_api_request = __commonJS({
         }
       }
     };
-    function request(opts, callback) {
+    function request2(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve20, reject) => {
-          request.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve20(data);
+        return new Promise((resolve21, reject) => {
+          request2.call(this, opts, (err, data) => {
+            return err ? reject(err) : resolve21(data);
           });
         });
       }
@@ -62781,7 +63152,7 @@ var require_api_request = __commonJS({
         queueMicrotask(() => callback(err, { opaque }));
       }
     }
-    module2.exports = request;
+    module2.exports = request2;
     module2.exports.RequestHandler = RequestHandler;
   }
 });
@@ -62940,9 +63311,9 @@ var require_api_stream = __commonJS({
     };
     function stream(opts, factory, callback) {
       if (callback === void 0) {
-        return new Promise((resolve20, reject) => {
+        return new Promise((resolve21, reject) => {
           stream.call(this, opts, factory, (err, data) => {
-            return err ? reject(err) : resolve20(data);
+            return err ? reject(err) : resolve21(data);
           });
         });
       }
@@ -63145,7 +63516,7 @@ var require_api_pipeline = __commonJS({
         util.destroy(ret, err);
       }
     };
-    function pipeline2(opts, handler) {
+    function pipeline3(opts, handler) {
       try {
         const pipelineHandler = new PipelineHandler(opts, handler);
         this.dispatch({ ...opts, body: pipelineHandler.req }, pipelineHandler);
@@ -63154,7 +63525,7 @@ var require_api_pipeline = __commonJS({
         return new PassThrough().destroy(err);
       }
     }
-    module2.exports = pipeline2;
+    module2.exports = pipeline3;
   }
 });
 
@@ -63223,9 +63594,9 @@ var require_api_upgrade = __commonJS({
     };
     function upgrade(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve20, reject) => {
+        return new Promise((resolve21, reject) => {
           upgrade.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve20(data);
+            return err ? reject(err) : resolve21(data);
           });
         });
       }
@@ -63314,9 +63685,9 @@ var require_api_connect = __commonJS({
     };
     function connect(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve20, reject) => {
+        return new Promise((resolve21, reject) => {
           connect.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve20(data);
+            return err ? reject(err) : resolve21(data);
           });
         });
       }
@@ -63840,7 +64211,7 @@ var require_mock_interceptor = __commonJS({
 var require_mock_client = __commonJS({
   "../../home/runner/work/visor/visor/node_modules/undici/lib/mock/mock-client.js"(exports2, module2) {
     "use strict";
-    var { promisify: promisify7 } = require("util");
+    var { promisify: promisify8 } = require("util");
     var Client2 = require_client();
     var { buildMockDispatch } = require_mock_utils();
     var {
@@ -63880,7 +64251,7 @@ var require_mock_client = __commonJS({
         return new MockInterceptor(opts, this[kDispatches]);
       }
       async [kClose]() {
-        await promisify7(this[kOriginalClose])();
+        await promisify8(this[kOriginalClose])();
         this[kConnected] = 0;
         this[kMockAgent][Symbols.kClients].delete(this[kOrigin]);
       }
@@ -63893,7 +64264,7 @@ var require_mock_client = __commonJS({
 var require_mock_pool = __commonJS({
   "../../home/runner/work/visor/visor/node_modules/undici/lib/mock/mock-pool.js"(exports2, module2) {
     "use strict";
-    var { promisify: promisify7 } = require("util");
+    var { promisify: promisify8 } = require("util");
     var Pool = require_pool();
     var { buildMockDispatch } = require_mock_utils();
     var {
@@ -63933,7 +64304,7 @@ var require_mock_pool = __commonJS({
         return new MockInterceptor(opts, this[kDispatches]);
       }
       async [kClose]() {
-        await promisify7(this[kOriginalClose])();
+        await promisify8(this[kOriginalClose])();
         this[kConnected] = 0;
         this[kMockAgent][Symbols.kClients].delete(this[kOrigin]);
       }
@@ -64017,7 +64388,7 @@ var require_mock_agent = __commonJS({
   "../../home/runner/work/visor/visor/node_modules/undici/lib/mock/mock-agent.js"(exports2, module2) {
     "use strict";
     var { kClients } = require_symbols();
-    var Agent2 = require_agent();
+    var Agent3 = require_agent();
     var {
       kAgent,
       kMockAgentSet,
@@ -64052,7 +64423,7 @@ var require_mock_agent = __commonJS({
         if (opts && opts.agent && typeof opts.agent.dispatch !== "function") {
           throw new InvalidArgumentError("Argument opts.agent must implement Agent");
         }
-        const agent = opts && opts.agent ? opts.agent : new Agent2(opts);
+        const agent = opts && opts.agent ? opts.agent : new Agent3(opts);
         this[kAgent] = agent;
         this[kClients] = agent[kClients];
         this[kOptions] = buildMockOptions(opts);
@@ -64157,7 +64528,7 @@ var require_proxy_agent = __commonJS({
     "use strict";
     var { kProxy, kClose, kDestroy, kInterceptors } = require_symbols();
     var { URL: URL2 } = require("url");
-    var Agent2 = require_agent();
+    var Agent3 = require_agent();
     var Pool = require_pool();
     var DispatcherBase = require_dispatcher_base();
     var { InvalidArgumentError, RequestAbortedError } = require_errors();
@@ -64190,7 +64561,7 @@ var require_proxy_agent = __commonJS({
       constructor(opts) {
         super(opts);
         this[kProxy] = buildProxyOptions(opts);
-        this[kAgent] = new Agent2(opts);
+        this[kAgent] = new Agent3(opts);
         this[kInterceptors] = opts.interceptors && opts.interceptors.ProxyAgent && Array.isArray(opts.interceptors.ProxyAgent) ? opts.interceptors.ProxyAgent : [];
         if (typeof opts === "string") {
           opts = { uri: opts };
@@ -64219,7 +64590,7 @@ var require_proxy_agent = __commonJS({
         const connect = buildConnector({ ...opts.proxyTls });
         this[kConnectEndpoint] = buildConnector({ ...opts.requestTls });
         this[kClient] = clientFactory(resolvedUrl, { connect });
-        this[kAgent] = new Agent2({
+        this[kAgent] = new Agent3({
           ...opts,
           connect: async (opts2, callback) => {
             let requestedHost = opts2.host;
@@ -64323,7 +64694,7 @@ var require_RetryHandler = __commonJS({
           // Retry scoped
           retry: retryFn,
           maxRetries,
-          maxTimeout,
+          maxTimeout: maxTimeout2,
           minTimeout,
           timeoutFactor,
           // Response scoped
@@ -64340,7 +64711,7 @@ var require_RetryHandler = __commonJS({
         this.retryOpts = {
           retry: retryFn ?? _RetryHandler[kRetryHandlerDefaultRetry],
           retryAfter: retryAfter ?? true,
-          maxTimeout: maxTimeout ?? 30 * 1e3,
+          maxTimeout: maxTimeout2 ?? 30 * 1e3,
           // 30s,
           timeout: minTimeout ?? 500,
           // .5s
@@ -64402,7 +64773,7 @@ var require_RetryHandler = __commonJS({
         const {
           maxRetries,
           timeout,
-          maxTimeout,
+          maxTimeout: maxTimeout2,
           timeoutFactor,
           statusCodes,
           errorCodes,
@@ -64431,7 +64802,7 @@ var require_RetryHandler = __commonJS({
           retryAfterHeader = Number(retryAfterHeader);
           retryAfterHeader = isNaN(retryAfterHeader) ? calculateRetryAfterHeader(retryAfterHeader) : retryAfterHeader * 1e3;
         }
-        const retryTimeout = retryAfterHeader > 0 ? Math.min(retryAfterHeader, maxTimeout) : Math.min(currentTimeout * timeoutFactor ** counter, maxTimeout);
+        const retryTimeout = retryAfterHeader > 0 ? Math.min(retryAfterHeader, maxTimeout2) : Math.min(currentTimeout * timeoutFactor ** counter, maxTimeout2);
         state.currentTimeout = retryTimeout;
         setTimeout(() => cb(null), retryTimeout);
       }
@@ -64577,9 +64948,9 @@ var require_global2 = __commonJS({
     "use strict";
     var globalDispatcher = /* @__PURE__ */ Symbol.for("undici.globalDispatcher.1");
     var { InvalidArgumentError } = require_errors();
-    var Agent2 = require_agent();
+    var Agent3 = require_agent();
     if (getGlobalDispatcher() === void 0) {
-      setGlobalDispatcher(new Agent2());
+      setGlobalDispatcher(new Agent3());
     }
     function setGlobalDispatcher(agent) {
       if (!agent || typeof agent.dispatch !== "function") {
@@ -65460,7 +65831,7 @@ var require_request2 = __commonJS({
             policyContainer: makePolicyContainer()
           }
         };
-        let request = null;
+        let request2 = null;
         let fallbackMode = null;
         const baseUrl = this[kRealm].settingsObject.baseUrl;
         let signal = null;
@@ -65476,17 +65847,17 @@ var require_request2 = __commonJS({
               "Request cannot be constructed from a URL that includes credentials: " + input
             );
           }
-          request = makeRequest({ urlList: [parsedURL] });
+          request2 = makeRequest({ urlList: [parsedURL] });
           fallbackMode = "cors";
         } else {
           assert(input instanceof _Request);
-          request = input[kState];
+          request2 = input[kState];
           signal = input[kSignal];
         }
         const origin = this[kRealm].settingsObject.origin;
         let window = "client";
-        if (request.window?.constructor?.name === "EnvironmentSettingsObject" && sameOrigin(request.window, origin)) {
-          window = request.window;
+        if (request2.window?.constructor?.name === "EnvironmentSettingsObject" && sameOrigin(request2.window, origin)) {
+          window = request2.window;
         }
         if (init.window != null) {
           throw new TypeError(`'window' option '${window}' must be null`);
@@ -65494,66 +65865,66 @@ var require_request2 = __commonJS({
         if ("window" in init) {
           window = "no-window";
         }
-        request = makeRequest({
+        request2 = makeRequest({
           // URL request’s URL.
           // undici implementation note: this is set as the first item in request's urlList in makeRequest
           // method request’s method.
-          method: request.method,
+          method: request2.method,
           // header list A copy of request’s header list.
           // undici implementation note: headersList is cloned in makeRequest
-          headersList: request.headersList,
+          headersList: request2.headersList,
           // unsafe-request flag Set.
-          unsafeRequest: request.unsafeRequest,
+          unsafeRequest: request2.unsafeRequest,
           // client This’s relevant settings object.
           client: this[kRealm].settingsObject,
           // window window.
           window,
           // priority request’s priority.
-          priority: request.priority,
+          priority: request2.priority,
           // origin request’s origin. The propagation of the origin is only significant for navigation requests
           // being handled by a service worker. In this scenario a request can have an origin that is different
           // from the current client.
-          origin: request.origin,
+          origin: request2.origin,
           // referrer request’s referrer.
-          referrer: request.referrer,
+          referrer: request2.referrer,
           // referrer policy request’s referrer policy.
-          referrerPolicy: request.referrerPolicy,
+          referrerPolicy: request2.referrerPolicy,
           // mode request’s mode.
-          mode: request.mode,
+          mode: request2.mode,
           // credentials mode request’s credentials mode.
-          credentials: request.credentials,
+          credentials: request2.credentials,
           // cache mode request’s cache mode.
-          cache: request.cache,
+          cache: request2.cache,
           // redirect mode request’s redirect mode.
-          redirect: request.redirect,
+          redirect: request2.redirect,
           // integrity metadata request’s integrity metadata.
-          integrity: request.integrity,
+          integrity: request2.integrity,
           // keepalive request’s keepalive.
-          keepalive: request.keepalive,
+          keepalive: request2.keepalive,
           // reload-navigation flag request’s reload-navigation flag.
-          reloadNavigation: request.reloadNavigation,
+          reloadNavigation: request2.reloadNavigation,
           // history-navigation flag request’s history-navigation flag.
-          historyNavigation: request.historyNavigation,
+          historyNavigation: request2.historyNavigation,
           // URL list A clone of request’s URL list.
-          urlList: [...request.urlList]
+          urlList: [...request2.urlList]
         });
         const initHasKey = Object.keys(init).length !== 0;
         if (initHasKey) {
-          if (request.mode === "navigate") {
-            request.mode = "same-origin";
+          if (request2.mode === "navigate") {
+            request2.mode = "same-origin";
           }
-          request.reloadNavigation = false;
-          request.historyNavigation = false;
-          request.origin = "client";
-          request.referrer = "client";
-          request.referrerPolicy = "";
-          request.url = request.urlList[request.urlList.length - 1];
-          request.urlList = [request.url];
+          request2.reloadNavigation = false;
+          request2.historyNavigation = false;
+          request2.origin = "client";
+          request2.referrer = "client";
+          request2.referrerPolicy = "";
+          request2.url = request2.urlList[request2.urlList.length - 1];
+          request2.urlList = [request2.url];
         }
         if (init.referrer !== void 0) {
           const referrer = init.referrer;
           if (referrer === "") {
-            request.referrer = "no-referrer";
+            request2.referrer = "no-referrer";
           } else {
             let parsedReferrer;
             try {
@@ -65562,14 +65933,14 @@ var require_request2 = __commonJS({
               throw new TypeError(`Referrer "${referrer}" is not a valid URL.`, { cause: err });
             }
             if (parsedReferrer.protocol === "about:" && parsedReferrer.hostname === "client" || origin && !sameOrigin(parsedReferrer, this[kRealm].settingsObject.baseUrl)) {
-              request.referrer = "client";
+              request2.referrer = "client";
             } else {
-              request.referrer = parsedReferrer;
+              request2.referrer = parsedReferrer;
             }
           }
         }
         if (init.referrerPolicy !== void 0) {
-          request.referrerPolicy = init.referrerPolicy;
+          request2.referrerPolicy = init.referrerPolicy;
         }
         let mode;
         if (init.mode !== void 0) {
@@ -65584,27 +65955,27 @@ var require_request2 = __commonJS({
           });
         }
         if (mode != null) {
-          request.mode = mode;
+          request2.mode = mode;
         }
         if (init.credentials !== void 0) {
-          request.credentials = init.credentials;
+          request2.credentials = init.credentials;
         }
         if (init.cache !== void 0) {
-          request.cache = init.cache;
+          request2.cache = init.cache;
         }
-        if (request.cache === "only-if-cached" && request.mode !== "same-origin") {
+        if (request2.cache === "only-if-cached" && request2.mode !== "same-origin") {
           throw new TypeError(
             "'only-if-cached' can be set only with 'same-origin' mode"
           );
         }
         if (init.redirect !== void 0) {
-          request.redirect = init.redirect;
+          request2.redirect = init.redirect;
         }
         if (init.integrity != null) {
-          request.integrity = String(init.integrity);
+          request2.integrity = String(init.integrity);
         }
         if (init.keepalive !== void 0) {
-          request.keepalive = Boolean(init.keepalive);
+          request2.keepalive = Boolean(init.keepalive);
         }
         if (init.method !== void 0) {
           let method = init.method;
@@ -65615,12 +65986,12 @@ var require_request2 = __commonJS({
             throw new TypeError(`'${method}' HTTP method is unsupported.`);
           }
           method = normalizeMethodRecord[method] ?? normalizeMethod(method);
-          request.method = method;
+          request2.method = method;
         }
         if (init.signal !== void 0) {
           signal = init.signal;
         }
-        this[kState] = request;
+        this[kState] = request2;
         const ac = new AbortController();
         this[kSignal] = ac.signal;
         this[kSignal][kRealm] = this[kRealm];
@@ -65654,13 +66025,13 @@ var require_request2 = __commonJS({
           }
         }
         this[kHeaders] = new Headers(kConstruct);
-        this[kHeaders][kHeadersList] = request.headersList;
+        this[kHeaders][kHeadersList] = request2.headersList;
         this[kHeaders][kGuard] = "request";
         this[kHeaders][kRealm] = this[kRealm];
         if (mode === "no-cors") {
-          if (!corsSafeListedMethodsSet.has(request.method)) {
+          if (!corsSafeListedMethodsSet.has(request2.method)) {
             throw new TypeError(
-              `'${request.method} is unsupported in no-cors mode.`
+              `'${request2.method} is unsupported in no-cors mode.`
             );
           }
           this[kHeaders][kGuard] = "request-no-cors";
@@ -65679,14 +66050,14 @@ var require_request2 = __commonJS({
           }
         }
         const inputBody = input instanceof _Request ? input[kState].body : null;
-        if ((init.body != null || inputBody != null) && (request.method === "GET" || request.method === "HEAD")) {
+        if ((init.body != null || inputBody != null) && (request2.method === "GET" || request2.method === "HEAD")) {
           throw new TypeError("Request with GET/HEAD method cannot have body.");
         }
         let initBody = null;
         if (init.body != null) {
           const [extractedBody, contentType] = extractBody(
             init.body,
-            request.keepalive
+            request2.keepalive
           );
           initBody = extractedBody;
           if (contentType && !this[kHeaders][kHeadersList].contains("content-type")) {
@@ -65698,12 +66069,12 @@ var require_request2 = __commonJS({
           if (initBody != null && init.duplex == null) {
             throw new TypeError("RequestInit: duplex option is required when sending a body.");
           }
-          if (request.mode !== "same-origin" && request.mode !== "cors") {
+          if (request2.mode !== "same-origin" && request2.mode !== "cors") {
             throw new TypeError(
               'If request is made from ReadableStream, mode should be "same-origin" or "cors"'
             );
           }
-          request.useCORSPreflightFlag = true;
+          request2.useCORSPreflightFlag = true;
         }
         let finalBody = inputOrInitBody;
         if (initBody == null && inputBody != null) {
@@ -65873,7 +66244,7 @@ var require_request2 = __commonJS({
     };
     mixinBody(Request);
     function makeRequest(init) {
-      const request = {
+      const request2 = {
         method: "GET",
         localURLsOnly: false,
         unsafeRequest: false,
@@ -65912,13 +66283,13 @@ var require_request2 = __commonJS({
         ...init,
         headersList: init.headersList ? new HeadersList(init.headersList) : new HeadersList()
       };
-      request.url = request.urlList[0];
-      return request;
+      request2.url = request2.urlList[0];
+      return request2;
     }
-    function cloneRequest(request) {
-      const newRequest = makeRequest({ ...request, body: null });
-      if (request.body != null) {
-        newRequest.body = cloneBody(request.body);
+    function cloneRequest(request2) {
+      const newRequest = makeRequest({ ...request2, body: null });
+      if (request2.body != null) {
+        newRequest.body = cloneBody(request2.body);
       }
       return newRequest;
     }
@@ -66100,7 +66471,7 @@ var require_fetch = __commonJS({
     } = require_constants2();
     var { kHeadersList } = require_symbols();
     var EE = require("events");
-    var { Readable, pipeline: pipeline2 } = require("stream");
+    var { Readable, pipeline: pipeline3 } = require("stream");
     var { addAbortListener, isErrored, isReadable, nodeMajor, nodeMinor } = require_util();
     var { dataURLProcessor, serializeAMimeType } = require_dataURL();
     var { TransformStream } = require("stream/web");
@@ -66151,14 +66522,14 @@ var require_fetch = __commonJS({
         p.reject(e);
         return p.promise;
       }
-      const request = requestObject[kState];
+      const request2 = requestObject[kState];
       if (requestObject.signal.aborted) {
-        abortFetch(p, request, null, requestObject.signal.reason);
+        abortFetch(p, request2, null, requestObject.signal.reason);
         return p.promise;
       }
-      const globalObject = request.client.globalObject;
+      const globalObject = request2.client.globalObject;
       if (globalObject?.constructor?.name === "ServiceWorkerGlobalScope") {
-        request.serviceWorkers = "none";
+        request2.serviceWorkers = "none";
       }
       let responseObject = null;
       const relevantRealm = null;
@@ -66170,7 +66541,7 @@ var require_fetch = __commonJS({
           locallyAborted = true;
           assert(controller != null);
           controller.abort(requestObject.signal.reason);
-          abortFetch(p, request, responseObject, requestObject.signal.reason);
+          abortFetch(p, request2, responseObject, requestObject.signal.reason);
         }
       );
       const handleFetchDone = (response) => finalizeAndReportTiming(response, "fetch");
@@ -66179,7 +66550,7 @@ var require_fetch = __commonJS({
           return Promise.resolve();
         }
         if (response.aborted) {
-          abortFetch(p, request, responseObject, controller.serializedAbortReason);
+          abortFetch(p, request2, responseObject, controller.serializedAbortReason);
           return Promise.resolve();
         }
         if (response.type === "error") {
@@ -66197,7 +66568,7 @@ var require_fetch = __commonJS({
         p.resolve(responseObject);
       };
       controller = fetching({
-        request,
+        request: request2,
         processResponseEndOfBody: handleFetchDone,
         processResponse,
         dispatcher: init.dispatcher ?? getGlobalDispatcher()
@@ -66242,13 +66613,13 @@ var require_fetch = __commonJS({
         performance.markResourceTiming(timingInfo, originalURL.href, initiatorType, globalThis2, cacheState);
       }
     }
-    function abortFetch(p, request, responseObject, error) {
+    function abortFetch(p, request2, responseObject, error) {
       if (!error) {
         error = new DOMException2("The operation was aborted.", "AbortError");
       }
       p.reject(error);
-      if (request.body != null && isReadable(request.body?.stream)) {
-        request.body.stream.cancel(error).catch((err) => {
+      if (request2.body != null && isReadable(request2.body?.stream)) {
+        request2.body.stream.cancel(error).catch((err) => {
           if (err.code === "ERR_INVALID_STATE") {
             return;
           }
@@ -66269,7 +66640,7 @@ var require_fetch = __commonJS({
       }
     }
     function fetching({
-      request,
+      request: request2,
       processRequestBodyChunkLength,
       processRequestEndOfBody,
       processResponse,
@@ -66281,9 +66652,9 @@ var require_fetch = __commonJS({
     }) {
       let taskDestination = null;
       let crossOriginIsolatedCapability = false;
-      if (request.client != null) {
-        taskDestination = request.client.globalObject;
-        crossOriginIsolatedCapability = request.client.crossOriginIsolatedCapability;
+      if (request2.client != null) {
+        taskDestination = request2.client.globalObject;
+        crossOriginIsolatedCapability = request2.client.crossOriginIsolatedCapability;
       }
       const currenTime = coarsenedSharedCurrentTime(crossOriginIsolatedCapability);
       const timingInfo = createOpaqueTimingInfo({
@@ -66291,7 +66662,7 @@ var require_fetch = __commonJS({
       });
       const fetchParams = {
         controller: new Fetch(dispatcher),
-        request,
+        request: request2,
         timingInfo,
         processRequestBodyChunkLength,
         processRequestEndOfBody,
@@ -66301,32 +66672,32 @@ var require_fetch = __commonJS({
         taskDestination,
         crossOriginIsolatedCapability
       };
-      assert(!request.body || request.body.stream);
-      if (request.window === "client") {
-        request.window = request.client?.globalObject?.constructor?.name === "Window" ? request.client : "no-window";
+      assert(!request2.body || request2.body.stream);
+      if (request2.window === "client") {
+        request2.window = request2.client?.globalObject?.constructor?.name === "Window" ? request2.client : "no-window";
       }
-      if (request.origin === "client") {
-        request.origin = request.client?.origin;
+      if (request2.origin === "client") {
+        request2.origin = request2.client?.origin;
       }
-      if (request.policyContainer === "client") {
-        if (request.client != null) {
-          request.policyContainer = clonePolicyContainer(
-            request.client.policyContainer
+      if (request2.policyContainer === "client") {
+        if (request2.client != null) {
+          request2.policyContainer = clonePolicyContainer(
+            request2.client.policyContainer
           );
         } else {
-          request.policyContainer = makePolicyContainer();
+          request2.policyContainer = makePolicyContainer();
         }
       }
-      if (!request.headersList.contains("accept")) {
+      if (!request2.headersList.contains("accept")) {
         const value = "*/*";
-        request.headersList.append("accept", value);
+        request2.headersList.append("accept", value);
       }
-      if (!request.headersList.contains("accept-language")) {
-        request.headersList.append("accept-language", "*");
+      if (!request2.headersList.contains("accept-language")) {
+        request2.headersList.append("accept-language", "*");
       }
-      if (request.priority === null) {
+      if (request2.priority === null) {
       }
-      if (subresourceSet.has(request.destination)) {
+      if (subresourceSet.has(request2.destination)) {
       }
       mainFetch(fetchParams).catch((err) => {
         fetchParams.controller.terminate(err);
@@ -66334,50 +66705,50 @@ var require_fetch = __commonJS({
       return fetchParams.controller;
     }
     async function mainFetch(fetchParams, recursive = false) {
-      const request = fetchParams.request;
+      const request2 = fetchParams.request;
       let response = null;
-      if (request.localURLsOnly && !urlIsLocal(requestCurrentURL(request))) {
+      if (request2.localURLsOnly && !urlIsLocal(requestCurrentURL(request2))) {
         response = makeNetworkError("local URLs only");
       }
-      tryUpgradeRequestToAPotentiallyTrustworthyURL(request);
-      if (requestBadPort(request) === "blocked") {
+      tryUpgradeRequestToAPotentiallyTrustworthyURL(request2);
+      if (requestBadPort(request2) === "blocked") {
         response = makeNetworkError("bad port");
       }
-      if (request.referrerPolicy === "") {
-        request.referrerPolicy = request.policyContainer.referrerPolicy;
+      if (request2.referrerPolicy === "") {
+        request2.referrerPolicy = request2.policyContainer.referrerPolicy;
       }
-      if (request.referrer !== "no-referrer") {
-        request.referrer = determineRequestsReferrer(request);
+      if (request2.referrer !== "no-referrer") {
+        request2.referrer = determineRequestsReferrer(request2);
       }
       if (response === null) {
         response = await (async () => {
-          const currentURL = requestCurrentURL(request);
+          const currentURL = requestCurrentURL(request2);
           if (
             // - request’s current URL’s origin is same origin with request’s origin,
             //   and request’s response tainting is "basic"
-            sameOrigin(currentURL, request.url) && request.responseTainting === "basic" || // request’s current URL’s scheme is "data"
+            sameOrigin(currentURL, request2.url) && request2.responseTainting === "basic" || // request’s current URL’s scheme is "data"
             currentURL.protocol === "data:" || // - request’s mode is "navigate" or "websocket"
-            (request.mode === "navigate" || request.mode === "websocket")
+            (request2.mode === "navigate" || request2.mode === "websocket")
           ) {
-            request.responseTainting = "basic";
+            request2.responseTainting = "basic";
             return await schemeFetch(fetchParams);
           }
-          if (request.mode === "same-origin") {
+          if (request2.mode === "same-origin") {
             return makeNetworkError('request mode cannot be "same-origin"');
           }
-          if (request.mode === "no-cors") {
-            if (request.redirect !== "follow") {
+          if (request2.mode === "no-cors") {
+            if (request2.redirect !== "follow") {
               return makeNetworkError(
                 'redirect mode cannot be "follow" for "no-cors" request'
               );
             }
-            request.responseTainting = "opaque";
+            request2.responseTainting = "opaque";
             return await schemeFetch(fetchParams);
           }
-          if (!urlIsHttpHttpsScheme(requestCurrentURL(request))) {
+          if (!urlIsHttpHttpsScheme(requestCurrentURL(request2))) {
             return makeNetworkError("URL scheme must be a HTTP(S) scheme");
           }
-          request.responseTainting = "cors";
+          request2.responseTainting = "cors";
           return await httpFetch(fetchParams);
         })();
       }
@@ -66385,13 +66756,13 @@ var require_fetch = __commonJS({
         return response;
       }
       if (response.status !== 0 && !response.internalResponse) {
-        if (request.responseTainting === "cors") {
+        if (request2.responseTainting === "cors") {
         }
-        if (request.responseTainting === "basic") {
+        if (request2.responseTainting === "basic") {
           response = filterResponse(response, "basic");
-        } else if (request.responseTainting === "cors") {
+        } else if (request2.responseTainting === "cors") {
           response = filterResponse(response, "cors");
-        } else if (request.responseTainting === "opaque") {
+        } else if (request2.responseTainting === "opaque") {
           response = filterResponse(response, "opaque");
         } else {
           assert(false);
@@ -66399,26 +66770,26 @@ var require_fetch = __commonJS({
       }
       let internalResponse = response.status === 0 ? response : response.internalResponse;
       if (internalResponse.urlList.length === 0) {
-        internalResponse.urlList.push(...request.urlList);
+        internalResponse.urlList.push(...request2.urlList);
       }
-      if (!request.timingAllowFailed) {
+      if (!request2.timingAllowFailed) {
         response.timingAllowPassed = true;
       }
-      if (response.type === "opaque" && internalResponse.status === 206 && internalResponse.rangeRequested && !request.headers.contains("range")) {
+      if (response.type === "opaque" && internalResponse.status === 206 && internalResponse.rangeRequested && !request2.headers.contains("range")) {
         response = internalResponse = makeNetworkError();
       }
-      if (response.status !== 0 && (request.method === "HEAD" || request.method === "CONNECT" || nullBodyStatus.includes(internalResponse.status))) {
+      if (response.status !== 0 && (request2.method === "HEAD" || request2.method === "CONNECT" || nullBodyStatus.includes(internalResponse.status))) {
         internalResponse.body = null;
         fetchParams.controller.dump = true;
       }
-      if (request.integrity) {
+      if (request2.integrity) {
         const processBodyError = (reason) => fetchFinale(fetchParams, makeNetworkError(reason));
-        if (request.responseTainting === "opaque" || response.body == null) {
+        if (request2.responseTainting === "opaque" || response.body == null) {
           processBodyError(response.error);
           return;
         }
         const processBody = (bytes) => {
-          if (!bytesMatch(bytes, request.integrity)) {
+          if (!bytesMatch(bytes, request2.integrity)) {
             processBodyError("integrity mismatch");
             return;
           }
@@ -66434,8 +66805,8 @@ var require_fetch = __commonJS({
       if (isCancelled(fetchParams) && fetchParams.request.redirectCount === 0) {
         return Promise.resolve(makeAppropriateNetworkError(fetchParams));
       }
-      const { request } = fetchParams;
-      const { protocol: scheme } = requestCurrentURL(request);
+      const { request: request2 } = fetchParams;
+      const { protocol: scheme } = requestCurrentURL(request2);
       switch (scheme) {
         case "about:": {
           return Promise.resolve(makeNetworkError("about scheme is not supported"));
@@ -66444,12 +66815,12 @@ var require_fetch = __commonJS({
           if (!resolveObjectURL) {
             resolveObjectURL = require("buffer").resolveObjectURL;
           }
-          const blobURLEntry = requestCurrentURL(request);
+          const blobURLEntry = requestCurrentURL(request2);
           if (blobURLEntry.search.length !== 0) {
             return Promise.resolve(makeNetworkError("NetworkError when attempting to fetch resource."));
           }
           const blobURLEntryObject = resolveObjectURL(blobURLEntry.toString());
-          if (request.method !== "GET" || !isBlobLike(blobURLEntryObject)) {
+          if (request2.method !== "GET" || !isBlobLike(blobURLEntryObject)) {
             return Promise.resolve(makeNetworkError("invalid method"));
           }
           const bodyWithType = safelyExtractBody(blobURLEntryObject);
@@ -66467,7 +66838,7 @@ var require_fetch = __commonJS({
           return Promise.resolve(response);
         }
         case "data:": {
-          const currentURL = requestCurrentURL(request);
+          const currentURL = requestCurrentURL(request2);
           const dataURLStruct = dataURLProcessor(currentURL);
           if (dataURLStruct === "failure") {
             return Promise.resolve(makeNetworkError("failed to fetch the data URL"));
@@ -66549,41 +66920,41 @@ var require_fetch = __commonJS({
       }
     }
     async function httpFetch(fetchParams) {
-      const request = fetchParams.request;
+      const request2 = fetchParams.request;
       let response = null;
       let actualResponse = null;
       const timingInfo = fetchParams.timingInfo;
-      if (request.serviceWorkers === "all") {
+      if (request2.serviceWorkers === "all") {
       }
       if (response === null) {
-        if (request.redirect === "follow") {
-          request.serviceWorkers = "none";
+        if (request2.redirect === "follow") {
+          request2.serviceWorkers = "none";
         }
         actualResponse = response = await httpNetworkOrCacheFetch(fetchParams);
-        if (request.responseTainting === "cors" && corsCheck(request, response) === "failure") {
+        if (request2.responseTainting === "cors" && corsCheck(request2, response) === "failure") {
           return makeNetworkError("cors failure");
         }
-        if (TAOCheck(request, response) === "failure") {
-          request.timingAllowFailed = true;
+        if (TAOCheck(request2, response) === "failure") {
+          request2.timingAllowFailed = true;
         }
       }
-      if ((request.responseTainting === "opaque" || response.type === "opaque") && crossOriginResourcePolicyCheck(
-        request.origin,
-        request.client,
-        request.destination,
+      if ((request2.responseTainting === "opaque" || response.type === "opaque") && crossOriginResourcePolicyCheck(
+        request2.origin,
+        request2.client,
+        request2.destination,
         actualResponse
       ) === "blocked") {
         return makeNetworkError("blocked");
       }
       if (redirectStatusSet.has(actualResponse.status)) {
-        if (request.redirect !== "manual") {
+        if (request2.redirect !== "manual") {
           fetchParams.controller.connection.destroy();
         }
-        if (request.redirect === "error") {
+        if (request2.redirect === "error") {
           response = makeNetworkError("unexpected redirect");
-        } else if (request.redirect === "manual") {
+        } else if (request2.redirect === "manual") {
           response = actualResponse;
-        } else if (request.redirect === "follow") {
+        } else if (request2.redirect === "follow") {
           response = await httpRedirectFetch(fetchParams, response);
         } else {
           assert(false);
@@ -66593,13 +66964,13 @@ var require_fetch = __commonJS({
       return response;
     }
     function httpRedirectFetch(fetchParams, response) {
-      const request = fetchParams.request;
+      const request2 = fetchParams.request;
       const actualResponse = response.internalResponse ? response.internalResponse : response;
       let locationURL;
       try {
         locationURL = responseLocationURL(
           actualResponse,
-          requestCurrentURL(request).hash
+          requestCurrentURL(request2).hash
         );
         if (locationURL == null) {
           return response;
@@ -66610,63 +66981,63 @@ var require_fetch = __commonJS({
       if (!urlIsHttpHttpsScheme(locationURL)) {
         return Promise.resolve(makeNetworkError("URL scheme must be a HTTP(S) scheme"));
       }
-      if (request.redirectCount === 20) {
+      if (request2.redirectCount === 20) {
         return Promise.resolve(makeNetworkError("redirect count exceeded"));
       }
-      request.redirectCount += 1;
-      if (request.mode === "cors" && (locationURL.username || locationURL.password) && !sameOrigin(request, locationURL)) {
+      request2.redirectCount += 1;
+      if (request2.mode === "cors" && (locationURL.username || locationURL.password) && !sameOrigin(request2, locationURL)) {
         return Promise.resolve(makeNetworkError('cross origin not allowed for request mode "cors"'));
       }
-      if (request.responseTainting === "cors" && (locationURL.username || locationURL.password)) {
+      if (request2.responseTainting === "cors" && (locationURL.username || locationURL.password)) {
         return Promise.resolve(makeNetworkError(
           'URL cannot contain credentials for request mode "cors"'
         ));
       }
-      if (actualResponse.status !== 303 && request.body != null && request.body.source == null) {
+      if (actualResponse.status !== 303 && request2.body != null && request2.body.source == null) {
         return Promise.resolve(makeNetworkError());
       }
-      if ([301, 302].includes(actualResponse.status) && request.method === "POST" || actualResponse.status === 303 && !GET_OR_HEAD.includes(request.method)) {
-        request.method = "GET";
-        request.body = null;
+      if ([301, 302].includes(actualResponse.status) && request2.method === "POST" || actualResponse.status === 303 && !GET_OR_HEAD.includes(request2.method)) {
+        request2.method = "GET";
+        request2.body = null;
         for (const headerName of requestBodyHeader) {
-          request.headersList.delete(headerName);
+          request2.headersList.delete(headerName);
         }
       }
-      if (!sameOrigin(requestCurrentURL(request), locationURL)) {
-        request.headersList.delete("authorization");
-        request.headersList.delete("proxy-authorization", true);
-        request.headersList.delete("cookie");
-        request.headersList.delete("host");
+      if (!sameOrigin(requestCurrentURL(request2), locationURL)) {
+        request2.headersList.delete("authorization");
+        request2.headersList.delete("proxy-authorization", true);
+        request2.headersList.delete("cookie");
+        request2.headersList.delete("host");
       }
-      if (request.body != null) {
-        assert(request.body.source != null);
-        request.body = safelyExtractBody(request.body.source)[0];
+      if (request2.body != null) {
+        assert(request2.body.source != null);
+        request2.body = safelyExtractBody(request2.body.source)[0];
       }
       const timingInfo = fetchParams.timingInfo;
       timingInfo.redirectEndTime = timingInfo.postRedirectStartTime = coarsenedSharedCurrentTime(fetchParams.crossOriginIsolatedCapability);
       if (timingInfo.redirectStartTime === 0) {
         timingInfo.redirectStartTime = timingInfo.startTime;
       }
-      request.urlList.push(locationURL);
-      setRequestReferrerPolicyOnRedirect(request, actualResponse);
+      request2.urlList.push(locationURL);
+      setRequestReferrerPolicyOnRedirect(request2, actualResponse);
       return mainFetch(fetchParams, true);
     }
     async function httpNetworkOrCacheFetch(fetchParams, isAuthenticationFetch = false, isNewConnectionFetch = false) {
-      const request = fetchParams.request;
+      const request2 = fetchParams.request;
       let httpFetchParams = null;
       let httpRequest = null;
       let response = null;
       const httpCache = null;
       const revalidatingFlag = false;
-      if (request.window === "no-window" && request.redirect === "error") {
+      if (request2.window === "no-window" && request2.redirect === "error") {
         httpFetchParams = fetchParams;
-        httpRequest = request;
+        httpRequest = request2;
       } else {
-        httpRequest = makeRequest(request);
+        httpRequest = makeRequest(request2);
         httpFetchParams = { ...fetchParams };
         httpFetchParams.request = httpRequest;
       }
-      const includeCredentials = request.credentials === "include" || request.credentials === "same-origin" && request.responseTainting === "basic";
+      const includeCredentials = request2.credentials === "include" || request2.credentials === "same-origin" && request2.responseTainting === "basic";
       const contentLength = httpRequest.body ? httpRequest.body.length : null;
       let contentLengthHeaderValue = null;
       if (httpRequest.body == null && ["POST", "PUT"].includes(httpRequest.method)) {
@@ -66743,7 +67114,7 @@ var require_fetch = __commonJS({
       }
       response.requestIncludesCredentials = includeCredentials;
       if (response.status === 407) {
-        if (request.window === "no-window") {
+        if (request2.window === "no-window") {
           return makeNetworkError();
         }
         if (isCancelled(fetchParams)) {
@@ -66755,7 +67126,7 @@ var require_fetch = __commonJS({
         // response’s status is 421
         response.status === 421 && // isNewConnectionFetch is false
         !isNewConnectionFetch && // request’s body is null, or request’s body is non-null and request’s body’s source is non-null
-        (request.body == null || request.body.source != null)
+        (request2.body == null || request2.body.source != null)
       ) {
         if (isCancelled(fetchParams)) {
           return makeAppropriateNetworkError(fetchParams);
@@ -66783,21 +67154,21 @@ var require_fetch = __commonJS({
           }
         }
       };
-      const request = fetchParams.request;
+      const request2 = fetchParams.request;
       let response = null;
       const timingInfo = fetchParams.timingInfo;
       const httpCache = null;
       if (httpCache == null) {
-        request.cache = "no-store";
+        request2.cache = "no-store";
       }
       const newConnection = forceNewConnection ? "yes" : "no";
-      if (request.mode === "websocket") {
+      if (request2.mode === "websocket") {
       } else {
       }
       let requestBody = null;
-      if (request.body == null && fetchParams.processRequestEndOfBody) {
+      if (request2.body == null && fetchParams.processRequestEndOfBody) {
         queueMicrotask(() => fetchParams.processRequestEndOfBody());
-      } else if (request.body != null) {
+      } else if (request2.body != null) {
         const processBodyChunk = async function* (bytes) {
           if (isCancelled(fetchParams)) {
             return;
@@ -66825,7 +67196,7 @@ var require_fetch = __commonJS({
         };
         requestBody = (async function* () {
           try {
-            for await (const bytes of request.body.stream) {
+            for await (const bytes of request2.body.stream) {
               yield* processBodyChunk(bytes);
             }
             processEndOfBody();
@@ -66937,17 +67308,17 @@ var require_fetch = __commonJS({
       }
       return response;
       async function dispatch({ body }) {
-        const url = requestCurrentURL(request);
+        const url = requestCurrentURL(request2);
         const agent = fetchParams.controller.dispatcher;
-        return new Promise((resolve20, reject) => agent.dispatch(
+        return new Promise((resolve21, reject) => agent.dispatch(
           {
             path: url.pathname + url.search,
             origin: url.origin,
-            method: request.method,
-            body: fetchParams.controller.dispatcher.isMockActive ? request.body && (request.body.source || request.body.stream) : body,
-            headers: request.headersList.entries,
+            method: request2.method,
+            body: fetchParams.controller.dispatcher.isMockActive ? request2.body && (request2.body.source || request2.body.stream) : body,
+            headers: request2.headersList.entries,
             maxRedirections: 0,
-            upgrade: request.mode === "websocket" ? "websocket" : void 0
+            upgrade: request2.mode === "websocket" ? "websocket" : void 0
           },
           {
             body: null,
@@ -66993,8 +67364,8 @@ var require_fetch = __commonJS({
               }
               this.body = new Readable({ read: resume });
               const decoders = [];
-              const willFollow = request.redirect === "follow" && location && redirectStatusSet.has(status);
-              if (request.method !== "HEAD" && request.method !== "CONNECT" && !nullBodyStatus.includes(status) && !willFollow) {
+              const willFollow = request2.redirect === "follow" && location && redirectStatusSet.has(status);
+              if (request2.method !== "HEAD" && request2.method !== "CONNECT" && !nullBodyStatus.includes(status) && !willFollow) {
                 for (const coding of codings) {
                   if (coding === "x-gzip" || coding === "gzip") {
                     decoders.push(zlib.createGunzip({
@@ -67015,11 +67386,11 @@ var require_fetch = __commonJS({
                   }
                 }
               }
-              resolve20({
+              resolve21({
                 status,
                 statusText,
                 headersList: headers[kHeadersList],
-                body: decoders.length ? pipeline2(this.body, ...decoders, () => {
+                body: decoders.length ? pipeline3(this.body, ...decoders, () => {
                 }) : this.body.on("error", () => {
                 })
               });
@@ -67058,7 +67429,7 @@ var require_fetch = __commonJS({
                 const val = headersList[n + 1].toString("latin1");
                 headers[kHeadersList].append(key, val);
               }
-              resolve20({
+              resolve21({
                 status,
                 statusText: STATUS_CODES[status],
                 headersList: headers[kHeadersList],
@@ -67964,34 +68335,34 @@ var require_cache = __commonJS({
         }
         this.#relevantRequestResponseList = arguments[1];
       }
-      async match(request, options = {}) {
+      async match(request2, options = {}) {
         webidl.brandCheck(this, _Cache);
         webidl.argumentLengthCheck(arguments, 1, { header: "Cache.match" });
-        request = webidl.converters.RequestInfo(request);
+        request2 = webidl.converters.RequestInfo(request2);
         options = webidl.converters.CacheQueryOptions(options);
-        const p = await this.matchAll(request, options);
+        const p = await this.matchAll(request2, options);
         if (p.length === 0) {
           return;
         }
         return p[0];
       }
-      async matchAll(request = void 0, options = {}) {
+      async matchAll(request2 = void 0, options = {}) {
         webidl.brandCheck(this, _Cache);
-        if (request !== void 0) request = webidl.converters.RequestInfo(request);
+        if (request2 !== void 0) request2 = webidl.converters.RequestInfo(request2);
         options = webidl.converters.CacheQueryOptions(options);
         let r = null;
-        if (request !== void 0) {
-          if (request instanceof Request) {
-            r = request[kState];
+        if (request2 !== void 0) {
+          if (request2 instanceof Request) {
+            r = request2[kState];
             if (r.method !== "GET" && !options.ignoreMethod) {
               return [];
             }
-          } else if (typeof request === "string") {
-            r = new Request(request)[kState];
+          } else if (typeof request2 === "string") {
+            r = new Request(request2)[kState];
           }
         }
         const responses = [];
-        if (request === void 0) {
+        if (request2 === void 0) {
           for (const requestResponse of this.#relevantRequestResponseList) {
             responses.push(requestResponse[1]);
           }
@@ -68013,11 +68384,11 @@ var require_cache = __commonJS({
         }
         return Object.freeze(responseList);
       }
-      async add(request) {
+      async add(request2) {
         webidl.brandCheck(this, _Cache);
         webidl.argumentLengthCheck(arguments, 1, { header: "Cache.add" });
-        request = webidl.converters.RequestInfo(request);
-        const requests = [request];
+        request2 = webidl.converters.RequestInfo(request2);
+        const requests = [request2];
         const responseArrayPromise = this.addAll(requests);
         return await responseArrayPromise;
       }
@@ -68027,11 +68398,11 @@ var require_cache = __commonJS({
         requests = webidl.converters["sequence<RequestInfo>"](requests);
         const responsePromises = [];
         const requestList = [];
-        for (const request of requests) {
-          if (typeof request === "string") {
+        for (const request2 of requests) {
+          if (typeof request2 === "string") {
             continue;
           }
-          const r = request[kState];
+          const r = request2[kState];
           if (!urlIsHttpHttpsScheme(r.url) || r.method !== "GET") {
             throw webidl.errors.exception({
               header: "Cache.addAll",
@@ -68040,8 +68411,8 @@ var require_cache = __commonJS({
           }
         }
         const fetchControllers = [];
-        for (const request of requests) {
-          const r = new Request(request)[kState];
+        for (const request2 of requests) {
+          const r = new Request(request2)[kState];
           if (!urlIsHttpHttpsScheme(r.url)) {
             throw webidl.errors.exception({
               header: "Cache.addAll",
@@ -68119,16 +68490,16 @@ var require_cache = __commonJS({
         });
         return cacheJobPromise.promise;
       }
-      async put(request, response) {
+      async put(request2, response) {
         webidl.brandCheck(this, _Cache);
         webidl.argumentLengthCheck(arguments, 2, { header: "Cache.put" });
-        request = webidl.converters.RequestInfo(request);
+        request2 = webidl.converters.RequestInfo(request2);
         response = webidl.converters.Response(response);
         let innerRequest = null;
-        if (request instanceof Request) {
-          innerRequest = request[kState];
+        if (request2 instanceof Request) {
+          innerRequest = request2[kState];
         } else {
-          innerRequest = new Request(request)[kState];
+          innerRequest = new Request(request2)[kState];
         }
         if (!urlIsHttpHttpsScheme(innerRequest.url) || innerRequest.method !== "GET") {
           throw webidl.errors.exception({
@@ -68199,20 +68570,20 @@ var require_cache = __commonJS({
         });
         return cacheJobPromise.promise;
       }
-      async delete(request, options = {}) {
+      async delete(request2, options = {}) {
         webidl.brandCheck(this, _Cache);
         webidl.argumentLengthCheck(arguments, 1, { header: "Cache.delete" });
-        request = webidl.converters.RequestInfo(request);
+        request2 = webidl.converters.RequestInfo(request2);
         options = webidl.converters.CacheQueryOptions(options);
         let r = null;
-        if (request instanceof Request) {
-          r = request[kState];
+        if (request2 instanceof Request) {
+          r = request2[kState];
           if (r.method !== "GET" && !options.ignoreMethod) {
             return false;
           }
         } else {
-          assert(typeof request === "string");
-          r = new Request(request)[kState];
+          assert(typeof request2 === "string");
+          r = new Request(request2)[kState];
         }
         const operations = [];
         const operation = {
@@ -68244,24 +68615,24 @@ var require_cache = __commonJS({
        * @param {import('../../types/cache').CacheQueryOptions} options
        * @returns {readonly Request[]}
        */
-      async keys(request = void 0, options = {}) {
+      async keys(request2 = void 0, options = {}) {
         webidl.brandCheck(this, _Cache);
-        if (request !== void 0) request = webidl.converters.RequestInfo(request);
+        if (request2 !== void 0) request2 = webidl.converters.RequestInfo(request2);
         options = webidl.converters.CacheQueryOptions(options);
         let r = null;
-        if (request !== void 0) {
-          if (request instanceof Request) {
-            r = request[kState];
+        if (request2 !== void 0) {
+          if (request2 instanceof Request) {
+            r = request2[kState];
             if (r.method !== "GET" && !options.ignoreMethod) {
               return [];
             }
-          } else if (typeof request === "string") {
-            r = new Request(request)[kState];
+          } else if (typeof request2 === "string") {
+            r = new Request(request2)[kState];
           }
         }
         const promise = createDeferredPromise();
         const requests = [];
-        if (request === void 0) {
+        if (request2 === void 0) {
           for (const requestResponse of this.#relevantRequestResponseList) {
             requests.push(requestResponse[0]);
           }
@@ -68273,12 +68644,12 @@ var require_cache = __commonJS({
         }
         queueMicrotask(() => {
           const requestList = [];
-          for (const request2 of requests) {
+          for (const request3 of requests) {
             const requestObject = new Request("https://a");
-            requestObject[kState] = request2;
-            requestObject[kHeaders][kHeadersList] = request2.headersList;
+            requestObject[kState] = request3;
+            requestObject[kHeaders][kHeadersList] = request3.headersList;
             requestObject[kHeaders][kGuard] = "immutable";
-            requestObject[kRealm] = request2.client;
+            requestObject[kRealm] = request3.client;
             requestList.push(requestObject);
           }
           promise.resolve(Object.freeze(requestList));
@@ -68393,9 +68764,9 @@ var require_cache = __commonJS({
        * @param {import('../../types/cache').CacheQueryOptions | undefined} options
        * @returns {boolean}
        */
-      #requestMatchesCachedItem(requestQuery, request, response = null, options) {
+      #requestMatchesCachedItem(requestQuery, request2, response = null, options) {
         const queryURL = new URL(requestQuery.url);
-        const cachedURL = new URL(request.url);
+        const cachedURL = new URL(request2.url);
         if (options?.ignoreSearch) {
           cachedURL.search = "";
           queryURL.search = "";
@@ -68411,7 +68782,7 @@ var require_cache = __commonJS({
           if (fieldValue === "*") {
             return false;
           }
-          const requestValue = request.headersList.get(fieldValue);
+          const requestValue = request2.headersList.get(fieldValue);
           const queryValue = requestQuery.headersList.get(fieldValue);
           if (requestValue !== queryValue) {
             return false;
@@ -68487,21 +68858,21 @@ var require_cachestorage = __commonJS({
           webidl.illegalConstructor();
         }
       }
-      async match(request, options = {}) {
+      async match(request2, options = {}) {
         webidl.brandCheck(this, _CacheStorage);
         webidl.argumentLengthCheck(arguments, 1, { header: "CacheStorage.match" });
-        request = webidl.converters.RequestInfo(request);
+        request2 = webidl.converters.RequestInfo(request2);
         options = webidl.converters.MultiCacheQueryOptions(options);
         if (options.cacheName != null) {
           if (this.#caches.has(options.cacheName)) {
             const cacheList = this.#caches.get(options.cacheName);
             const cache2 = new Cache(kConstruct, cacheList);
-            return await cache2.match(request, options);
+            return await cache2.match(request2, options);
           }
         } else {
           for (const cacheList of this.#caches.values()) {
             const cache2 = new Cache(kConstruct, cacheList);
-            const response = await cache2.match(request, options);
+            const response = await cache2.match(request2, options);
             if (response !== void 0) {
               return response;
             }
@@ -69425,7 +69796,7 @@ var require_connection = __commonJS({
     function establishWebSocketConnection(url, protocols, ws, onEstablish, options) {
       const requestURL = url;
       requestURL.protocol = url.protocol === "ws:" ? "http:" : "https:";
-      const request = makeRequest({
+      const request2 = makeRequest({
         urlList: [requestURL],
         serviceWorkers: "none",
         referrer: "no-referrer",
@@ -69436,17 +69807,17 @@ var require_connection = __commonJS({
       });
       if (options.headers) {
         const headersList = new Headers(options.headers)[kHeadersList];
-        request.headersList = headersList;
+        request2.headersList = headersList;
       }
       const keyValue = crypto9.randomBytes(16).toString("base64");
-      request.headersList.append("sec-websocket-key", keyValue);
-      request.headersList.append("sec-websocket-version", "13");
+      request2.headersList.append("sec-websocket-key", keyValue);
+      request2.headersList.append("sec-websocket-version", "13");
       for (const protocol of protocols) {
-        request.headersList.append("sec-websocket-protocol", protocol);
+        request2.headersList.append("sec-websocket-protocol", protocol);
       }
       const permessageDeflate = "";
       const controller = fetching({
-        request,
+        request: request2,
         useParallelQueue: true,
         dispatcher: options.dispatcher ?? getGlobalDispatcher(),
         processResponse(response) {
@@ -69478,7 +69849,7 @@ var require_connection = __commonJS({
             return;
           }
           const secProtocol = response.headersList.get("Sec-WebSocket-Protocol");
-          if (secProtocol !== null && secProtocol !== request.headersList.get("Sec-WebSocket-Protocol")) {
+          if (secProtocol !== null && secProtocol !== request2.headersList.get("Sec-WebSocket-Protocol")) {
             failWebsocketConnection(ws, "Protocol was not set in the opening handshake.");
             return;
           }
@@ -70249,7 +70620,7 @@ var require_undici = __commonJS({
     var errors = require_errors();
     var Pool = require_pool();
     var BalancedPool = require_balanced_pool();
-    var Agent2 = require_agent();
+    var Agent3 = require_agent();
     var util = require_util();
     var { InvalidArgumentError } = errors;
     var api = require_api();
@@ -70276,7 +70647,7 @@ var require_undici = __commonJS({
     module2.exports.Client = Client2;
     module2.exports.Pool = Pool;
     module2.exports.BalancedPool = BalancedPool;
-    module2.exports.Agent = Agent2;
+    module2.exports.Agent = Agent3;
     module2.exports.ProxyAgent = ProxyAgent;
     module2.exports.RetryHandler = RetryHandler;
     module2.exports.DecoratorHandler = DecoratorHandler;
@@ -70882,7 +71253,7 @@ var init_mcp_check_provider = __esm({
             logger.warn(
               `MCP ${transportName} failed (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delay}ms: ${error instanceof Error ? error.message : String(error)}`
             );
-            await new Promise((resolve20) => setTimeout(resolve20, delay));
+            await new Promise((resolve21) => setTimeout(resolve21, delay));
             attempt += 1;
           } finally {
             try {
@@ -71090,7 +71461,7 @@ async function acquirePromptLock() {
     );
   }, 1e4);
   try {
-    await new Promise((resolve20) => waiters.push(resolve20));
+    await new Promise((resolve21) => waiters.push(resolve21));
   } finally {
     clearInterval(reminder);
     const waitedMs = Date.now() - queuedAt;
@@ -71109,7 +71480,7 @@ function releasePromptLock() {
 }
 async function interactivePrompt(options) {
   await acquirePromptLock();
-  return new Promise((resolve20, reject) => {
+  return new Promise((resolve21, reject) => {
     const dbg = process.env.VISOR_DEBUG === "true";
     try {
       if (dbg) {
@@ -71196,12 +71567,12 @@ async function interactivePrompt(options) {
     };
     const finish = (value) => {
       cleanup();
-      resolve20(value);
+      resolve21(value);
     };
     if (options.timeout && options.timeout > 0) {
       timeoutId = setTimeout(() => {
         cleanup();
-        if (defaultValue !== void 0) return resolve20(defaultValue);
+        if (defaultValue !== void 0) return resolve21(defaultValue);
         return reject(new Error("Input timeout"));
       }, options.timeout);
     }
@@ -71333,7 +71704,7 @@ async function interactivePrompt(options) {
   });
 }
 async function simplePrompt(prompt) {
-  return new Promise((resolve20) => {
+  return new Promise((resolve21) => {
     const rl = readline2.createInterface({
       input: process.stdin,
       output: process.stdout
@@ -71349,7 +71720,7 @@ async function simplePrompt(prompt) {
     rl.question(`${prompt}
 > `, (answer) => {
       rl.close();
-      resolve20(answer.trim());
+      resolve21(answer.trim());
     });
   });
 }
@@ -71517,7 +71888,7 @@ function isStdinAvailable() {
   return !process.stdin.isTTY;
 }
 async function readStdin(timeout, maxSize = 1024 * 1024) {
-  return new Promise((resolve20, reject) => {
+  return new Promise((resolve21, reject) => {
     let data = "";
     let timeoutId;
     if (timeout) {
@@ -71544,7 +71915,7 @@ async function readStdin(timeout, maxSize = 1024 * 1024) {
     };
     const onEnd = () => {
       cleanup();
-      resolve20(data.trim());
+      resolve21(data.trim());
     };
     const onError = (err) => {
       cleanup();
@@ -71875,7 +72246,7 @@ var init_human_input_check_provider = __esm({
         }
         const hooks = context2?.hooks ?? _HumanInputCheckProvider.hooks;
         if (hooks?.onHumanInput) {
-          const request = {
+          const request2 = {
             checkId: checkName,
             prompt,
             placeholder,
@@ -71885,7 +72256,7 @@ var init_human_input_check_provider = __esm({
             default: defaultValue
           };
           try {
-            const result = await hooks.onHumanInput(request);
+            const result = await hooks.onHumanInput(request2);
             return result;
           } catch (error) {
             throw new Error(
@@ -73165,7 +73536,7 @@ var init_worktree_manager = __esm({
             logger.warn(`Bare repo update attempt ${attempt}/2 error: ${errorMessage}`);
           }
           if (attempt < 2) {
-            await new Promise((resolve20) => setTimeout(resolve20, 2e3));
+            await new Promise((resolve21) => setTimeout(resolve21, 2e3));
           }
         }
         logger.warn(`Failed to update bare repository after 2 attempts (will rely on per-ref fetch)`);
@@ -73567,7 +73938,7 @@ var init_worktree_manager = __esm({
             `Failed to fetch ref ${ref} (attempt ${attempt}/2): ${result.stderr || result.stdout}`
           );
           if (attempt < 2) {
-            await new Promise((resolve20) => setTimeout(resolve20, 1e3));
+            await new Promise((resolve21) => setTimeout(resolve21, 1e3));
           }
         }
         return false;
@@ -74005,7 +74376,7 @@ var init_worktree_manager = __esm({
        * Execute a git command
        */
       async executeGitCommand(command, options = {}) {
-        const gitEnv = {
+        const gitEnv2 = {
           ..._WorktreeManager.getStableEnv(),
           ...options.env,
           GIT_TERMINAL_PROMPT: "0",
@@ -74013,7 +74384,7 @@ var init_worktree_manager = __esm({
         };
         const result = await commandExecutor.execute(command, {
           timeout: options.timeout || 3e4,
-          env: gitEnv
+          env: gitEnv2
         });
         return {
           stdout: result.stdout,
@@ -74322,6 +74693,11 @@ var init_git_checkout_provider = __esm({
             }
           } else {
             logger.debug(`[GitCheckout] Workspace not enabled, skipping addProject`);
+          }
+          const manager = context2?._parentContext?.sandboxManager;
+          const trustedSource = checkoutConfig.repository === resolvedRepository || /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(resolvedRepository);
+          if (manager?.checkouts && checkoutConfig.checkName && !checkoutConfig.working_directory && trustedSource) {
+            manager.checkouts.record(checkoutConfig.checkName, worktree);
           }
           logger.info(
             `Successfully checked out ${resolvedRepository}@${resolvedRef} to ${worktree.path}`
@@ -75074,23 +75450,23 @@ function candidateMatchesExecutionClaim(candidate, extracted, binding) {
   const matches = candidate.claimId === publication.ClaimID && candidate.payloadFingerprint === publication.PayloadFingerprint && candidate.wireMode === extracted.wireMode && governedCanonicalJson(candidate.payload, extracted.wireMode) === payloadText && candidate.producerCheckId === publication.ProducerCheckID && canonicalJson(candidate.parentClaimIds) === canonicalJson(publication.ParentClaimIDs) && canonicalJson(candidate.scope) === canonicalJson(lowerScope(publication.Scope)) && candidate.attemptId === publication.AttemptID && candidate.fence === publication.Fence && sameAdmissionScope && canonicalJson(publication.Scope) === canonicalJson(wireBinding.Scope) && canonicalJson(terminationBinding) === canonicalJson(wireBinding) && termination.SessionID === wireBinding.SessionID && canonicalJson(termination.Scope) === canonicalJson(wireBinding.Scope);
   return matches;
 }
-function proofAdmissionChildRequest(request) {
-  if (!plain5(request.checkConfig) || request.checkConfig.type !== PROOF_ADMIT_PROVIDER_NAME) {
+function proofAdmissionChildRequest(request2) {
+  if (!plain5(request2.checkConfig) || request2.checkConfig.type !== PROOF_ADMIT_PROVIDER_NAME) {
     invalid3("provider type is not proof-admit");
   }
   const forbiddenConfigKeys = ["command", "exec", "workingDirectory", "env", "args", "command_args", "interpreter", "url", "method", "headers", "stdin", "content", "ai_model", "ai_provider"];
   for (const key of forbiddenConfigKeys) {
-    if (Object.prototype.hasOwnProperty.call(request.checkConfig, key) && request.checkConfig[key] !== void 0) {
+    if (Object.prototype.hasOwnProperty.call(request2.checkConfig, key) && request2.checkConfig[key] !== void 0) {
       invalid3(`provider config contains ${key}`);
     }
   }
-  const controllerAi = request.checkConfig.ai;
+  const controllerAi = request2.checkConfig.ai;
   if (controllerAi !== void 0 && (!plain5(controllerAi) || !exactOwnKeys(controllerAi, ["timeout", "debug"]) || typeof controllerAi.timeout !== "number" || typeof controllerAi.debug !== "boolean")) {
     invalid3("provider config contains unauthorised ai options");
   }
-  const protocol = admissionProtocol(request.checkConfig);
-  if (request.binding.checkId !== protocol.checkId) invalid3("admission binding check is invalid");
-  const dependencies = request.dependencyResults;
+  const protocol = admissionProtocol(request2.checkConfig);
+  if (request2.binding.checkId !== protocol.checkId) invalid3("admission binding check is invalid");
+  const dependencies = request2.dependencyResults;
   if (!dependencies || typeof dependencies !== "object" || typeof Reflect.get(dependencies, "size") !== "number" || typeof Reflect.get(dependencies, "keys") !== "function") {
     invalid3("dependency results are not a map");
   }
@@ -75103,33 +75479,33 @@ function proofAdmissionChildRequest(request) {
   if (dependencyKeys.length !== 1 || dependencyKeys[0] !== protocol.dependency || Reflect.get(dependencies, "size") !== 1) {
     invalid3("proof admission requires exactly the inspect dependency");
   }
-  const claims = request.executionContext && request.executionContext.claims;
+  const claims = request2.executionContext && request2.executionContext.claims;
   if (!plain5(claims) || !exactOwnKeys(claims, ["candidate"])) invalid3("candidate claim alias is invalid");
   const candidate = claims.candidate;
   if (!plain5(candidate) || candidate.claim !== protocol.candidateClaim || candidate.producerCheckId !== protocol.candidateProducer || candidate.provenance !== "attempt" || typeof candidate.attemptId !== "string" || !Number.isSafeInteger(candidate.fence)) {
     invalid3("candidate claim authority is invalid");
   }
-  if (typeof request.proofAdmissionRequest !== "string") invalid3("proof admission request is missing");
-  const proofAdmissionRequest = request.proofAdmissionRequest;
+  if (typeof request2.proofAdmissionRequest !== "string") invalid3("proof admission request is missing");
+  const proofAdmissionRequest = request2.proofAdmissionRequest;
   try {
     const extracted = extractProofAdmissionCandidate(proofAdmissionRequest);
     const candidateRecord = extracted.candidate;
     const invocation = candidateRecord.Invocation;
     const staged = Object.prototype.hasOwnProperty.call(invocation, "onboarding_stage");
     const publication = candidateRecord.Publication;
-    if (staged !== (protocol === STAGED_PROTOCOL) || publication.CheckID !== protocol.candidateProducer || publication.Claim !== protocol.candidateClaim || !candidateMatchesExecutionClaim(candidate, extracted, request.binding)) {
+    if (staged !== (protocol === STAGED_PROTOCOL) || publication.CheckID !== protocol.candidateProducer || publication.Claim !== protocol.candidateClaim || !candidateMatchesExecutionClaim(candidate, extracted, request2.binding)) {
       invalid3("candidate evidence protocol is detached");
     }
   } catch {
     invalid3("candidate evidence is invalid");
   }
-  if (typeof request.workingDirectory !== "string" || request.workingDirectory.length === 0 || !request.workingDirectory.startsWith("/") || typeof request.proofAdmissionRequest !== "string" || request.proofAdmissionRequest.length === 0) {
+  if (typeof request2.workingDirectory !== "string" || request2.workingDirectory.length === 0 || !request2.workingDirectory.startsWith("/") || typeof request2.proofAdmissionRequest !== "string" || request2.proofAdmissionRequest.length === 0) {
     throw new Error(PROOF_ADMISSION_UNAVAILABLE);
   }
   return Object.freeze({
-    binding: immutableCanonicalValue(request.binding),
-    workingDirectory: request.workingDirectory,
-    proofAdmissionRequest: request.proofAdmissionRequest
+    binding: immutableCanonicalValue(request2.binding),
+    workingDirectory: request2.workingDirectory,
+    proofAdmissionRequest: request2.proofAdmissionRequest
   });
 }
 function createProofAdmitProviderFromCapability(capability) {
@@ -75190,8 +75566,8 @@ var init_proof_admit_check_provider = __esm({
       getRequirements() {
         return [PROOF_ADMISSION_UNAVAILABLE];
       }
-      startManaged(request) {
-        const childRequest = proofAdmissionChildRequest(request);
+      startManaged(request2) {
+        const childRequest = proofAdmissionChildRequest(request2);
         return startProofAdmissionCliChild(childRequest, this.executableCapability);
       }
     };
@@ -75312,9 +75688,9 @@ var init_proof_admitted_catalog_check_provider = __esm({
        * WorkItems immediately before Visor emits the component catalog. The
        * revalidation.work_items member is evidence, never an activation source.
        */
-      startManaged(request) {
+      startManaged(request2) {
         if (!this.capability) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
-        const claims = request.executionContext.claims;
+        const claims = request2.executionContext.claims;
         if (!plain6(claims)) throw new Error(PROOF_ADMISSION_UNAVAILABLE);
         const values = claims;
         const inventory = claim2(values.current_inventory, PROOF_STRUCTURAL_INVENTORY_CLAIM, "current inventory");
@@ -75331,8 +75707,8 @@ var init_proof_admitted_catalog_check_provider = __esm({
         const receipt = projection.receipt;
         const input = `{"version":${goCompatibleProofJson("proof.onboarding-work-items-request/v1")},"candidate":${governedCanonicalJson(candidate.payload, candidate.wireMode)},"admission":${admitted.wire},"revalidation_receipt":${proofCanonicalJson(receipt)}}`;
         return startProofManagedCliChild({
-          binding: request.binding,
-          workingDirectory: request.workingDirectory || "",
+          binding: request2.binding,
+          workingDirectory: request2.workingDirectory || "",
           command: ["onboarding", "work-items"],
           input,
           inputLimit: PROOF_REVALIDATION_REQUEST_MAX_BYTES,
@@ -77241,14 +77617,14 @@ function thenManagedPromise(promise, onFulfilled, onRejected) {
   return Reflect.apply(managedPromiseThen, promise, [onFulfilled, onRejected]);
 }
 function raceManagedPromises(promises3) {
-  return new ManagedControllerPromise((resolve20, reject) => {
+  return new ManagedControllerPromise((resolve21, reject) => {
     for (const promise of promises3) {
-      Reflect.apply(managedPromiseThen, promise, [resolve20, reject]);
+      Reflect.apply(managedPromiseThen, promise, [resolve21, reject]);
     }
   });
 }
 function resolveManagedPromise() {
-  return new ManagedControllerPromise((resolve20) => resolve20());
+  return new ManagedControllerPromise((resolve21) => resolve21());
 }
 function settled(promise) {
   return thenManagedPromise(
@@ -77851,18 +78227,18 @@ async function handleClaimReadyDispatch(context2, state, transition, emitEvent) 
     })();
     running.set(key, task);
   };
-  const launchCatalogRequest = (request) => {
-    const checkConfig = context2.config.checks?.[request.expansionOwnerCheck];
+  const launchCatalogRequest = (request2) => {
+    const checkConfig = context2.config.checks?.[request2.expansionOwnerCheck];
     if (!checkConfig) {
-      throw new Error(`Check configuration not found: ${request.expansionOwnerCheck}`);
+      throw new Error(`Check configuration not found: ${request2.expansionOwnerCheck}`);
     }
-    const attempt = context2.journal.startCatalogRequestAttempt(request.requestId);
-    const key = request.requestId;
+    const attempt = context2.journal.startCatalogRequestAttempt(request2.requestId);
+    const key = request2.requestId;
     const startedAt = Date.now();
     const task = (async () => {
       try {
         await executeSingleCheck2(
-          request.expansionOwnerCheck,
+          request2.expansionOwnerCheck,
           context2,
           state,
           emitEvent,
@@ -77876,7 +78252,7 @@ async function handleClaimReadyDispatch(context2, state, transition, emitEvent) 
         );
       } catch (error) {
         updateStats2([{
-          checkId: request.expansionOwnerCheck,
+          checkId: request2.expansionOwnerCheck,
           result: { issues: [] },
           error: error instanceof Error ? error : new Error(String(error)),
           duration: Date.now() - startedAt
@@ -77993,9 +78369,9 @@ async function handleClaimReadyDispatch(context2, state, transition, emitEvent) 
       pending.clear();
       continue;
     }
-    const request = context2.journal.getOldestPendingCatalogRequest();
-    if (request && context2.journal.queryReadyWork().length === 0) {
-      launchCatalogRequest(request);
+    const request2 = context2.journal.getOldestPendingCatalogRequest();
+    if (request2 && context2.journal.queryReadyWork().length === 0) {
+      launchCatalogRequest(request2);
       continue;
     }
     break;
@@ -82679,8 +83055,8 @@ var init_workspace_manager = __esm({
         );
         if (this.cleanupRequested && this.activeOperations === 0) {
           logger.debug(`[Workspace] All references released, proceeding with deferred cleanup`);
-          for (const resolve20 of this.cleanupResolvers) {
-            resolve20();
+          for (const resolve21 of this.cleanupResolvers) {
+            resolve21();
           }
           this.cleanupResolvers = [];
         }
@@ -82886,19 +83262,19 @@ var init_workspace_manager = __esm({
           );
           this.cleanupRequested = true;
           await Promise.race([
-            new Promise((resolve20) => {
+            new Promise((resolve21) => {
               if (this.activeOperations === 0) {
-                resolve20();
+                resolve21();
               } else {
-                this.cleanupResolvers.push(resolve20);
+                this.cleanupResolvers.push(resolve21);
               }
             }),
-            new Promise((resolve20) => {
+            new Promise((resolve21) => {
               setTimeout(() => {
                 logger.warn(
                   `[Workspace] Cleanup timeout after ${timeout}ms, proceeding anyway (${this.activeOperations} operations still active)`
                 );
-                resolve20();
+                resolve21();
               }, timeout);
             })
           ]);
@@ -83532,8 +83908,8 @@ var init_fair_concurrency_limiter = __esm({
         );
         const queuedAt = Date.now();
         const effectiveTimeout = queueTimeout ?? 12e4;
-        return new Promise((resolve20, reject) => {
-          const entry = { resolve: resolve20, reject, queuedAt };
+        return new Promise((resolve21, reject) => {
+          const entry = { resolve: resolve21, reject, queuedAt };
           entry.reminder = setInterval(() => {
             const waited = Math.round((Date.now() - queuedAt) / 1e3);
             const curQueued = this._totalQueued();
@@ -84605,8 +84981,8 @@ var init_github_comments = __esm({
        * Update existing comment or create new one with collision detection
        */
       async updateOrCreateComment(owner, repo, prNumber, content, options = {}) {
-        return new Promise((resolve20, reject) => {
-          this._writeQueue = this._writeQueue.then(() => this._doUpdateOrCreate(owner, repo, prNumber, content, options)).then(resolve20, reject);
+        return new Promise((resolve21, reject) => {
+          this._writeQueue = this._writeQueue.then(() => this._doUpdateOrCreate(owner, repo, prNumber, content, options)).then(resolve21, reject);
         });
       }
       async _doUpdateOrCreate(owner, repo, prNumber, content, options = {}) {
@@ -84817,8 +85193,8 @@ ${content}
        * Sleep utility
        */
       sleep(ms) {
-        return new Promise((resolve20) => {
-          const t = setTimeout(resolve20, ms);
+        return new Promise((resolve21) => {
+          const t = setTimeout(resolve21, ms);
           if (typeof t.unref === "function") {
             try {
               t.unref();
@@ -85103,8 +85479,8 @@ ${end}`);
       async updateGroupedComment(ctx, comments, group, changedIds) {
         const existingLock = this.updateLocks.get(group);
         let resolveLock;
-        const ourLock = new Promise((resolve20) => {
-          resolveLock = resolve20;
+        const ourLock = new Promise((resolve21) => {
+          resolveLock = resolve21;
         });
         this.updateLocks.set(group, ourLock);
         try {
@@ -85435,7 +85811,7 @@ ${blocks}
        * Sleep utility for enforcing delays
        */
       sleep(ms) {
-        return new Promise((resolve20) => setTimeout(resolve20, ms));
+        return new Promise((resolve21) => setTimeout(resolve21, ms));
       }
     };
   }
@@ -89710,13 +90086,13 @@ __export(a2a_frontend_exports, {
   resultToArtifacts: () => resultToArtifacts
 });
 function readJsonBody(req) {
-  return new Promise((resolve20, reject) => {
+  return new Promise((resolve21, reject) => {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       try {
         const body = Buffer.concat(chunks).toString("utf8");
-        resolve20(body ? JSON.parse(body) : {});
+        resolve21(body ? JSON.parse(body) : {});
       } catch {
         reject(new ParseError("Malformed JSON body"));
       }
@@ -89959,12 +90335,12 @@ var init_a2a_frontend = __esm({
         }
         const port = this.config.port ?? 9e3;
         const host = this.config.host ?? "0.0.0.0";
-        await new Promise((resolve20) => {
+        await new Promise((resolve21) => {
           this.server.listen(port, host, () => {
             const addr = this.server.address();
             this._boundPort = typeof addr === "object" && addr ? addr.port : port;
             logger.info(`A2A server listening on ${host}:${this._boundPort}`);
-            resolve20();
+            resolve21();
           });
         });
         if (this.agentCard) {
@@ -89990,7 +90366,7 @@ var init_a2a_frontend = __esm({
           if (typeof srv.closeAllConnections === "function") {
             srv.closeAllConnections();
           }
-          await new Promise((resolve20) => srv.close(() => resolve20()));
+          await new Promise((resolve21) => srv.close(() => resolve21()));
           this.server = null;
         }
       }
@@ -90007,7 +90383,7 @@ var init_a2a_frontend = __esm({
             if (timeoutMs > 0 && Date.now() - startedAt >= timeoutMs) {
               break;
             }
-            await new Promise((resolve20) => setTimeout(resolve20, 500));
+            await new Promise((resolve21) => setTimeout(resolve21, 500));
           }
           this.taskQueue = null;
         }
@@ -90022,8 +90398,8 @@ var init_a2a_frontend = __esm({
         }
         this.streamManager.shutdown();
         if (this.server) {
-          await new Promise((resolve20, reject) => {
-            this.server.close((err) => err ? reject(err) : resolve20());
+          await new Promise((resolve21, reject) => {
+            this.server.close((err) => err ? reject(err) : resolve21());
           });
           this.server = null;
         }
