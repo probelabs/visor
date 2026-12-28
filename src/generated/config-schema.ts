@@ -3193,6 +3193,11 @@ export const configSchema = {
           type: 'string',
           description: 'Private parent directory on the remote host for per-run workspaces.',
         },
+        resource_slice: {
+          type: 'string',
+          description:
+            'Operator-provisioned top-level systemd user slice shared across remote workspaces.',
+        },
         exclusive: {
           type: 'boolean',
           description: 'Refuse overlapping commands sharing this private workspace root.',

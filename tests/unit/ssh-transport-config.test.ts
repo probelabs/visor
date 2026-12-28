@@ -71,6 +71,13 @@ describe('SSH sandbox configuration', () => {
     { source: '/var/../seed' },
     { source: '/srv/checkout', workspace_root: '/srv/checkout/jobs' },
     { workspace_root: 'relative' },
+    { resource_slice: '' },
+    { resource_slice: 4 },
+    { resource_slice: 'jobs' },
+    { resource_slice: '../jobs.slice' },
+    { resource_slice: 'parent-child.slice' },
+    { resource_slice: 'jobs.slice; echo x' },
+    { resource_slice: 'jobs.slice\n' },
     { unsupported: true },
   ])('rejects invalid or dynamic connection details %p', patch => {
     expect(() =>

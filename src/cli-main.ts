@@ -1568,12 +1568,16 @@ export async function main(): Promise<void> {
       if (!doc?.sandboxes || !Object.keys(doc.sandboxes).length)
         throw Error('No sandbox targets configured');
       const { serveSandboxes } = await import('./sandbox/socket-sandbox');
+      const telemetry = process.env.VISOR_TELEMETRY_ENABLED === 'true';
+      if (telemetry) await initTelemetry({ enabled: true });
       const server = await serveSandboxes(socket, doc.sandboxes, doc.sandbox_server);
       await new Promise<void>((resolve, reject) => {
         const stop = () => {
           process.off('SIGTERM', stop);
           process.off('SIGINT', stop);
-          server.close().then(resolve, reject);
+          server.close().finally(async () => {
+            if (telemetry) await shutdownTelemetry();
+          }).then(resolve, reject);
         };
         process.once('SIGTERM', stop);
         process.once('SIGINT', stop);

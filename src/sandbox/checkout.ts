@@ -50,6 +50,8 @@ export class SandboxCheckouts {
     if (typeof target.importArchive !== 'function')
       throw new Error('Sandbox does not support checkout imports');
 
+    // Do not block a git process on a full pipe while waiting for admission.
+    await target.waitForSlot?.();
     const [root, bare] = await Promise.all([
       realpath(tree.path),
       realpath(tree.metadata.bare_repo_path),

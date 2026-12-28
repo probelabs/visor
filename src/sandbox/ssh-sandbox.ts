@@ -29,6 +29,7 @@ test "$(id -u)" != 0`;
 export class SshSandbox implements SandboxInstance {
   private readonly target: SshTransportConfig;
   private readonly dir: string;
+  private readonly scope: string;
   private ready?: Promise<void>;
   private stopped = false;
   private pending = new Set<Promise<SandboxExecResult>>();
@@ -39,6 +40,24 @@ export class SshSandbox implements SandboxInstance {
   ) {
     validateSshSandbox(config);
     this.target = { ...config.transport };
+    const slice = this.target.resource_slice;
+    const r = config.resources;
+    // systemd-run creates missing slices implicitly. Require a provisioned
+    // unit before every operation so a typo cannot silently drop the policy.
+    const check = slice
+      ? `test -n "$(/usr/bin/systemctl --user show --value -p FragmentPath ${slice})" && `
+      : '';
+    const limits = r
+      ? ` -p CPUQuota=${Math.floor(r.cpu! * 100)}% -p MemoryMax=${r.memory!.toUpperCase()} -p TasksMax=512`
+      : '';
+    this.scope =
+      slice || r
+        ? check +
+          'exec /usr/bin/systemd-run --user --scope --quiet --description=Visor' +
+          (slice ? ' --slice=' + slice : '') +
+          limits +
+          ' -- '
+        : 'exec ';
     this.dir = (this.target.workspace_root || '/tmp') + '/visor-' + randomUUID();
   }
 
@@ -46,18 +65,12 @@ export class SshSandbox implements SandboxInstance {
     script: string,
     timeout: number,
     maxBuffer: number,
-    signal?: AbortSignal,
-    archive?: Readable
+    options: { signal?: AbortSignal; archive?: Readable; outsideSlice?: boolean } = {}
   ): Promise<SandboxExecResult> {
     const t = this.target;
-    // A transient scope covers the remote shell and its entire process tree.
-    // Fail closed if the host cannot apply the requested limits. Keep cleanup
-    // independent of the user service manager so failed runs can be removed.
-    const r = this.config.resources;
-    const scope =
-      r && !this.stopped
-        ? `/usr/bin/systemd-run --user --scope --quiet --description=Visor -p CPUQuota=${Math.floor(r.cpu! * 100)}% -p MemoryMax=${r.memory!.toUpperCase()} -p TasksMax=512 -- `
-        : '';
+    const { signal, archive } = options;
+    // Collection and cleanup must work independently of the resource budget.
+    const scope = options.outsideSlice ? 'exec ' : this.scope;
     const body = preamble + '\n' + script + '\n';
     const args = [
       '-T',
@@ -97,7 +110,7 @@ export class SshSandbox implements SandboxInstance {
       t.user,
       '--',
       t.host,
-      'exec ' + scope + '/bin/bash --noprofile --norc ' + (archive ? '-c ' + literal(body) : '-s'),
+      scope + '/bin/bash --noprofile --norc ' + (archive ? '-c ' + literal(body) : '-s'),
     ];
     signal?.throwIfAborted();
     let upload: Promise<void> | undefined;
@@ -143,7 +156,7 @@ export class SshSandbox implements SandboxInstance {
     return remote.value;
   }
 
-  private async prepare(): Promise<void> {
+  private async checkIdentity(): Promise<void> {
     const t = this.target;
     for (const file of [t.identity_file, t.known_hosts_file]) {
       const info = await stat(file);
@@ -156,6 +169,37 @@ export class SshSandbox implements SandboxInstance {
         throw new Error('SSH sandbox requires protected identity and known_hosts files');
       }
     }
+  }
+
+  /** Aggregate cgroup v2 counters. Sampling never creates a workspace. */
+  async sampleResources(): Promise<{ cpuUsec: number; memoryBytes: number; tasks: number }> {
+    const slice = this.target.resource_slice;
+    if (!slice) throw Error('SSH resource sampling requires a configured slice');
+    await this.checkIdentity();
+    const result = await this.connect(
+      `cg=$(/usr/bin/systemctl --user show --value -p ControlGroup ${slice})
+[[ "$cg" == /*/${slice} ]]
+cd "/sys/fs/cgroup$cg"
+awk '$1 == "usage_usec" {print $2}' cpu.stat
+cat memory.current pids.current`,
+      15000,
+      1024,
+      { outsideSlice: true }
+    );
+    const fields = result.stdout.trim().split(/\s+/);
+    if (
+      result.exitCode ||
+      fields.length !== 3 ||
+      fields.some(value => !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    )
+      throw Error('SSH resource sampling failed');
+    const [cpuUsec, memoryBytes, tasks] = fields.map(Number);
+    return { cpuUsec, memoryBytes, tasks };
+  }
+
+  private async prepare(): Promise<void> {
+    await this.checkIdentity();
+    const t = this.target;
     const root = t.workspace_root || '/tmp';
     const src = t.source;
     const setup = await this.connect(
@@ -221,8 +265,7 @@ timeout -k 2 300 bwrap "\${args[@]}" -- /bin/bash --noprofile --norc -c ${litera
 mv -T -- import workspace/${directory}`,
         315000,
         65536,
-        undefined,
-        source
+        { archive: source }
       );
       this.pending.add(run);
       try {
@@ -272,7 +315,7 @@ done`
 exec timeout -k 2 ${limit / 1000}s bwrap "\${args[@]}" -- /bin/sh -c ${cmd} </dev/null`,
       limit + 15000,
       options.maxBuffer || 52428800,
-      signal
+      { signal }
     );
     this.pending.add(run);
     try {
@@ -299,7 +342,8 @@ test "$(pwd -P)" = ${this.dir}
 cd /
 rm -rf --one-file-system -- ${this.dir}`,
       35000,
-      65536
+      65536,
+      { outsideSlice: true }
     );
     if (result.exitCode) throw new Error('SSH sandbox cleanup failed for ' + this.dir);
     this.ready = undefined;

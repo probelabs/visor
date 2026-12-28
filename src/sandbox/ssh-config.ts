@@ -45,6 +45,7 @@ export function validateSshSandbox(
         'port',
         'workspace_root',
         'exclusive',
+        'resource_slice',
         'source',
       ].includes(key)
     ) {
@@ -86,6 +87,12 @@ export function validateSshSandbox(
   if (t.identity_file === t.known_hosts_file)
     throw new Error('SSH identity and known_hosts must be distinct files');
   if (t.workspace_root !== undefined) fixedPath('workspace_root', t.workspace_root);
+  if (
+    t.resource_slice !== undefined &&
+    (typeof t.resource_slice !== 'string' ||
+      !/^[A-Za-z][A-Za-z0-9_]{0,62}\.slice$/.test(t.resource_slice))
+  )
+    throw Error('SSH resource_slice requires a top-level user slice such as build.slice');
   if (t.exclusive !== undefined && typeof t.exclusive !== 'boolean') {
     throw new Error('SSH exclusive must be a boolean');
   }
