@@ -348657,7 +348657,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -348673,7 +348673,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -349019,6 +349019,13 @@ exports.configSchema = {
                         type: 'string',
                     },
                     description: 'Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array)',
+                },
+                remoteToolTimeoutMs: {
+                    type: 'number',
+                    description: 'Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.',
+                    minimum: 1,
+                    maximum: 1500000,
+                    multipleOf: 1,
                 },
                 disableTools: {
                     type: 'boolean',
@@ -349619,7 +349626,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -349634,13 +349641,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>': {
+        'Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>': {
+        'Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -362182,6 +362189,9 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
             if (aiAny.timeout !== undefined) {
                 const resolvedTimeout = (await resolveLiquid(aiAny.timeout)) ?? aiAny.timeout;
                 aiConfig.timeout = Number(resolvedTimeout);
+            }
+            if (aiAny.remoteToolTimeoutMs !== undefined) {
+                aiConfig.remoteToolTimeoutMs = aiAny.remoteToolTimeoutMs;
             }
             if (aiAny.ai_timeout !== undefined) {
                 const resolvedAiTimeout = (await resolveLiquid(aiAny.ai_timeout)) ?? aiAny.ai_timeout;
@@ -383832,6 +383842,11 @@ const node_path_1 = __nccwpck_require__(76760);
 const inMemory_js_1 = __nccwpck_require__(5852);
 const index_js_1 = __nccwpck_require__(53420);
 const types_js_1 = __nccwpck_require__(19579);
+// Probe uses the per-server timeout for its own timer and the MCP SDK.
+// Reserve time for queueing, lazy SSH setup and returning the command result.
+const defaultToolTimeoutMs = 55_000;
+const transportMarginMs = 300_000;
+const maxToolTimeoutMs = 1_800_000 - transportMarginMs;
 const tools = [
     { name: 'read', description: 'Read a remote workspace text file', fields: ['path'] },
     { name: 'write', description: 'Replace a remote workspace text file', fields: ['path', 'text'] },
@@ -383842,6 +383857,11 @@ const tools = [
     },
 ];
 function validateRemoteAI(config) {
+    const timeout = config.remoteToolTimeoutMs;
+    if (timeout !== undefined &&
+        (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > maxToolTimeoutMs)) {
+        throw new Error(`remoteToolTimeoutMs must be an integer from 1 to ${maxToolTimeoutMs}`);
+    }
     const allowed = config.allowedTools;
     if (!allowed?.length ||
         !Array.isArray(allowed) ||
@@ -383905,6 +383925,7 @@ function commandFor(name, args) {
 // Probe accepts an SDK transport instance. No local listener or remote Probe installation.
 async function connectRemoteTools(sandbox, config, options) {
     const allowed = validateRemoteAI(config);
+    const timeoutMs = config.remoteToolTimeoutMs ?? defaultToolTimeoutMs;
     const selected = tools.filter(t => allowed.includes('remote_' + t.name));
     const [client, peer] = inMemory_js_1.InMemoryTransport.createLinkedPair();
     const server = new index_js_1.Server({ name: 'remote', version: '1' }, { capabilities: { tools: {} } });
@@ -383931,7 +383952,7 @@ async function connectRemoteTools(sandbox, config, options) {
             const result = await sandbox.exec({
                 command,
                 env: {},
-                timeoutMs: 55_000,
+                timeoutMs,
                 maxBuffer: 256 * 1024,
             });
             return { content: [{ type: 'text', text: JSON.stringify(result) }] };
@@ -383957,7 +383978,15 @@ async function connectRemoteTools(sandbox, config, options) {
         searchDelegate: false,
         enableSkills: false,
         enableMcp: true,
-        mcpConfig: { mcpServers: { remote: { transport: 'memory', transportInstance: client } } },
+        mcpConfig: {
+            mcpServers: {
+                remote: {
+                    transport: 'memory',
+                    transportInstance: client,
+                    timeout: timeoutMs + transportMarginMs,
+                },
+            },
+        },
     });
     function verifyProvider(agent) {
         // Check before initialize(), which can otherwise select a local CLI when credentials are absent.

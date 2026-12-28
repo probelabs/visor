@@ -2161,7 +2161,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2177,7 +2177,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2523,6 +2523,13 @@ var init_config_schema = __esm({
                 type: "string"
               },
               description: "Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array)"
+            },
+            remoteToolTimeoutMs: {
+              type: "number",
+              description: "Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.",
+              minimum: 1,
+              maximum: 15e5,
+              multipleOf: 1
             },
             disableTools: {
               type: "boolean",
@@ -3123,7 +3130,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3138,13 +3145,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>": {
+        "Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>": {
           type: "object",
           additionalProperties: false
         },
@@ -7058,4 +7065,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-33TWLNVA.mjs.map
+//# sourceMappingURL=chunk-F2WGWKHI.mjs.map

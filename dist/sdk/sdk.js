@@ -22507,6 +22507,10 @@ var init_stats_manager = __esm({
 
 // src/sandbox/remote-ai-tools.ts
 function validateRemoteAI(config) {
+  const timeout = config.remoteToolTimeoutMs;
+  if (timeout !== void 0 && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > maxToolTimeoutMs)) {
+    throw new Error(`remoteToolTimeoutMs must be an integer from 1 to ${maxToolTimeoutMs}`);
+  }
   const allowed = config.allowedTools;
   if (!allowed?.length || !Array.isArray(allowed) || allowed.some((t) => !tools.some((tool) => t === "remote_" + tool.name))) {
     throw new Error(
@@ -22543,6 +22547,7 @@ function commandFor(name, args) {
 }
 async function connectRemoteTools(sandbox, config, options) {
   const allowed = validateRemoteAI(config);
+  const timeoutMs = config.remoteToolTimeoutMs ?? defaultToolTimeoutMs;
   const selected = tools.filter((t) => allowed.includes("remote_" + t.name));
   const [client, peer] = import_inMemory.InMemoryTransport.createLinkedPair();
   const server = new import_server.Server({ name: "remote", version: "1" }, { capabilities: { tools: {} } });
@@ -22569,7 +22574,7 @@ async function connectRemoteTools(sandbox, config, options) {
       const result = await sandbox.exec({
         command,
         env: {},
-        timeoutMs: 55e3,
+        timeoutMs,
         maxBuffer: 256 * 1024
       });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
@@ -22593,7 +22598,15 @@ async function connectRemoteTools(sandbox, config, options) {
     searchDelegate: false,
     enableSkills: false,
     enableMcp: true,
-    mcpConfig: { mcpServers: { remote: { transport: "memory", transportInstance: client } } }
+    mcpConfig: {
+      mcpServers: {
+        remote: {
+          transport: "memory",
+          transportInstance: client,
+          timeout: timeoutMs + transportMarginMs
+        }
+      }
+    }
   });
   function verifyProvider(agent) {
     const probe = agent;
@@ -22620,7 +22633,7 @@ async function connectRemoteTools(sandbox, config, options) {
     }
   };
 }
-var import_node_fs2, import_node_os2, import_node_path3, import_inMemory, import_server, import_types, tools;
+var import_node_fs2, import_node_os2, import_node_path3, import_inMemory, import_server, import_types, defaultToolTimeoutMs, transportMarginMs, maxToolTimeoutMs, tools;
 var init_remote_ai_tools = __esm({
   "src/sandbox/remote-ai-tools.ts"() {
     "use strict";
@@ -22630,6 +22643,9 @@ var init_remote_ai_tools = __esm({
     import_inMemory = require("@modelcontextprotocol/sdk/inMemory.js");
     import_server = require("@modelcontextprotocol/sdk/server/index.js");
     import_types = require("@modelcontextprotocol/sdk/types.js");
+    defaultToolTimeoutMs = 55e3;
+    transportMarginMs = 3e5;
+    maxToolTimeoutMs = 18e5 - transportMarginMs;
     tools = [
       { name: "read", description: "Read a remote workspace text file", fields: ["path"] },
       { name: "write", description: "Replace a remote workspace text file", fields: ["path", "text"] },
@@ -32075,7 +32091,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -32091,7 +32107,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -32437,6 +32453,13 @@ var init_config_schema = __esm({
                 type: "string"
               },
               description: "Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array)"
+            },
+            remoteToolTimeoutMs: {
+              type: "number",
+              description: "Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.",
+              minimum: 1,
+              maximum: 15e5,
+              multipleOf: 1
             },
             disableTools: {
               type: "boolean",
@@ -33037,7 +33060,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -33052,13 +33075,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>": {
+        "Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>": {
+        "Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>": {
           type: "object",
           additionalProperties: false
         },
@@ -48020,6 +48043,9 @@ ${preview}`);
           if (aiAny2.timeout !== void 0) {
             const resolvedTimeout = await resolveLiquid(aiAny2.timeout) ?? aiAny2.timeout;
             aiConfig.timeout = Number(resolvedTimeout);
+          }
+          if (aiAny2.remoteToolTimeoutMs !== void 0) {
+            aiConfig.remoteToolTimeoutMs = aiAny2.remoteToolTimeoutMs;
           }
           if (aiAny2.ai_timeout !== void 0) {
             const resolvedAiTimeout = await resolveLiquid(aiAny2.ai_timeout) ?? aiAny2.ai_timeout;

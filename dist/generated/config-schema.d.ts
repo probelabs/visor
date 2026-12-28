@@ -1211,7 +1211,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1227,7 +1227,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1529,6 +1529,13 @@ export declare const configSchema: {
                         readonly type: "string";
                     };
                     readonly description: "Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array)";
+                };
+                readonly remoteToolTimeoutMs: {
+                    readonly type: "number";
+                    readonly description: "Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.";
+                    readonly minimum: 1;
+                    readonly maximum: 1500000;
+                    readonly multipleOf: 1;
                 };
                 readonly disableTools: {
                     readonly type: "boolean";
@@ -2118,7 +2125,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2133,13 +2140,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-19334-36190-src_types_config.ts-0-69279>': {
+        readonly 'Partial<interface-src_types_config.ts-19512-36368-src_types_config.ts-0-69457>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

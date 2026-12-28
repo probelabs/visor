@@ -100,7 +100,7 @@ import {
   init_ssh_config,
   requiredSandboxName,
   validateSshSandbox
-} from "./chunk-33TWLNVA.mjs";
+} from "./chunk-F2WGWKHI.mjs";
 import {
   COMPONENT_WORK_ITEM_CLAIM,
   GOVERNED_PROOF_INSPECT_PROVIDER_NAME,
@@ -435,6 +435,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 function validateRemoteAI(config) {
+  const timeout = config.remoteToolTimeoutMs;
+  if (timeout !== void 0 && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > maxToolTimeoutMs)) {
+    throw new Error(`remoteToolTimeoutMs must be an integer from 1 to ${maxToolTimeoutMs}`);
+  }
   const allowed = config.allowedTools;
   if (!allowed?.length || !Array.isArray(allowed) || allowed.some((t) => !tools.some((tool) => t === "remote_" + tool.name))) {
     throw new Error(
@@ -471,6 +475,7 @@ function commandFor(name, args) {
 }
 async function connectRemoteTools(sandbox, config, options) {
   const allowed = validateRemoteAI(config);
+  const timeoutMs = config.remoteToolTimeoutMs ?? defaultToolTimeoutMs;
   const selected = tools.filter((t) => allowed.includes("remote_" + t.name));
   const [client, peer] = InMemoryTransport.createLinkedPair();
   const server = new Server({ name: "remote", version: "1" }, { capabilities: { tools: {} } });
@@ -497,7 +502,7 @@ async function connectRemoteTools(sandbox, config, options) {
       const result = await sandbox.exec({
         command,
         env: {},
-        timeoutMs: 55e3,
+        timeoutMs,
         maxBuffer: 256 * 1024
       });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
@@ -521,7 +526,15 @@ async function connectRemoteTools(sandbox, config, options) {
     searchDelegate: false,
     enableSkills: false,
     enableMcp: true,
-    mcpConfig: { mcpServers: { remote: { transport: "memory", transportInstance: client } } }
+    mcpConfig: {
+      mcpServers: {
+        remote: {
+          transport: "memory",
+          transportInstance: client,
+          timeout: timeoutMs + transportMarginMs
+        }
+      }
+    }
   });
   function verifyProvider(agent) {
     const probe = agent;
@@ -548,10 +561,13 @@ async function connectRemoteTools(sandbox, config, options) {
     }
   };
 }
-var tools;
+var defaultToolTimeoutMs, transportMarginMs, maxToolTimeoutMs, tools;
 var init_remote_ai_tools = __esm({
   "src/sandbox/remote-ai-tools.ts"() {
     "use strict";
+    defaultToolTimeoutMs = 55e3;
+    transportMarginMs = 3e5;
+    maxToolTimeoutMs = 18e5 - transportMarginMs;
     tools = [
       { name: "read", description: "Read a remote workspace text file", fields: ["path"] },
       { name: "write", description: "Replace a remote workspace text file", fields: ["path", "text"] },
@@ -5839,7 +5855,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-KQSHRZFP.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-Q5BK3QNQ.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -17941,7 +17957,7 @@ var init_state_machine_execution_engine = __esm({
           logger.info("[StateMachine] Using state machine engine");
         }
         if (!config) {
-          const { ConfigManager } = await import("./config-U5RANXUI.mjs");
+          const { ConfigManager } = await import("./config-OEBAM5QB.mjs");
           const configManager = new ConfigManager();
           config = await configManager.getDefaultConfig();
           logger.debug("[StateMachine] Using default configuration (no config provided)");
@@ -17980,7 +17996,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-SKP24ISU.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-IYADDMIZ.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -18038,7 +18054,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = runContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-MDGQO2E2.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-FKSVDFX6.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -23250,6 +23266,9 @@ ${preview}`);
           if (aiAny2.timeout !== void 0) {
             const resolvedTimeout = await resolveLiquid(aiAny2.timeout) ?? aiAny2.timeout;
             aiConfig.timeout = Number(resolvedTimeout);
+          }
+          if (aiAny2.remoteToolTimeoutMs !== void 0) {
+            aiConfig.remoteToolTimeoutMs = aiAny2.remoteToolTimeoutMs;
           }
           if (aiAny2.ai_timeout !== void 0) {
             const resolvedAiTimeout = await resolveLiquid(aiAny2.ai_timeout) ?? aiAny2.ai_timeout;
@@ -47393,8 +47412,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-F4K5EL63.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-MDGQO2E2.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-PSMTEUAH.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-FKSVDFX6.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51898,4 +51917,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-3NXCFFN5.mjs.map
+//# sourceMappingURL=chunk-TLXWH4S7.mjs.map

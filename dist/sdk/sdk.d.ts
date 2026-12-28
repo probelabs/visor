@@ -60,6 +60,8 @@ interface AIReviewConfig {
     apiKey?: string;
     model?: string;
     timeout?: number;
+    /** Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000. */
+    remoteToolTimeoutMs?: number;
     maxIterations?: number;
     provider?: 'google' | 'anthropic' | 'openai' | 'bedrock' | 'mock' | 'claude-code' | 'codex';
     /** Closed Probe/Codex execution profile for ordinary governed AI work. */
@@ -777,6 +779,13 @@ interface AIProviderConfig {
     allowEdit?: boolean;
     /** Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array) */
     allowedTools?: string[];
+    /**
+     * Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.
+     * @minimum 1
+     * @maximum 1500000
+     * @multipleOf 1
+     */
+    remoteToolTimeoutMs?: number;
     /** Disable all tools for raw AI mode (alternative to allowedTools: []) */
     disableTools?: boolean;
     /** Enable bash command execution (shorthand for bashConfig.enabled) */

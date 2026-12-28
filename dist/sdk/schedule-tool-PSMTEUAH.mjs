@@ -1,12 +1,11 @@
 import {
-  createScheduleToolWithContext,
-  ensureReminderStoreInitialized,
-  ensureScheduleStoreInitialized,
-  executeScheduleTool,
-  extractSlackContext,
-  init_schedule_tool_handler,
-  isScheduleToolCall
-} from "./chunk-3NXCFFN5.mjs";
+  buildScheduleToolContext,
+  getScheduleToolDefinition,
+  handleScheduleAction,
+  init_schedule_tool,
+  isScheduleTool,
+  schedulePermissions
+} from "./chunk-TLXWH4S7.mjs";
 import "./chunk-H2ZWNJJO.mjs";
 import "./chunk-VPPBOKBQ.mjs";
 import "./chunk-SJHBRMHX.mjs";
@@ -21,7 +20,7 @@ import "./chunk-B7BVQM5K.mjs";
 import "./chunk-77AKSSW2.mjs";
 import "./chunk-T6CSWCAM.mjs";
 import "./chunk-4ZLYHSN4.mjs";
-import "./chunk-33TWLNVA.mjs";
+import "./chunk-F2WGWKHI.mjs";
 import "./chunk-OEH4UJNW.mjs";
 import "./chunk-326JA6WQ.mjs";
 import "./chunk-KWTCTEFT.mjs";
@@ -36,13 +35,12 @@ import "./chunk-4MHHELVZ.mjs";
 import "./chunk-6E625R3C.mjs";
 import "./chunk-B2OUZAWY.mjs";
 import "./chunk-J7LXIPZS.mjs";
-init_schedule_tool_handler();
+init_schedule_tool();
 export {
-  createScheduleToolWithContext,
-  ensureReminderStoreInitialized,
-  ensureScheduleStoreInitialized,
-  executeScheduleTool,
-  extractSlackContext,
-  isScheduleToolCall
+  buildScheduleToolContext,
+  getScheduleToolDefinition,
+  handleScheduleAction,
+  isScheduleTool,
+  schedulePermissions
 };
-//# sourceMappingURL=schedule-tool-handler-MDGQO2E2.mjs.map
+//# sourceMappingURL=schedule-tool-PSMTEUAH.mjs.map
