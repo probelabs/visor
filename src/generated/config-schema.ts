@@ -3204,7 +3204,13 @@ export const configSchema = {
         },
         source: {
           type: 'string',
-          description: 'Pre-staged remote source directory to copy into each fresh workspace.',
+          description: 'Trusted pre-staged directory on the remote host.',
+        },
+        source_mode: {
+          type: 'string',
+          enum: ['copy', 'readonly'],
+          description:
+            'Copy source into each workspace (default) or mount it read-only at /seed for commands.',
         },
       },
       required: ['type', 'host', 'user', 'identity_file', 'known_hosts_file'],

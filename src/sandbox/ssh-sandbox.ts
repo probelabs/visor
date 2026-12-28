@@ -197,6 +197,14 @@ cat memory.current pids.current`,
     return { cpuUsec, memoryBytes, tasks };
   }
 
+  private checkSource(): string {
+    const src = this.target.source;
+    return src
+      ? `test -d ${src}
+test "$(realpath -e ${src})" = ${src}`
+      : '';
+  }
+
   private async prepare(): Promise<void> {
     await this.checkIdentity();
     const t = this.target;
@@ -206,18 +214,13 @@ cat memory.current pids.current`,
       `for bin in bwrap timeout flock; do command -v "$bin" >/dev/null; done
 test "$(realpath -e ${root})" = ${root}
 ${root === '/tmp' ? 'test -k /tmp' : `test "$(stat -c '%u:%a' ${root})" = "$(id -u):700"`}
-${
-  src
-    ? `test -d ${src}
-test "$(realpath -e ${src})" = ${src}`
-    : ''
-}
+${this.checkSource()}
 mkdir -m 700 -- ${this.dir}
 cd ${this.dir}
 trap 'cd /; rm -rf -- ${this.dir}' ERR
 mkdir home workspace
 printf '%s\\n' '127.0.0.1 localhost' '::1 localhost' > hosts
-${src ? `timeout -k 3 90 cp -a --no-preserve=ownership --reflink=auto -- ${src}/. workspace/` : ''}
+${src && t.source_mode !== 'readonly' ? `timeout -k 3 90 cp -a --no-preserve=ownership --reflink=auto -- ${src}/. workspace/` : ''}
 trap - ERR`,
       110000,
       65536
@@ -298,12 +301,15 @@ mv -T -- import workspace/${directory}`,
     signal?.throwIfAborted();
     await (this.ready ??= this.prepare());
     if (this.stopped) throw new Error('SSH sandbox has stopped');
+    const seed = this.target.source_mode === 'readonly' ? this.target.source : undefined;
     const mounts = `--proc /proc
+      ${seed ? `--ro-bind ${seed} /seed` : ''}
       --bind "$PWD/home" /home/visor
       ${this.config.read_only ? '--ro-bind' : '--bind'} "$PWD/workspace" /workspace
       --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp`;
     const run = this.connect(
       `${this.setupNamespace('s', mounts)}
+${seed ? this.checkSource() : ''}
 ${
   this.config.network === true
     ? `args+=(--share-net)

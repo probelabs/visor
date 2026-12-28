@@ -99,6 +99,39 @@ test('streams bytes unchanged using pinned SSH and a fresh offline namespace', a
   expect(Buffer.concat(end.input).toString()).toContain('rm -rf --one-file-system');
 });
 
+test('read-only source is rechecked and mounted only for commands, never copied or used for archive import', async () => {
+  const s = sandbox({
+    transport: { ...transport, source: '/srv/shared', source_mode: 'readonly' },
+  });
+  await s.importArchive(Readable.from([archive]), 'project');
+  await s.exec({ command: 'ls /seed', env: {}, timeoutMs: 1000, maxBuffer: 1000 });
+  await s.stop();
+  const [setup, upload, exec, cleanup] = sessions;
+  const init = Buffer.concat(setup.input).toString();
+  const run = Buffer.concat(exec.input).toString();
+  for (const script of [init, run]) {
+    execFileSync('/bin/bash', ['-n'], { input: script });
+    expect(script).toContain('test -d /srv/shared');
+    expect(script).toContain('test "$(realpath -e /srv/shared)" = /srv/shared');
+    expect(script).not.toContain('cp -a');
+  }
+  expect(run).toContain('--ro-bind /srv/shared /seed');
+  expect(run).toContain('--bind "$PWD/workspace" /workspace');
+  expect(upload.args.join(' ')).not.toMatch(/\/seed|\/srv\/shared/);
+  expect(Buffer.concat(cleanup.input).toString()).not.toMatch(/\/seed|\/srv\/shared/);
+});
+
+test.each([undefined, 'copy'])(
+  'source mode %p preserves workspace copy behavior',
+  async source_mode => {
+    const s = sandbox({ transport: { ...transport, source: '/srv/shared', source_mode } });
+    await s.exec({ command: 'pwd', env: {}, timeoutMs: 1000, maxBuffer: 1000 });
+    await s.stop();
+    expect(Buffer.concat(sessions[0].input).toString()).toContain('-- /srv/shared/. workspace/');
+    expect(Buffer.concat(sessions[1].input).toString()).not.toContain('/seed');
+  }
+);
+
 test.each([
   '',
   '../foo',

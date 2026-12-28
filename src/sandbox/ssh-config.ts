@@ -47,6 +47,7 @@ export function validateSshSandbox(
         'exclusive',
         'resource_slice',
         'source',
+        'source_mode',
       ].includes(key)
     ) {
       throw new Error(`Unsupported SSH transport property '${key}'`);
@@ -100,13 +101,17 @@ export function validateSshSandbox(
     throw new Error('SSH exclusive requires a private workspace_root');
   }
   if (t.source !== undefined) fixedPath('source', t.source);
-  // A pre-staged directory below /tmp is fine, but copying /tmp itself
+  if (t.source_mode !== undefined && t.source_mode !== 'copy' && t.source_mode !== 'readonly')
+    throw Error('SSH source_mode must be copy or readonly');
+  if (t.source_mode === 'readonly' && !t.source)
+    throw Error('SSH source_mode readonly requires source');
+  // A copied directory below /tmp is fine, but copying /tmp itself
   // would also copy the workspace we just created.
   const root = t.workspace_root || '/tmp';
   if (
     t.source &&
     (t.source === root ||
-      (root !== '/tmp' && t.source.startsWith(root + '/')) ||
+      ((root !== '/tmp' || t.source_mode === 'readonly') && t.source.startsWith(root + '/')) ||
       root.startsWith(t.source + '/'))
   ) {
     throw new Error('SSH source and workspace_root must be separate directories');

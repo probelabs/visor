@@ -72,7 +72,16 @@ steps:
 2. On the Visor side install OpenSSH at `/usr/bin/ssh`. Mount an unencrypted identity file readable only by the service account and a known-hosts file verified through a trusted channel. Use fixed absolute paths. The client ignores SSH config, agents and forwards. Set `port` for a nonstandard SSH port and use the matching `[host]:port` known-hosts entry.
 3. Try `visor --config examples/ssh-sandbox.yaml --check report` after replacing its sample connection details. The first two steps should run on Linux. A bad pin, failed connection or unavailable sandbox must fail the remote step. Visor never retries it locally.
 
-Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. Visor copies it once, including untracked files. Exclude secrets. Use `sandbox_checkout` below to upload a Git snapshot. There is no automatic cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
+Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. By default (`source_mode: copy`), Visor copies it once, including untracked files. Exclude secrets. Use `sandbox_checkout` below to upload a Git snapshot. There is no automatic cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
+
+For large, shared build dependencies set `source: /srv/approved/dependencies` and
+`source_mode: readonly` under `transport`. Commands see that directory at
+`/seed` through a read-only mount. The workspace starts empty and can still
+receive a Git checkout. The archive importer cannot see `/seed`.
+Keep the source and its parent directories under trusted operator control.
+Use an absolute directory path without symlinks, separate from the workspace
+root (neither may contain the other). Every job on this target can read the
+entire directory. Keep it free of secrets and stable during builds.
 
 Set `transport.exclusive: true` with a private `workspace_root` to run one command at a time across callers. A competing command returns exit status 75. Keep services that must share a lifetime in one command. The lock covers execution only. Each command still runs in a fresh namespace.
 
@@ -162,7 +171,7 @@ counts, timings and resource measurements. Keep target names non-sensitive.
 
 ### Stage a Git checkout for remote commands or AI
 
-Keep the `linux` sandbox above, remove `transport.source` and install GNU tar on the remote host. To build a repository selected by the workflow, use these steps.
+Keep the `linux` sandbox above, remove `transport.source` and `transport.source_mode` unless using a read-only seed, and install GNU tar on the remote host. To build a repository selected by the workflow, use these steps.
 
 ```yaml
 steps:

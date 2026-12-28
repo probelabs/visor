@@ -106,8 +106,10 @@ export interface SshTransportConfig {
   resource_slice?: string;
   /** Refuse overlapping commands sharing this private workspace root. */
   exclusive?: boolean;
-  /** Pre-staged remote source directory to copy into each fresh workspace. */
+  /** Trusted pre-staged directory on the remote host. */
   source?: string;
+  /** Copy source into each workspace (default) or mount it read-only at /seed for commands. */
+  source_mode?: 'copy' | 'readonly';
 }
 
 /**
