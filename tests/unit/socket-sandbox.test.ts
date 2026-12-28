@@ -159,6 +159,161 @@ describe('Unix sandbox transport', () => {
     await expect(client().exec(cmd)).rejects.toThrow('busy');
     expect(stop).toHaveBeenCalledTimes(1);
   });
+  async function pool(options: Parameters<typeof serveSandboxes>[2]) {
+    await server.close();
+    server = await serveSandboxes(path, { worker: config, gateway: config }, options);
+  }
+
+  test.each([
+    { max_concurrent: 0 },
+    { max_concurrent: null },
+    { max_concurrent: 1.5 },
+    { max_queue: -1 },
+    { queue_timeout_ms: 300001 },
+    { target_limits: { missing: 1 } },
+  ])('rejects invalid server limits %j', async options => {
+    await expect(
+      serveSandboxes(
+        join(root, 'invalid.sock'),
+        { worker: config },
+        options as Parameters<typeof serveSandboxes>[2]
+      )
+    ).rejects.toThrow();
+  });
+
+  test('rejects host-wide exclusive locks with parallel workspaces', async () => {
+    if (config.transport?.type !== 'ssh') throw Error('Expected SSH fixture');
+    const exclusive = {
+      ...config,
+      transport: { ...config.transport, exclusive: true, workspace_root: '/work' },
+    };
+    await expect(
+      serveSandboxes(join(root, 'exclusive.sock'), { worker: exclusive }, { max_concurrent: 2 })
+    ).rejects.toThrow(/exclusive/i);
+  });
+
+  test('clients sharing a target route uploads and commands to separate SSH sandboxes', async () => {
+    await pool({ max_concurrent: 2 });
+    const a = client(),
+      b = client();
+    await a.importArchive(archive(), 'source');
+    await b.importArchive(archive(), 'source');
+    const [first, second] = upload.mock.instances;
+    expect(first).not.toBe(second);
+    await b.exec(cmd);
+    await a.exec(cmd);
+    await a.stop();
+    await b.exec(cmd);
+    expect(exec.mock.instances).toEqual([second, first, second]);
+    expect(stop.mock.instances[0]).toBe(first);
+    await b.stop();
+    expect(stop.mock.instances[1]).toBe(second);
+  });
+
+  test('queue is bounded and takes the oldest eligible job without blocking other targets', async () => {
+    await pool({
+      max_concurrent: 2,
+      target_limits: { gateway: 1 },
+      max_queue: 3,
+      queue_timeout_ms: 2000,
+    });
+    const gateway = client('gateway'),
+      worker = client();
+    await Promise.all([gateway.exec(cmd), worker.exec(cmd)]);
+    const nextGateway = client('gateway'),
+      first = client(),
+      second = client();
+    const gatewayWaiting = nextGateway.exec({ ...cmd, command: 'gateway' });
+    const firstWaiting = first.exec({ ...cmd, command: 'first' });
+    const secondWaiting = second.exec({ ...cmd, command: 'second' });
+    await expect(client().exec(cmd)).rejects.toThrow(/busy|full/i);
+    expect(exec).toHaveBeenCalledTimes(2);
+    await worker.stop();
+    await firstWaiting;
+    await first.stop();
+    await secondWaiting;
+    await gateway.stop();
+    await gatewayWaiting;
+    expect(exec.mock.calls.slice(2).map(([c]) => c.command)).toEqual([
+      'first',
+      'second',
+      'gateway',
+    ]);
+    await Promise.all([second.stop(), nextGateway.stop()]);
+  });
+
+  test('failed cleanup quarantines just that slot', async () => {
+    await pool({ max_concurrent: 2 });
+    const failed = client(),
+      healthy = client();
+    await failed.exec(cmd);
+    stop.mockRejectedValueOnce(Error('private path'));
+    await expect(failed.stop()).rejects.toThrow('Sandbox request failed');
+    await healthy.exec(cmd);
+    await expect(client().exec(cmd)).rejects.toThrow('busy');
+    await healthy.stop();
+    const fresh = client();
+    await fresh.exec(cmd);
+    await fresh.stop();
+    expect(stop).toHaveBeenCalledTimes(3);
+  });
+
+  test('expired queue entries never execute after a slot opens', async () => {
+    await pool({ max_concurrent: 1, max_queue: 1, queue_timeout_ms: 80 });
+    const active = client();
+    await active.exec(cmd);
+    await expect(client().exec(cmd)).rejects.toThrow('Sandbox queue timed out');
+    await active.stop();
+    const fresh = client();
+    await fresh.exec(cmd);
+    await fresh.stop();
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  test('cancelling a queued call cannot run it later or abort the active job', async () => {
+    await pool({ max_concurrent: 1, max_queue: 1, queue_timeout_ms: 2000 });
+    const active = client(),
+      abort = new AbortController();
+    await active.exec(cmd);
+    const waiting = client().exec({ ...cmd, signal: abort.signal });
+    await expect(client().exec(cmd)).rejects.toThrow(/busy|full/i);
+    abort.abort();
+    await expect(waiting).rejects.toThrow(/abort/i);
+    await active.exec(cmd);
+    expect(stop).not.toHaveBeenCalled();
+    await active.stop();
+    const fresh = client();
+    await fresh.exec(cmd);
+    await fresh.stop();
+    expect(exec).toHaveBeenCalledTimes(3);
+  });
+
+  test('stopping a queued upload cancels its source without reporting a cleanup failure', async () => {
+    await pool({ max_concurrent: 1, max_queue: 1, queue_timeout_ms: 2000 });
+    const active = client(),
+      waiting = client(),
+      source = archive();
+    await active.exec(cmd);
+    const cancelled = expect(waiting.importArchive(source, 'source')).rejects.toThrow(/abort/i);
+    await expect(client().exec(cmd)).rejects.toThrow('busy');
+    await Promise.all([waiting.stop(), waiting.stop(), cancelled]);
+    expect(source.destroyed).toBe(true);
+    await active.stop();
+    expect(upload).not.toHaveBeenCalled();
+    expect(stop.mock.instances).toContain(exec.mock.instances[0]);
+  });
+
+  test('shutdown drops the queue before cleaning up all active workspaces', async () => {
+    await pool({ max_concurrent: 2, max_queue: 1, queue_timeout_ms: 2000 });
+    await Promise.all([client().exec(cmd), client().exec(cmd)]);
+    const waiting = expect(client().exec(cmd)).rejects.toThrow();
+    await expect(client().exec(cmd)).rejects.toThrow(/busy|full/i);
+    await server.close();
+    await waiting;
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
   test('server shutdown reclaims an idle workspace', async () => {
     const sandbox = client();
     await sandbox.exec(cmd);

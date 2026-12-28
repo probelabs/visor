@@ -1562,11 +1562,13 @@ export async function main(): Promise<void> {
         return;
       }
       // Only load literal operator definitions. Never resolve plugins, templates or workflow input.
-      const doc = yaml.load(fs.readFileSync(configPath, 'utf8')) as VisorConfig;
+      const doc = yaml.load(fs.readFileSync(configPath, 'utf8')) as VisorConfig & {
+        sandbox_server?: import('./sandbox/socket-sandbox').SandboxServerOptions;
+      };
       if (!doc?.sandboxes || !Object.keys(doc.sandboxes).length)
         throw Error('No sandbox targets configured');
       const { serveSandboxes } = await import('./sandbox/socket-sandbox');
-      const server = await serveSandboxes(socket, doc.sandboxes);
+      const server = await serveSandboxes(socket, doc.sandboxes, doc.sandbox_server);
       await new Promise<void>((resolve, reject) => {
         const stop = () => {
           process.off('SIGTERM', stop);
