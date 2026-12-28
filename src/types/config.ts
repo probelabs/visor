@@ -975,6 +975,8 @@ export interface CheckConfig {
   sandbox?: string;
   /** Require an explicitly configured sandbox for this check and prohibit host fallback. */
   require_sandbox?: boolean;
+  /** Import a direct git-checkout dependency into /workspace/<step id> before remote execution. */
+  sandbox_checkout?: string;
   /** Per-step policy override (enterprise) */
   policy?: StepPolicyOverride;
 }

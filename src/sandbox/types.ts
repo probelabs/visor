@@ -194,6 +194,8 @@ export interface SandboxInstance {
   config: SandboxConfig;
   /** Execute a command inside the sandbox */
   exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+  /** Stream a source archive into a new directory in this sandbox. */
+  importArchive?(source: import('node:stream').Readable, directory: string): Promise<void>;
   /** Stop and remove the sandbox container */
   stop(): Promise<void>;
 }

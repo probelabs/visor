@@ -16,12 +16,14 @@ import {
 } from './types';
 import { DockerImageSandbox } from './docker-image-sandbox';
 import { DockerComposeSandbox } from './docker-compose-sandbox';
+import { SandboxCheckouts } from './checkout';
 import { CacheVolumeManager } from './cache-volume-manager';
 import { generateComposeFile } from './compose-generator';
 import { logger } from '../logger';
 import { withActiveSpan, addEvent, setSpanError } from './sandbox-telemetry';
 
 export class SandboxManager {
+  readonly checkouts = new SandboxCheckouts();
   private sandboxDefs: Record<string, SandboxConfig>;
   private repoPath: string;
   private gitBranch: string;
@@ -321,6 +323,7 @@ export class SandboxManager {
           addEvent('visor.sandbox.stopped', { 'visor.sandbox.name': name });
           logger.info(`Stopped sandbox '${name}'`);
         } catch (err) {
+          if (this.sandboxDefs[name]?.transport) throw err;
           logger.warn(`Failed to stop sandbox '${name}': ${err}`);
         }
 
@@ -335,8 +338,9 @@ export class SandboxManager {
         }
       });
 
-      await Promise.allSettled(stopPromises);
+      const results = await Promise.allSettled(stopPromises);
       this.instances.clear();
+      if (results.some(r => r.status === 'rejected')) throw Error('Remote cleanup unconfirmed');
     });
   }
 }

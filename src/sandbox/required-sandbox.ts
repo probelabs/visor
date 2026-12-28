@@ -8,7 +8,7 @@ import { validateRemoteSandbox } from './ssh-config';
 export function requiredSandboxName(
   checkId: string,
   check: CheckConfig,
-  config: Pick<VisorConfig, 'sandbox' | 'sandboxes'>
+  config: Pick<VisorConfig, 'sandbox' | 'sandboxes' | 'steps' | 'checks'>
 ): string | undefined {
   if (check.require_sandbox !== undefined && typeof check.require_sandbox !== 'boolean') {
     throw new Error(`Check '${checkId}': require_sandbox must be a boolean`);
@@ -17,6 +17,29 @@ export function requiredSandboxName(
   const definitions = config.sandboxes;
   const name = check.sandbox || config.sandbox;
   const selected = name && definitions?.[name];
+  const source = check.sandbox_checkout;
+  if (source !== undefined) {
+    if (!selected || !selected.transport || selected.network || selected.read_only) {
+      throw new Error(
+        `Check '${checkId}': sandbox_checkout requires a writable offline remote sandbox`
+      );
+    }
+    const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+    const steps = config.checks || config.steps;
+    if (
+      typeof source !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(source) ||
+      !deps.includes(source) ||
+      source === checkId ||
+      steps?.[source]?.type !== 'git-checkout' ||
+      steps[source].working_directory ||
+      steps[source].forEach
+    ) {
+      throw new Error(
+        `Check '${checkId}': sandbox_checkout requires a literal, direct managed git-checkout dependency`
+      );
+    }
+  }
   // The operator chooses the destination. A remote route cannot be redirected
   // by workflow inputs, or downgraded to host execution if SSH is unavailable.
   if (selected && selected.transport !== undefined) {
