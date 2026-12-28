@@ -78,6 +78,41 @@ Set `transport.exclusive: true` with a private `workspace_root` to run one comma
 
 Network access defaults to off for SSH. Enabling it shares the remote host network, including its local services. Command steps forward no inherited environment and reject `env`. Templates and transforms run on the controller. Only use trusted workflows and never interpolate untrusted text directly into shell commands. Do not mount the host Docker socket. A lost connection can leave a scratch directory on the server. Use a host retention policy for abandoned workspaces.
 
+### Stream source with the SDK
+
+Use `SshSandbox.importArchive(stream, directory)` before the first job command when
+the controller already has a trusted source snapshot. The Linux account needs
+GNU tar, GNU findutils and GNU coreutils. Use a writable sandbox with networking
+off. Each import gets its own offline Bubblewrap namespace and an empty staging
+directory. Only that directory is mounted writable from the host.
+
+```ts
+import { createReadStream } from 'node:fs';
+import { SshSandbox } from '@probelabs/visor/sdk';
+
+const sandbox = new SshSandbox('build', config.sandboxes.linux);
+try {
+  // Prepare the snapshot with git archive --format=tar <reviewed-commit>.
+  await sandbox.importArchive(createReadStream('project.tar'), 'project');
+  const result = await sandbox.exec({
+    command: 'cd project && go test ./...',
+    env: {}, timeoutMs: 600000, maxBuffer: 1024 * 1024
+  });
+  if (result.exitCode !== 0) throw new Error('Remote tests failed');
+} finally {
+  await sandbox.stop();
+}
+```
+
+Send a single uncompressed tar of up to 512 MiB per call. Choose a new directory
+name of up to 128 ASCII letters, digits, periods, underscores or hyphens starting
+with a letter or digit. Name each repository separately. Extraction preserves
+executable bits and permits regular files, directories and relative symbolic
+links inside that repository. An existing destination or any failed import
+discards the whole job. Exclude credentials and check the exit status of any
+archive producer before starting work. Keep host retention in place for a
+lost connection.
+
 ### Let Probe use the remote workspace
 
 The model runs on the controller. For an AI step select the same sandbox and an explicit API provider. Allow just the tools needed. For example, after the `prepare` step in the example use
