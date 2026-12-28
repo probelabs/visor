@@ -546,7 +546,9 @@ function validateSshSandbox(config) {
       "port",
       "workspace_root",
       "exclusive",
-      "source"
+      "resource_slice",
+      "source",
+      "source_mode"
     ].includes(key)) {
       throw new Error(`Unsupported SSH transport property '${key}'`);
     }
@@ -577,6 +579,8 @@ function validateSshSandbox(config) {
   if (t.identity_file === t.known_hosts_file)
     throw new Error("SSH identity and known_hosts must be distinct files");
   if (t.workspace_root !== void 0) fixedPath("workspace_root", t.workspace_root);
+  if (t.resource_slice !== void 0 && (typeof t.resource_slice !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,62}\.slice$/.test(t.resource_slice)))
+    throw Error("SSH resource_slice requires a top-level user slice such as build.slice");
   if (t.exclusive !== void 0 && typeof t.exclusive !== "boolean") {
     throw new Error("SSH exclusive must be a boolean");
   }
@@ -584,8 +588,12 @@ function validateSshSandbox(config) {
     throw new Error("SSH exclusive requires a private workspace_root");
   }
   if (t.source !== void 0) fixedPath("source", t.source);
+  if (t.source_mode !== void 0 && t.source_mode !== "copy" && t.source_mode !== "readonly")
+    throw Error("SSH source_mode must be copy or readonly");
+  if (t.source_mode === "readonly" && !t.source)
+    throw Error("SSH source_mode readonly requires source");
   const root = t.workspace_root || "/tmp";
-  if (t.source && (t.source === root || root !== "/tmp" && t.source.startsWith(root + "/") || root.startsWith(t.source + "/"))) {
+  if (t.source && (t.source === root || (root !== "/tmp" || t.source_mode === "readonly") && t.source.startsWith(root + "/") || root.startsWith(t.source + "/"))) {
     throw new Error("SSH source and workspace_root must be separate directories");
   }
 }
@@ -4028,13 +4036,22 @@ var init_config_schema = __esm({
               type: "string",
               description: "Private parent directory on the remote host for per-run workspaces."
             },
+            resource_slice: {
+              type: "string",
+              description: "Operator-provisioned top-level systemd user slice shared across remote workspaces."
+            },
             exclusive: {
               type: "boolean",
               description: "Refuse overlapping commands sharing this private workspace root."
             },
             source: {
               type: "string",
-              description: "Pre-staged remote source directory to copy into each fresh workspace."
+              description: "Trusted pre-staged directory on the remote host."
+            },
+            source_mode: {
+              type: "string",
+              enum: ["copy", "readonly"],
+              description: "Copy source into each workspace (default) or mount it read-only at /seed for commands."
             }
           },
           required: ["type", "host", "user", "identity_file", "known_hosts_file"],
@@ -7123,4 +7140,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-4S5HPP6E.mjs.map
+//# sourceMappingURL=chunk-FXRRLB67.mjs.map

@@ -2978,13 +2978,22 @@ export declare const configSchema: {
                     readonly type: "string";
                     readonly description: "Private parent directory on the remote host for per-run workspaces.";
                 };
+                readonly resource_slice: {
+                    readonly type: "string";
+                    readonly description: "Operator-provisioned top-level systemd user slice shared across remote workspaces.";
+                };
                 readonly exclusive: {
                     readonly type: "boolean";
                     readonly description: "Refuse overlapping commands sharing this private workspace root.";
                 };
                 readonly source: {
                     readonly type: "string";
-                    readonly description: "Pre-staged remote source directory to copy into each fresh workspace.";
+                    readonly description: "Trusted pre-staged directory on the remote host.";
+                };
+                readonly source_mode: {
+                    readonly type: "string";
+                    readonly enum: readonly ["copy", "readonly"];
+                    readonly description: "Copy source into each workspace (default) or mount it read-only at /seed for commands.";
                 };
             };
             readonly required: readonly ["type", "host", "user", "identity_file", "known_hosts_file"];

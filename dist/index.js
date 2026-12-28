@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.212';
+process.env.VISOR_VERSION = '0.1.213';
 process.env.PROBE_VERSION = '0.6.0-rc356';
 process.env.VISOR_COMMIT_SHA = 'unknown';
 process.env.VISOR_COMMIT_SHORT = 'unknown';
@@ -337043,12 +337043,18 @@ async function main() {
             if (!doc?.sandboxes || !Object.keys(doc.sandboxes).length)
                 throw Error('No sandbox targets configured');
             const { serveSandboxes } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(36942)));
+            const telemetry = process.env.VISOR_TELEMETRY_ENABLED === 'true';
+            if (telemetry)
+                await (0, opentelemetry_1.initTelemetry)({ enabled: true });
             const server = await serveSandboxes(socket, doc.sandboxes, doc.sandbox_server);
             await new Promise((resolve, reject) => {
                 const stop = () => {
                     process.off('SIGTERM', stop);
                     process.off('SIGINT', stop);
-                    server.close().then(resolve, reject);
+                    server.close().finally(async () => {
+                        if (telemetry)
+                            await (0, opentelemetry_1.shutdownTelemetry)();
+                    }).then(resolve, reject);
                 };
                 process.once('SIGTERM', stop);
                 process.once('SIGINT', stop);
@@ -350523,13 +350529,22 @@ exports.configSchema = {
                     type: 'string',
                     description: 'Private parent directory on the remote host for per-run workspaces.',
                 },
+                resource_slice: {
+                    type: 'string',
+                    description: 'Operator-provisioned top-level systemd user slice shared across remote workspaces.',
+                },
                 exclusive: {
                     type: 'boolean',
                     description: 'Refuse overlapping commands sharing this private workspace root.',
                 },
                 source: {
                     type: 'string',
-                    description: 'Pre-staged remote source directory to copy into each fresh workspace.',
+                    description: 'Trusted pre-staged directory on the remote host.',
+                },
+                source_mode: {
+                    type: 'string',
+                    enum: ['copy', 'readonly'],
+                    description: 'Copy source into each workspace (default) or mount it read-only at /seed for commands.',
                 },
             },
             required: ['type', 'host', 'user', 'identity_file', 'known_hosts_file'],
@@ -383407,6 +383422,8 @@ class SandboxCheckouts {
             throw new Error(`Missing or mismatched git-checkout evidence for '${id}'`);
         if (typeof target.importArchive !== 'function')
             throw new Error('Sandbox does not support checkout imports');
+        // Do not block a git process on a full pipe while waiting for admission.
+        await target.waitForSlot?.();
         const [root, bare] = await Promise.all([
             (0, promises_1.realpath)(tree.path),
             (0, promises_1.realpath)(tree.metadata.bare_repo_path),
@@ -384811,6 +384828,7 @@ const node_events_1 = __nccwpck_require__(78474);
 const promises_1 = __nccwpck_require__(51455);
 const node_http_1 = __nccwpck_require__(37067);
 const promises_2 = __nccwpck_require__(46466);
+const sandbox_telemetry_1 = __nccwpck_require__(25496);
 const ssh_archive_1 = __nccwpck_require__(47704);
 const ssh_config_1 = __nccwpck_require__(57762);
 const ssh_sandbox_1 = __nccwpck_require__(86633);
@@ -384873,7 +384891,7 @@ class SocketSandbox {
             return Promise.reject(Error('Sandbox has stopped'));
         const next = this.pending.then(async () => {
             if (!this.opened) {
-                const signals = [this.opening.signal, AbortSignal.timeout(315000)];
+                const signals = [this.opening.signal, AbortSignal.timeout(915000)];
                 if (signal)
                     signals.push(signal);
                 await this.send('/open/' + this.target, '', AbortSignal.any(signals));
@@ -384884,6 +384902,9 @@ class SocketSandbox {
         this.pending = next.then(() => undefined);
         this.pending.catch(() => this.agent.destroy());
         return next;
+    }
+    waitForSlot() {
+        return this.enqueue(async () => { });
     }
     async importArchive(source, directory) {
         const earlyError = () => { };
@@ -384959,7 +384980,7 @@ async function serveSandboxes(path, sandboxes, options = {}) {
     const valid = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
     if (!valid(capacity, 1, 128) ||
         !valid(maxQueue, 0, 1024) ||
-        !valid(waitMs, 1, 300000) ||
+        !valid(waitMs, 1, 900000) ||
         !limits ||
         typeof limits !== 'object' ||
         Array.isArray(limits))
@@ -384974,6 +384995,67 @@ async function serveSandboxes(path, sandboxes, options = {}) {
     const active = new Map();
     const waiting = new Map();
     let accepting = false;
+    const enabled = process.env.VISOR_TELEMETRY_ENABLED === 'true';
+    function record(event, result, target, values = {}) {
+        if (!enabled)
+            return;
+        (0, sandbox_telemetry_1.emitImmediateSpan)('visor.sandbox.pool', {
+            'sandbox.event': event,
+            'sandbox.result': result,
+            'sandbox.count': 1,
+            ...(target ? { 'sandbox.target': target } : {}),
+            ...values,
+        });
+    }
+    function occupancy() {
+        record('sample', 'ok', undefined, {
+            'sandbox.active': active.size,
+            'sandbox.queued': waiting.size,
+            'sandbox.capacity': capacity,
+        });
+    }
+    // Sample each active host/slice once per interval, independently of admission.
+    const previous = new Map();
+    let sampling = false;
+    async function sample() {
+        if (sampling)
+            return;
+        sampling = true;
+        try {
+            const seen = new Set();
+            for (const { sandbox, cleanup } of active.values()) {
+                const t = sandbox.config.transport;
+                if (cleanup || t?.type !== 'ssh' || !t.resource_slice)
+                    continue;
+                const key = JSON.stringify([t.host, t.port, t.user, t.resource_slice]);
+                if (seen.has(key))
+                    continue;
+                seen.add(key);
+                try {
+                    const { cpuUsec, memoryBytes, tasks } = await sandbox.sampleResources();
+                    const time = performance.now(), prior = previous.get(key);
+                    previous.set(key, { cpuUsec, time });
+                    const fields = {
+                        'sandbox.memory_mib': Math.round(memoryBytes / 1048576),
+                        'sandbox.tasks': tasks,
+                    };
+                    if (prior && cpuUsec >= prior.cpuUsec && time > prior.time && time - prior.time < 45000)
+                        fields['sandbox.cpu_cores'] =
+                            Math.round((cpuUsec - prior.cpuUsec) / (time - prior.time)) / 1000;
+                    record('resources', 'ok', undefined, fields);
+                }
+                catch {
+                    record('resources', 'sample_failed');
+                }
+            }
+            for (const key of previous.keys())
+                if (!seen.has(key))
+                    previous.delete(key);
+        }
+        finally {
+            sampling = false;
+        }
+    }
     function available(name) {
         if (active.size >= capacity)
             return false;
@@ -384987,10 +385069,11 @@ async function serveSandboxes(path, sandboxes, options = {}) {
         clearTimeout(waiting.get(socket)?.timer);
         waiting.delete(socket);
     }
-    function start(socket, name, res) {
+    function start(socket, name, res, since = performance.now()) {
         if (socket.destroyed || res.destroyed)
             return;
         const job = {
+            admitted: performance.now(),
             socket,
             target: name,
             sandbox: new ssh_sandbox_1.SshSandbox(name, targets.get(name)),
@@ -384999,6 +385082,8 @@ async function serveSandboxes(path, sandboxes, options = {}) {
             started: false,
         };
         active.set(socket, job);
+        record('admitted', 'ok', name, { 'sandbox.wait_ms': Math.round(job.admitted - since) });
+        occupancy();
         const life = setTimeout(() => socket.destroy(), 2 * 60 * 60_000).unref();
         socket.once('close', () => {
             clearTimeout(life);
@@ -385014,16 +385099,29 @@ async function serveSandboxes(path, sandboxes, options = {}) {
             if (!available(entry.name))
                 continue;
             dequeue(socket);
-            start(socket, entry.name, entry.res);
+            start(socket, entry.name, entry.res, entry.since);
         }
     }
-    function release(job) {
+    function release(job, normal = false) {
         job.abort.abort();
         return (job.cleanup ??= (async () => {
             await job.pending?.catch(() => { });
-            await job.sandbox.stop();
+            let outcome = job.failed ? 'failed' : normal ? 'ok' : 'cancelled';
+            try {
+                await job.sandbox.stop();
+            }
+            catch (error) {
+                outcome = 'cleanup_failed';
+                throw error;
+            }
+            finally {
+                record('finished', outcome, job.target, {
+                    'sandbox.duration_ms': Math.round(performance.now() - job.admitted),
+                });
+            }
             // On cleanup failure keep the lease unavailable until operator reconciliation.
             active.delete(job.socket);
+            occupancy();
             drain();
         })());
     }
@@ -385077,26 +385175,51 @@ async function serveSandboxes(path, sandboxes, options = {}) {
                     return reject(403);
                 if (available(name))
                     return start(socket, name, res);
-                if (waiting.size >= maxQueue)
+                if (waiting.size >= maxQueue) {
+                    record('rejected', 'full', name);
                     return reject(409);
-                const timer = setTimeout(() => {
+                }
+                const since = performance.now();
+                function abandon(reason) {
+                    if (!waiting.has(socket))
+                        return;
                     dequeue(socket);
+                    record('rejected', reason, name, {
+                        'sandbox.wait_ms': Math.round(performance.now() - since),
+                    });
+                    occupancy();
+                }
+                const timer = setTimeout(() => {
+                    abandon('timeout');
                     reject(408);
                 }, waitMs).unref();
-                waiting.set(socket, { name, res, timer });
-                socket.once('close', () => dequeue(socket));
+                waiting.set(socket, { name, res, timer, since });
+                occupancy();
+                socket.once('close', () => abandon('cancelled'));
                 return;
             }
             const job = active.get(socket);
             if (!job || job.cleanup || job.pending)
                 return reject(409);
             if (req.url === '/stop') {
-                await release(job);
+                await release(job, true);
                 res.setHeader('Connection', 'close');
                 return res.end('{}');
             }
-            job.pending = execute(job, req);
-            const result = await job.pending;
+            const started = performance.now();
+            const result = await (job.pending = execute(job, req)
+                .then(value => {
+                if (req.url === '/exec' && 'exitCode' in value)
+                    record('command', value.exitCode === 0 ? 'ok' : 'failed', job.target, {
+                        'sandbox.duration_ms': Math.round(performance.now() - started),
+                    });
+                return value;
+            })
+                .catch(error => {
+                if (!job.abort.signal.aborted)
+                    job.failed = true;
+                throw error;
+            }));
             job.pending = undefined;
             res.end(JSON.stringify(result));
         }
@@ -385115,14 +385238,22 @@ async function serveSandboxes(path, sandboxes, options = {}) {
         server.close();
         throw e;
     }
+    const ticker = enabled
+        ? setInterval(() => {
+            occupancy();
+            void sample();
+        }, 15000).unref()
+        : undefined;
+    occupancy();
     return {
         async close() {
+            clearInterval(ticker);
             accepting = false;
             server.close();
             server.closeAllConnections();
             for (const socket of waiting.keys())
                 dequeue(socket);
-            const results = await Promise.allSettled([...active.values()].map(release));
+            const results = await Promise.allSettled([...active.values()].map(job => release(job)));
             if (results.some(r => r.status === 'rejected'))
                 throw Error('Sandbox cleanup failed');
         },
@@ -385263,7 +385394,9 @@ function validateSshSandbox(config) {
             'port',
             'workspace_root',
             'exclusive',
+            'resource_slice',
             'source',
+            'source_mode',
         ].includes(key)) {
             throw new Error(`Unsupported SSH transport property '${key}'`);
         }
@@ -385302,6 +385435,10 @@ function validateSshSandbox(config) {
         throw new Error('SSH identity and known_hosts must be distinct files');
     if (t.workspace_root !== undefined)
         fixedPath('workspace_root', t.workspace_root);
+    if (t.resource_slice !== undefined &&
+        (typeof t.resource_slice !== 'string' ||
+            !/^[A-Za-z][A-Za-z0-9_]{0,62}\.slice$/.test(t.resource_slice)))
+        throw Error('SSH resource_slice requires a top-level user slice such as build.slice');
     if (t.exclusive !== undefined && typeof t.exclusive !== 'boolean') {
         throw new Error('SSH exclusive must be a boolean');
     }
@@ -385310,12 +385447,16 @@ function validateSshSandbox(config) {
     }
     if (t.source !== undefined)
         fixedPath('source', t.source);
-    // A pre-staged directory below /tmp is fine, but copying /tmp itself
+    if (t.source_mode !== undefined && t.source_mode !== 'copy' && t.source_mode !== 'readonly')
+        throw Error('SSH source_mode must be copy or readonly');
+    if (t.source_mode === 'readonly' && !t.source)
+        throw Error('SSH source_mode readonly requires source');
+    // A copied directory below /tmp is fine, but copying /tmp itself
     // would also copy the workspace we just created.
     const root = t.workspace_root || '/tmp';
     if (t.source &&
         (t.source === root ||
-            (root !== '/tmp' && t.source.startsWith(root + '/')) ||
+            ((root !== '/tmp' || t.source_mode === 'readonly') && t.source.startsWith(root + '/')) ||
             root.startsWith(t.source + '/'))) {
         throw new Error('SSH source and workspace_root must be separate directories');
     }
@@ -385371,6 +385512,7 @@ class SshSandbox {
     config;
     target;
     dir;
+    scope;
     ready;
     stopped = false;
     pending = new Set();
@@ -385379,17 +385521,31 @@ class SshSandbox {
         this.config = config;
         (0, ssh_config_1.validateSshSandbox)(config);
         this.target = { ...config.transport };
+        const slice = this.target.resource_slice;
+        const r = config.resources;
+        // systemd-run creates missing slices implicitly. Require a provisioned
+        // unit before every operation so a typo cannot silently drop the policy.
+        const check = slice
+            ? `test -n "$(/usr/bin/systemctl --user show --value -p FragmentPath ${slice})" && `
+            : '';
+        const limits = r
+            ? ` -p CPUQuota=${Math.floor(r.cpu * 100)}% -p MemoryMax=${r.memory.toUpperCase()} -p TasksMax=512`
+            : '';
+        this.scope =
+            slice || r
+                ? check +
+                    'exec /usr/bin/systemd-run --user --scope --quiet --description=Visor' +
+                    (slice ? ' --slice=' + slice : '') +
+                    limits +
+                    ' -- '
+                : 'exec ';
         this.dir = (this.target.workspace_root || '/tmp') + '/visor-' + (0, node_crypto_1.randomUUID)();
     }
-    async connect(script, timeout, maxBuffer, signal, archive) {
+    async connect(script, timeout, maxBuffer, options = {}) {
         const t = this.target;
-        // A transient scope covers the remote shell and its entire process tree.
-        // Fail closed if the host cannot apply the requested limits. Keep cleanup
-        // independent of the user service manager so failed runs can be removed.
-        const r = this.config.resources;
-        const scope = r && !this.stopped
-            ? `/usr/bin/systemd-run --user --scope --quiet --description=Visor -p CPUQuota=${Math.floor(r.cpu * 100)}% -p MemoryMax=${r.memory.toUpperCase()} -p TasksMax=512 -- `
-            : '';
+        const { signal, archive } = options;
+        // Collection and cleanup must work independently of the resource budget.
+        const scope = options.outsideSlice ? 'exec ' : this.scope;
         const body = preamble + '\n' + script + '\n';
         const args = [
             '-T',
@@ -385429,7 +385585,7 @@ class SshSandbox {
             t.user,
             '--',
             t.host,
-            'exec ' + scope + '/bin/bash --noprofile --norc ' + (archive ? '-c ' + literal(body) : '-s'),
+            scope + '/bin/bash --noprofile --norc ' + (archive ? '-c ' + literal(body) : '-s'),
         ];
         signal?.throwIfAborted();
         let upload;
@@ -385470,7 +385626,7 @@ class SshSandbox {
             throw sent.reason;
         return remote.value;
     }
-    async prepare() {
+    async checkIdentity() {
         const t = this.target;
         for (const file of [t.identity_file, t.known_hosts_file]) {
             const info = await (0, promises_1.stat)(file);
@@ -385481,21 +385637,48 @@ class SshSandbox {
                 throw new Error('SSH sandbox requires protected identity and known_hosts files');
             }
         }
+    }
+    /** Aggregate cgroup v2 counters. Sampling never creates a workspace. */
+    async sampleResources() {
+        const slice = this.target.resource_slice;
+        if (!slice)
+            throw Error('SSH resource sampling requires a configured slice');
+        await this.checkIdentity();
+        const result = await this.connect(`cg=$(/usr/bin/systemctl --user show --value -p ControlGroup ${slice})
+[[ "$cg" == /*/${slice} ]]
+cd "/sys/fs/cgroup$cg"
+awk '$1 == "usage_usec" {print $2}' cpu.stat
+cat memory.current pids.current`, 15000, 1024, { outsideSlice: true });
+        const fields = result.stdout.trim().split(/\s+/);
+        if (result.exitCode ||
+            fields.length !== 3 ||
+            fields.some(value => !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))))
+            throw Error('SSH resource sampling failed');
+        const [cpuUsec, memoryBytes, tasks] = fields.map(Number);
+        return { cpuUsec, memoryBytes, tasks };
+    }
+    checkSource() {
+        const src = this.target.source;
+        return src
+            ? `test -d ${src}
+test "$(realpath -e ${src})" = ${src}`
+            : '';
+    }
+    async prepare() {
+        await this.checkIdentity();
+        const t = this.target;
         const root = t.workspace_root || '/tmp';
         const src = t.source;
         const setup = await this.connect(`for bin in bwrap timeout flock; do command -v "$bin" >/dev/null; done
 test "$(realpath -e ${root})" = ${root}
 ${root === '/tmp' ? 'test -k /tmp' : `test "$(stat -c '%u:%a' ${root})" = "$(id -u):700"`}
-${src
-            ? `test -d ${src}
-test "$(realpath -e ${src})" = ${src}`
-            : ''}
+${this.checkSource()}
 mkdir -m 700 -- ${this.dir}
 cd ${this.dir}
 trap 'cd /; rm -rf -- ${this.dir}' ERR
 mkdir home workspace
 printf '%s\\n' '127.0.0.1 localhost' '::1 localhost' > hosts
-${src ? `timeout -k 3 90 cp -a --no-preserve=ownership --reflink=auto -- ${src}/. workspace/` : ''}
+${src && t.source_mode !== 'readonly' ? `timeout -k 3 90 cp -a --no-preserve=ownership --reflink=auto -- ${src}/. workspace/` : ''}
 trap - ERR`, 110000, 65536);
         if (setup.exitCode !== 0 || setup.stdout)
             throw new Error('SSH sandbox setup failed');
@@ -385537,7 +385720,7 @@ test ! -e workspace/${directory} && test ! -L workspace/${directory} || exit 1
 mkdir -m 700 -- import
 trap 'rm -rf --one-file-system -- import' EXIT
 timeout -k 2 300 bwrap "\${args[@]}" -- /bin/bash --noprofile --norc -c ${literal(ssh_archive_1.extractArchive)}
-mv -T -- import workspace/${directory}`, 315000, 65536, undefined, source);
+mv -T -- import workspace/${directory}`, 315000, 65536, { archive: source });
             this.pending.add(run);
             try {
                 const result = await run;
@@ -385573,18 +385756,21 @@ mv -T -- import workspace/${directory}`, 315000, 65536, undefined, source);
         await (this.ready ??= this.prepare());
         if (this.stopped)
             throw new Error('SSH sandbox has stopped');
+        const seed = this.target.source_mode === 'readonly' ? this.target.source : undefined;
         const mounts = `--proc /proc
+      ${seed ? `--ro-bind ${seed} /seed` : ''}
       --bind "$PWD/home" /home/visor
       ${this.config.read_only ? '--ro-bind' : '--bind'} "$PWD/workspace" /workspace
       --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp`;
         const run = this.connect(`${this.setupNamespace('s', mounts)}
+${seed ? this.checkSource() : ''}
 ${this.config.network === true
             ? `args+=(--share-net)
 for f in /etc/resolv.conf /etc/hosts /etc/ssl/certs /etc/pki/tls/certs; do
   if [[ -e "$f" ]]; then args+=(--ro-bind "$f" "$f"); fi
 done`
             : 'args+=(--ro-bind "$PWD/hosts" /etc/hosts)'}
-exec timeout -k 2 ${limit / 1000}s bwrap "\${args[@]}" -- /bin/sh -c ${cmd} </dev/null`, limit + 15000, options.maxBuffer || 52428800, signal);
+exec timeout -k 2 ${limit / 1000}s bwrap "\${args[@]}" -- /bin/sh -c ${cmd} </dev/null`, limit + 15000, options.maxBuffer || 52428800, { signal });
         this.pending.add(run);
         try {
             return await run;
@@ -385609,7 +385795,7 @@ exec 9<.
 flock -x -w 15 9
 test "$(pwd -P)" = ${this.dir}
 cd /
-rm -rf --one-file-system -- ${this.dir}`, 35000, 65536);
+rm -rf --one-file-system -- ${this.dir}`, 35000, 65536, { outsideSlice: true });
         if (result.exitCode)
             throw new Error('SSH sandbox cleanup failed for ' + this.dir);
         this.ready = undefined;
@@ -745925,7 +746111,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.212","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.213","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ })
 

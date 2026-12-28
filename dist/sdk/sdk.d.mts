@@ -285,10 +285,14 @@ interface SshTransportConfig {
     port?: number;
     /** Private parent directory on the remote host for per-run workspaces. */
     workspace_root?: string;
+    /** Operator-provisioned top-level systemd user slice shared across remote workspaces. */
+    resource_slice?: string;
     /** Refuse overlapping commands sharing this private workspace root. */
     exclusive?: boolean;
-    /** Pre-staged remote source directory to copy into each fresh workspace. */
+    /** Trusted pre-staged directory on the remote host. */
     source?: string;
+    /** Copy source into each workspace (default) or mount it read-only at /seed for commands. */
+    source_mode?: 'copy' | 'readonly';
 }
 /**
  * Configuration for a single sandbox environment
@@ -365,6 +369,8 @@ interface SandboxInstance {
     config: SandboxConfig;
     /** Execute a command inside the sandbox */
     exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+    /** Wait for a slot before starting a time-limited or streaming producer. */
+    waitForSlot?(): Promise<void>;
     /** Stream a source archive into a new directory in this sandbox. */
     importArchive?(source: node_stream.Readable, directory: string): Promise<void>;
     /** Stop and remove the sandbox container */
@@ -3535,11 +3541,20 @@ declare class SshSandbox implements SandboxInstance {
     readonly config: SandboxConfig;
     private readonly target;
     private readonly dir;
+    private readonly scope;
     private ready?;
     private stopped;
     private pending;
     constructor(name: string, config: SandboxConfig);
     private connect;
+    private checkIdentity;
+    /** Aggregate cgroup v2 counters. Sampling never creates a workspace. */
+    sampleResources(): Promise<{
+        cpuUsec: number;
+        memoryBytes: number;
+        tasks: number;
+    }>;
+    private checkSource;
     private prepare;
     private setupNamespace;
     /** Import one uncompressed source snapshot before running workspace commands. */
