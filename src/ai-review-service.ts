@@ -1002,6 +1002,8 @@ export interface AIReviewConfig {
   apiKey?: string; // From env: GOOGLE_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, CLAUDE_CODE_API_KEY, or AWS credentials
   model?: string; // From env: MODEL_NAME (e.g., gemini-2.5-pro-preview-06-05)
   timeout?: number; // Default: 1800000ms (30 minutes)
+  /** Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000. */
+  remoteToolTimeoutMs?: number;
   maxIterations?: number; // Maximum tool iterations for ProbeAgent
   provider?: 'google' | 'anthropic' | 'openai' | 'bedrock' | 'mock' | 'claude-code' | 'codex';
   /** Closed Probe/Codex execution profile for ordinary governed AI work. */

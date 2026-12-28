@@ -1173,6 +1173,9 @@ export class AICheckProvider extends CheckProvider {
         const resolvedTimeout = (await resolveLiquid(aiAny.timeout)) ?? aiAny.timeout;
         aiConfig.timeout = Number(resolvedTimeout);
       }
+      if (aiAny.remoteToolTimeoutMs !== undefined) {
+        aiConfig.remoteToolTimeoutMs = aiAny.remoteToolTimeoutMs;
+      }
       if (aiAny.ai_timeout !== undefined) {
         const resolvedAiTimeout = (await resolveLiquid(aiAny.ai_timeout)) ?? aiAny.ai_timeout;
         aiConfig.aiTimeout = Number(resolvedAiTimeout);

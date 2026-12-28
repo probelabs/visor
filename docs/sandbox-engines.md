@@ -130,6 +130,18 @@ The model runs on the controller. For an AI step select the same sandbox and an 
 
 Add `remote_write` and `allowEdit: true` to write files. `remote_shell` also needs `allowBash: true` and allows arbitrary shell commands in the sandbox. These steps cannot reuse a local agent session or add local tools, other MCP servers or delegation. Keep orchestration in the parent. A failed transport invalidates the AI result even if the model tries to report success.
 
+For longer builds, set `ai.remoteToolTimeoutMs` on the SSH AI step or pass
+`remoteToolTimeoutMs` in the SDK's `AIReviewConfig`. For example,
+`remoteToolTimeoutMs: 1200000` allows 20 minutes per remote command. The
+default is 55 seconds. The value must be a whole number from 1 to 1,500,000
+milliseconds (25 minutes). Tool arguments cannot extend it.
+
+Visor gives the MCP client five additional minutes for queueing, workspace
+setup and returning the result. This keeps the client timeout within Probe's
+default 30-minute maximum. A lower `MCP_MAX_TIMEOUT` or a shorter enclosing
+step timeout can still interrupt a call. Run long commands sequentially on
+exclusive workspaces.
+
 ## Require sandboxed execution for a step
 
 Set `require_sandbox: true` on the step that runs a provider. Pin a literal `sandbox` on that step or in the workspace default, and set `engine` explicitly on the named sandbox. The step selection takes precedence. Workflow inputs cannot redirect a required step.
