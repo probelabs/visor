@@ -50,6 +50,14 @@ export class SshSandbox implements SandboxInstance {
     archive?: Readable
   ): Promise<SandboxExecResult> {
     const t = this.target;
+    // A transient scope covers the remote shell and its entire process tree.
+    // Fail closed if the host cannot apply the requested limits. Keep cleanup
+    // independent of the user service manager so failed runs can be removed.
+    const r = this.config.resources;
+    const scope =
+      r && !this.stopped
+        ? `/usr/bin/systemd-run --user --scope --quiet --description=Visor -p CPUQuota=${Math.floor(r.cpu! * 100)}% -p MemoryMax=${r.memory!.toUpperCase()} -p TasksMax=512 -- `
+        : '';
     const body = preamble + '\n' + script + '\n';
     const args = [
       '-T',
@@ -89,9 +97,7 @@ export class SshSandbox implements SandboxInstance {
       t.user,
       '--',
       t.host,
-      archive
-        ? 'exec /bin/bash --noprofile --norc -c ' + literal(body)
-        : 'exec /bin/bash --noprofile --norc -s',
+      'exec ' + scope + '/bin/bash --noprofile --norc ' + (archive ? '-c ' + literal(body) : '-s'),
     ];
     signal?.throwIfAborted();
     let upload: Promise<void> | undefined;

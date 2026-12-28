@@ -103,10 +103,45 @@ Any process with socket access can run arbitrary commands inside the configured
 offline sandboxes. Keep the socket away from untrusted clients. The server owns
 the SSH destination, host pin, identity and workspace root. It does not
 authenticate end users or authorize repository selection. Enforce those
-policies before dispatch. The server accepts one workspace at a time.
-A second caller gets a busy error. A disconnect aborts the session and triggers
-cleanup. If cleanup fails, inspect the remote workspace before restarting the
-server. Commands are never replayed automatically.
+policies before dispatch.
+
+### Run concurrent workspaces on one host
+
+By default the server accepts one workspace and returns a busy error to the
+next caller. To share a worker, add this section alongside `sandboxes` in
+the server's trusted YAML. The example assumes an existing target named `linux`.
+
+```yaml
+sandbox_server:
+  max_concurrent: 4
+  target_limits: {linux: 2}
+  max_queue: 8
+  queue_timeout_ms: 180000
+```
+
+This server can host four workspaces in total, including up to two for
+`linux`. Other targets share the remaining capacity. Omit `target_limits`
+to share all slots. Remove `transport.exclusive: true` before enabling
+parallel workspaces. Use a single server per worker to enforce one total.
+
+- Each connection owns a fresh workspace and home. Commands within one
+  workspace run in order. Waiting clients hold no remote workspace.
+- The oldest eligible request goes next. A full queue returns a busy error.
+  A timeout or disconnect drops the request. No command is replayed.
+- A slot stays occupied through cleanup. If cleanup fails only that slot
+  remains unavailable. Inspect the worker before restarting the server.
+- Limits are 1–128 active workspaces and 0–1024 waiting. Waiting defaults
+  to 120 seconds when enabled and supports up to 300 seconds. Include
+  queue time in workflow deadlines.
+
+For CPU and memory limits set `resources: {cpu: 2, memory: 4g}` alongside
+`engine` on an SSH target in the server file. Set both values. Memory uses
+MiB (`m`) or GiB (`g`). This requires a Linux host with a working systemd
+user manager and delegated CPU, memory and PID controllers. Visor launches
+each operation in a transient scope with those ceilings and a 512-task
+limit. Cleanup runs independently. Leave room for the OS and account for
+disk space separately. Bubblewrap isolates files and networking but all
+jobs share the host kernel and disk capacity.
 
 ### Stage a Git checkout for remote commands or AI
 

@@ -172,3 +172,16 @@ test('discards a job when the extractor fails', async () => {
   );
   expect(Buffer.concat(sessions.at(-1)!.input).toString()).toContain('rm -rf --one-file-system');
 });
+
+test('uses transient limits for setup, import and commands while keeping cleanup independent', async () => {
+  const s = sandbox({ resources: { cpu: 1.5, memory: '3g' } });
+  await s.importArchive(Readable.from([archive]), 'source');
+  await s.exec({ command: 'pwd', env: {}, timeoutMs: 1000, maxBuffer: 1000 });
+  await s.stop();
+  expect(sessions).toHaveLength(4);
+  for (const { args } of sessions.slice(0, 3)) {
+    expect(args.at(-1)).toContain('systemd-run --user --scope');
+    expect(args.at(-1)).toContain('CPUQuota=150% -p MemoryMax=3G -p TasksMax=512');
+  }
+  expect(sessions[3].args.at(-1)).not.toContain('systemd-run');
+});
