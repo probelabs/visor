@@ -1,4 +1,6 @@
 import * as _octokit_rest from '@octokit/rest';
+import { Readable } from 'node:stream';
+import { ProbeAgentOptions } from '@probelabs/probe';
 
 interface PRDiff {
     filename: string;
@@ -36,6 +38,78 @@ interface PRInfo {
     labels?: string[];
 }
 
+interface SkillBundle {
+    root: string;
+    sha256: string;
+    activate?: string;
+    allow: string[];
+    resources: string[];
+}
+
+declare function responseRecoveryOptions(value: unknown, canRecover?: () => boolean): {
+    instruction: string;
+    readOnlyTools: string[];
+    canRecover: (() => boolean) | undefined;
+    validate(raw: string): boolean;
+} | undefined;
+
+interface AIReviewConfig {
+    /** Resolved by the host policy, never copied from YAML. */
+    skillBundle?: SkillBundle;
+    requireSkillToolSuccess?: boolean;
+    apiKey?: string;
+    model?: string;
+    timeout?: number;
+    maxIterations?: number;
+    provider?: 'google' | 'anthropic' | 'openai' | 'bedrock' | 'mock' | 'claude-code' | 'codex';
+    /** Closed Probe/Codex execution profile for ordinary governed AI work. */
+    codexExecutionProfile?: 'luna-xhigh-readonly-v1' | 'luna-xhigh-isolated-writer-v1';
+    /** Explicit opt-in Probe transport selected by native onboarding. */
+    governedCodexTransport?: 'exec-jsonl-default-auth-v1';
+    /** Absolute caller-selected Codex executable for the selected transport. */
+    codexBin?: string;
+    /** Caller-supplied SHA-256 (bare or sha256:-prefixed). */
+    codexSha256?: string;
+    /** Internal provenance selector bound by AICheckProvider from a git-checkout dependency. */
+    codexWorkingDirectoryFrom?: string;
+    debug?: boolean;
+    tools?: Array<{
+        name: string;
+        [key: string]: unknown;
+    }>;
+    mcpServers?: Record<string, McpServerConfig>;
+    enableDelegate?: boolean;
+    enableTasks?: boolean;
+    enableExecutePlan?: boolean;
+    promptType?: string;
+    systemPrompt?: string;
+    customPrompt?: string;
+    retry?: AIRetryConfig;
+    fallback?: AIFallbackConfig;
+    allowEdit?: boolean;
+    allowedTools?: string[];
+    disableTools?: boolean;
+    allowBash?: boolean;
+    bashConfig?: BashConfig;
+    search_delegate_provider?: string;
+    search_delegate_model?: string;
+    path?: string;
+    cwd?: string;
+    workspacePath?: string;
+    allowedFolders?: string[];
+    completionPrompt?: string;
+    responseRecovery?: ReturnType<typeof responseRecoveryOptions>;
+    /** Shared concurrency limiter for global AI call gating */
+    concurrencyLimiter?: any;
+    aiTimeout?: number;
+    timeoutBehavior?: 'graceful' | 'negotiated';
+    negotiatedTimeoutBudget?: number;
+    negotiatedTimeoutMaxRequests?: number;
+    negotiatedTimeoutMaxPerRequest?: number;
+    gracefulStopDeadline?: number;
+    /** Custom headers to include in AI provider HTTP requests (e.g., for API gateway session tracking). */
+    headers?: Record<string, string>;
+}
 interface AIDebugInfo {
     /** The prompt sent to the AI */
     prompt: string;
@@ -251,6 +325,45 @@ interface SandboxConfig {
     cache?: SandboxCacheConfig;
     /** Additional host paths to bind-mount into the sandbox */
     bind_paths?: SandboxBindPath[];
+}
+/**
+ * Options for executing a command inside a sandbox
+ */
+interface SandboxExecOptions {
+    /** Optional client-side cancellation for SSH execution */
+    signal?: AbortSignal;
+    /** Command to execute */
+    command: string;
+    /** Environment variables to set */
+    env: Record<string, string>;
+    /** Timeout in milliseconds */
+    timeoutMs: number;
+    /** Maximum output buffer size in bytes */
+    maxBuffer: number;
+}
+/**
+ * Result of a command executed inside a sandbox
+ */
+interface SandboxExecResult {
+    /** Standard output */
+    stdout: string;
+    /** Standard error */
+    stderr: string;
+    /** Exit code of the command */
+    exitCode: number;
+}
+/**
+ * A running sandbox instance
+ */
+interface SandboxInstance {
+    /** Sandbox name (matches key in sandboxes config) */
+    name: string;
+    /** Sandbox configuration */
+    config: SandboxConfig;
+    /** Execute a command inside the sandbox */
+    exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+    /** Stop and remove the sandbox container */
+    stop(): Promise<void>;
 }
 
 interface AgentSkill {
@@ -3403,6 +3516,30 @@ declare class StateMachineExecutionEngine {
     private truncate;
 }
 
+declare class SshSandbox implements SandboxInstance {
+    readonly name: string;
+    readonly config: SandboxConfig;
+    private readonly target;
+    private readonly dir;
+    private ready?;
+    private stopped;
+    private pending;
+    constructor(name: string, config: SandboxConfig);
+    private connect;
+    private prepare;
+    private setupNamespace;
+    /** Import one uncompressed source snapshot before running workspace commands. */
+    importArchive(source: Readable, directory: string): Promise<void>;
+    exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+    stop(): Promise<void>;
+}
+
+declare function connectRemoteTools(sandbox: Pick<SandboxInstance, 'exec'>, config: AIReviewConfig, options: ProbeAgentOptions): Promise<{
+    verifyProvider: (agent: unknown) => void;
+    verify(agent: unknown): void;
+    close(): Promise<void>;
+}>;
+
 interface VisorOptions {
     cwd?: string;
     debug?: boolean;
@@ -3440,4 +3577,4 @@ declare function resolveChecks(checkIds: string[], config: VisorConfig | undefin
  */
 declare function runChecks(opts?: RunOptions): Promise<AnalysisResult>;
 
-export { type ExecutionContext, type ExpansionCoverageProjection, type GeneratedDispatchGate, type GeneratedDispatchGateDecision, type GovernedGraphAnyTerminalReceipt, type GovernedGraphAnyTerminalReceiptDraft, type GovernedGraphComponentTerminalReceiptEntry, type GovernedGraphDiscoveryTerminalReceiptEntry, type GovernedGraphMultiTerminalReceipt, type GovernedGraphMultiTerminalReceiptDraft, type GovernedGraphTerminalReceipt, type GovernedGraphTerminalReceiptDraft, type GraphCheckpointContinuationInput, type GraphCheckpointContinuationResult, type GraphCheckpointResumeInput, type GraphCheckpointResumeResult, type GraphJournalCheckpointV1, type HumanInputRequest, type InstanceClaimProjection, type InstanceProjection, type ProofCurrentCatalogCheckpointInput, type ProofCurrentCatalogCheckpointResult, type RunOptions, StateMachineExecutionEngine, type TagFilter, type VisorConfig, type VisorOptions, loadConfig, resolveChecks, runChecks };
+export { type ExecutionContext, type ExpansionCoverageProjection, type GeneratedDispatchGate, type GeneratedDispatchGateDecision, type GovernedGraphAnyTerminalReceipt, type GovernedGraphAnyTerminalReceiptDraft, type GovernedGraphComponentTerminalReceiptEntry, type GovernedGraphDiscoveryTerminalReceiptEntry, type GovernedGraphMultiTerminalReceipt, type GovernedGraphMultiTerminalReceiptDraft, type GovernedGraphTerminalReceipt, type GovernedGraphTerminalReceiptDraft, type GraphCheckpointContinuationInput, type GraphCheckpointContinuationResult, type GraphCheckpointResumeInput, type GraphCheckpointResumeResult, type GraphJournalCheckpointV1, type HumanInputRequest, type InstanceClaimProjection, type InstanceProjection, type ProofCurrentCatalogCheckpointInput, type ProofCurrentCatalogCheckpointResult, type RunOptions, type SandboxConfig, type SandboxExecOptions, type SandboxExecResult, SshSandbox, StateMachineExecutionEngine, type TagFilter, type VisorConfig, type VisorOptions, connectRemoteTools, loadConfig, resolveChecks, runChecks };

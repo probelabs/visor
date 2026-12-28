@@ -1,8 +1,12 @@
 import {
+  SshSandbox,
   StateMachineExecutionEngine,
+  connectRemoteTools,
+  init_remote_ai_tools,
   init_skill_host,
+  init_ssh_sandbox,
   init_state_machine_execution_engine
-} from "./chunk-VRRW3CEF.mjs";
+} from "./chunk-3NXCFFN5.mjs";
 import "./chunk-H2ZWNJJO.mjs";
 import "./chunk-VPPBOKBQ.mjs";
 import "./chunk-SJHBRMHX.mjs";
@@ -40,6 +44,8 @@ import "./chunk-J7LXIPZS.mjs";
 init_skill_host();
 init_state_machine_execution_engine();
 init_config();
+init_ssh_sandbox();
+init_remote_ai_tools();
 async function loadConfig(configOrPath, options) {
   const cm = new ConfigManager();
   if (typeof configOrPath === "object" && configOrPath !== null) {
@@ -112,7 +118,9 @@ async function runChecks(opts = {}) {
   return result;
 }
 export {
+  SshSandbox,
   StateMachineExecutionEngine,
+  connectRemoteTools,
   loadConfig,
   resolveChecks,
   runChecks

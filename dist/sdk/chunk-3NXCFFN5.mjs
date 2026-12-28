@@ -5839,7 +5839,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     ...args,
     ...argsOverrides
   };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-5U63JRZA.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-KQSHRZFP.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -8476,6 +8476,72 @@ var init_compose_generator = __esm({
   }
 });
 
+// src/sandbox/ssh-archive.ts
+import { Transform } from "stream";
+function boundedArchive() {
+  const header = Buffer.alloc(512);
+  let total = 0;
+  let used = 0;
+  let skip = 0;
+  let ended = 0;
+  return new Transform({
+    transform(chunk, _, done) {
+      total += chunk.length;
+      if (total > archiveLimit) return done(new Error("SSH archive exceeds 512 MiB"));
+      let pos = 0;
+      while (pos < chunk.length) {
+        if (skip) {
+          const n2 = Math.min(skip, chunk.length - pos);
+          skip -= n2;
+          pos += n2;
+          continue;
+        }
+        const n = chunk.copy(header, used, pos, pos + 512 - used);
+        pos += n;
+        used += n;
+        if (used !== 512) continue;
+        used = 0;
+        if (header.every((byte) => byte === 0)) {
+          ended++;
+          continue;
+        }
+        const size = header.toString("latin1", 124, 136).replace(/[\0 ]+$/, "").trimStart();
+        if (ended || header.toString("latin1", 257, 262) !== "ustar" || !"\x00025gxLK".includes(String.fromCharCode(header[156])) || !/^[0-7]+$/.test(size)) {
+          return done(
+            new Error("Expected one uncompressed tar of regular files, links and directories")
+          );
+        }
+        skip = Math.ceil(parseInt(size, 8) / 512) * 512;
+      }
+      done(null, chunk);
+    },
+    flush(done) {
+      if (used || skip || ended < 2) return done(new Error("Truncated SSH archive"));
+      done();
+    }
+  });
+}
+var archiveLimit, extractArchive;
+var init_ssh_archive = __esm({
+  "src/sandbox/ssh-archive.ts"() {
+    "use strict";
+    archiveLimit = 512 * 1024 * 1024;
+    extractArchive = String.raw`set -euo pipefail
+umask 077
+ulimit -f ${archiveLimit / 1024}
+tar --extract --file=- --restrict --no-same-owner --no-same-permissions --keep-old-files
+cat >/dev/null
+invalid=$(find . ! -type d ! -type l ! \( -type f -links 1 \) -print -quit)
+test -z "$invalid"
+find . -type l -print0 | while IFS= read -r -d '' link; do
+  target=$(readlink -- "$link")
+  [[ "$target" != /* ]]
+  [[ "$(realpath -ms -- "$link/../$target")" == "$PWD/"* ]]
+  [[ "$(realpath -m -- "$link")" == "$PWD/"* ]]
+done`;
+  }
+});
+
 // src/sandbox/ssh-sandbox.ts
 var ssh_sandbox_exports = {};
 __export(ssh_sandbox_exports, {
@@ -8484,6 +8550,7 @@ __export(ssh_sandbox_exports, {
 import { execFile } from "child_process";
 import { randomUUID as randomUUID3 } from "crypto";
 import { stat } from "fs/promises";
+import { pipeline } from "stream/promises";
 function literal(value) {
   if (value.includes("\0")) throw new Error("NUL in sandbox argument");
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -8492,6 +8559,7 @@ var preamble, SshSandbox;
 var init_ssh_sandbox = __esm({
   "src/sandbox/ssh-sandbox.ts"() {
     "use strict";
+    init_ssh_archive();
     init_ssh_config();
     preamble = `set -euo pipefail
 umask 077
@@ -8513,8 +8581,9 @@ test "$(id -u)" != 0`;
       ready;
       stopped = false;
       pending = /* @__PURE__ */ new Set();
-      async connect(script, timeout, maxBuffer, signal) {
+      async connect(script, timeout, maxBuffer, signal, archive) {
         const t = this.target;
+        const body = preamble + "\n" + script + "\n";
         const args = [
           "-T",
           "-F",
@@ -8553,10 +8622,11 @@ test "$(id -u)" != 0`;
           t.user,
           "--",
           t.host,
-          "exec /bin/bash --noprofile --norc -s"
+          archive ? "exec /bin/bash --noprofile --norc -c " + literal(body) : "exec /bin/bash --noprofile --norc -s"
         ];
         signal?.throwIfAborted();
-        return new Promise((resolve10, reject) => {
+        let upload;
+        const result = new Promise((resolve10, reject) => {
           const child = execFile(
             "/usr/bin/ssh",
             args,
@@ -8580,9 +8650,18 @@ test "$(id -u)" != 0`;
               }
             }
           );
-          child.stdin?.on("error", () => {
-          }).end(preamble + "\n" + script + "\n");
+          if (archive) {
+            upload = pipeline(archive, boundedArchive(), child.stdin);
+          } else {
+            child.stdin?.on("error", () => {
+            }).end(body);
+          }
         });
+        if (!upload) return result;
+        const [sent, remote] = await Promise.allSettled([upload, result]);
+        if (remote.status === "rejected") throw remote.reason;
+        if (sent.status === "rejected") throw sent.reason;
+        return remote.value;
       }
       async prepare() {
         const t = this.target;
@@ -8612,6 +8691,63 @@ trap - ERR`,
         );
         if (setup.exitCode !== 0 || setup.stdout) throw new Error("SSH sandbox setup failed");
       }
+      setupNamespace(lock, mounts) {
+        return `cd ${this.dir}
+exec 9<.
+flock -${lock} 9
+${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ""}
+test "$(pwd -P)" = ${this.dir}
+args=(--unshare-all --new-session --die-with-parent --clearenv
+      --ro-bind /usr /usr --dev /dev --tmpfs /tmp
+      ${mounts}
+      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
+for d in /bin /lib /lib64; do
+  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
+done`;
+      }
+      /** Import one uncompressed source snapshot before running workspace commands. */
+      async importArchive(source, directory) {
+        const earlyError = () => {
+        };
+        source.on("error", earlyError);
+        try {
+          if (this.stopped) throw new Error("SSH sandbox has stopped");
+          if (this.config.read_only || this.config.network)
+            throw new Error("SSH archive requires a writable offline sandbox");
+          if (typeof directory !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(directory))
+            throw new Error("Invalid SSH archive directory");
+          await (this.ready ??= this.prepare());
+          if (this.stopped) throw new Error("SSH sandbox has stopped");
+          const dest = "/workspace/" + directory;
+          const mounts = `--bind "$PWD/import" ${dest} --chdir ${dest}`;
+          const run = this.connect(
+            `${this.setupNamespace("x", mounts)}
+test ! -e workspace/${directory} && test ! -L workspace/${directory} || exit 1
+mkdir -m 700 -- import
+trap 'rm -rf --one-file-system -- import' EXIT
+timeout -k 2 300 bwrap "\${args[@]}" -- /bin/bash --noprofile --norc -c ${literal(extractArchive)}
+mv -T -- import workspace/${directory}`,
+            315e3,
+            65536,
+            void 0,
+            source
+          );
+          this.pending.add(run);
+          try {
+            const result = await run;
+            if (result.exitCode !== 0 || result.stdout)
+              throw new Error("SSH archive extraction failed");
+          } finally {
+            this.pending.delete(run);
+          }
+        } catch (error) {
+          source.destroy();
+          await this.stop();
+          throw error;
+        } finally {
+          source.off("error", earlyError);
+        }
+      }
       async exec(options) {
         if (this.stopped) throw new Error("SSH sandbox has stopped");
         if (Object.keys(options.env).length)
@@ -8624,21 +8760,12 @@ trap - ERR`,
         signal?.throwIfAborted();
         await (this.ready ??= this.prepare());
         if (this.stopped) throw new Error("SSH sandbox has stopped");
-        const run = this.connect(
-          `cd ${this.dir}
-exec 9<.
-flock -s 9
-${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ""}
-test "$(pwd -P)" = ${this.dir}
-args=(--unshare-all --new-session --die-with-parent --clearenv
-      --ro-bind /usr /usr --dev /dev --proc /proc --tmpfs /tmp
+        const mounts = `--proc /proc
       --bind "$PWD/home" /home/visor
       ${this.config.read_only ? "--ro-bind" : "--bind"} "$PWD/workspace" /workspace
-      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp
-      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
-for d in /bin /lib /lib64; do
-  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
-done
+      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp`;
+        const run = this.connect(
+          `${this.setupNamespace("s", mounts)}
 ${this.config.network === true ? `args+=(--share-net)
 for f in /etc/resolv.conf /etc/hosts /etc/ssl/certs /etc/pki/tls/certs; do
   if [[ -e "$f" ]]; then args+=(--ro-bind "$f" "$f"); fi
@@ -17853,7 +17980,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-QP6YVTLL.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-SKP24ISU.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -17911,7 +18038,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = runContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-KYKD5QDE.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-MDGQO2E2.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -35033,7 +35160,7 @@ var require_client = __commonJS({
     var assert = __require("assert");
     var net = __require("net");
     var http2 = __require("http");
-    var { pipeline } = __require("stream");
+    var { pipeline: pipeline2 } = __require("stream");
     var util = require_util();
     var timers = require_timers();
     var Request = require_request();
@@ -36451,7 +36578,7 @@ upgrade: ${upgrade}\r
         let onPipeData = function(chunk) {
           request.onBodySent(chunk);
         };
-        const pipe = pipeline(
+        const pipe = pipeline2(
           body,
           h2stream,
           (err) => {
@@ -38222,7 +38349,7 @@ var require_api_pipeline = __commonJS({
         util.destroy(ret, err);
       }
     };
-    function pipeline(opts, handler) {
+    function pipeline2(opts, handler) {
       try {
         const pipelineHandler = new PipelineHandler(opts, handler);
         this.dispatch({ ...opts, body: pipelineHandler.req }, pipelineHandler);
@@ -38231,7 +38358,7 @@ var require_api_pipeline = __commonJS({
         return new PassThrough().destroy(err);
       }
     }
-    module.exports = pipeline;
+    module.exports = pipeline2;
   }
 });
 
@@ -39054,11 +39181,11 @@ var require_pluralizer = __commonJS({
 var require_pending_interceptors_formatter = __commonJS({
   "../../home/runner/work/visor/visor/node_modules/undici/lib/mock/pending-interceptors-formatter.js"(exports, module) {
     "use strict";
-    var { Transform } = __require("stream");
+    var { Transform: Transform2 } = __require("stream");
     var { Console } = __require("console");
     module.exports = class PendingInterceptorsFormatter {
       constructor({ disableColors } = {}) {
-        this.transform = new Transform({
+        this.transform = new Transform2({
           transform(chunk, _enc, cb) {
             cb(null, chunk);
           }
@@ -41177,7 +41304,7 @@ var require_fetch = __commonJS({
     } = require_constants2();
     var { kHeadersList } = require_symbols();
     var EE = __require("events");
-    var { Readable, pipeline } = __require("stream");
+    var { Readable, pipeline: pipeline2 } = __require("stream");
     var { addAbortListener, isErrored, isReadable, nodeMajor, nodeMinor } = require_util();
     var { dataURLProcessor, serializeAMimeType } = require_dataURL();
     var { TransformStream } = __require("stream/web");
@@ -42096,7 +42223,7 @@ var require_fetch = __commonJS({
                 status,
                 statusText,
                 headersList: headers[kHeadersList],
-                body: decoders.length ? pipeline(this.body, ...decoders, () => {
+                body: decoders.length ? pipeline2(this.body, ...decoders, () => {
                 }) : this.body.on("error", () => {
                 })
               });
@@ -47266,8 +47393,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-5AE5LLYB.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-KYKD5QDE.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-F4K5EL63.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-MDGQO2E2.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -51739,6 +51866,10 @@ ${errors}`);
 
 export {
   init_skill_host,
+  SshSandbox,
+  init_ssh_sandbox,
+  connectRemoteTools,
+  init_remote_ai_tools,
   WorkflowCheckProvider,
   init_workflow_check_provider,
   handleScheduleAction,
@@ -51767,4 +51898,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-VRRW3CEF.mjs.map
+//# sourceMappingURL=chunk-3NXCFFN5.mjs.map

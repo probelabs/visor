@@ -233534,7 +233534,7 @@ exports.linkifyit = linkifyit;
 
 "use strict";
 /*
- * liquidjs@10.31.1, https://github.com/harttle/liquidjs
+ * liquidjs@10.31.2, https://github.com/harttle/liquidjs
  * (c) 2016-2026 harttle
  * Released under the MIT License.
  */
@@ -237045,8 +237045,8 @@ class Context {
         key = toValue(key);
         if (isNil(obj))
             return obj;
-        if (isArray(obj) && isNumber(key))
-            return readArrayElement(obj, key, this.ownPropertyOnly);
+        if (isArray(obj) && (isNumber(key) || (isString(key) && +key < 0)))
+            return readArrayElement(obj, +key, this.ownPropertyOnly);
         const value = readJSProperty(obj, key, this.ownPropertyOnly);
         if (value === undefined && obj instanceof Drop)
             return obj.liquidMethodMissing(key, this);
@@ -239068,7 +239068,7 @@ class Liquid {
 }
 
 /* istanbul ignore file */
-const version = '10.31.1';
+const version = '10.31.2';
 
 exports.AssertionError = AssertionError;
 exports.AssignTag = AssignTag;
@@ -384581,6 +384581,88 @@ exports.SeatbeltSandbox = SeatbeltSandbox;
 
 /***/ }),
 
+/***/ 47704:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.extractArchive = void 0;
+exports.boundedArchive = boundedArchive;
+const node_stream_1 = __nccwpck_require__(57075);
+const archiveLimit = 512 * 1024 * 1024;
+// Check framing without decoding or unpacking any files on the controller.
+// Git emits ustar records, optionally with PAX metadata. GNU tar validates
+// checksums and extracts the contents inside the isolated namespace.
+function boundedArchive() {
+    const header = Buffer.alloc(512);
+    let total = 0;
+    let used = 0;
+    let skip = 0;
+    let ended = 0;
+    return new node_stream_1.Transform({
+        transform(chunk, _, done) {
+            total += chunk.length;
+            if (total > archiveLimit)
+                return done(new Error('SSH archive exceeds 512 MiB'));
+            let pos = 0;
+            while (pos < chunk.length) {
+                if (skip) {
+                    const n = Math.min(skip, chunk.length - pos);
+                    skip -= n;
+                    pos += n;
+                    continue;
+                }
+                const n = chunk.copy(header, used, pos, pos + 512 - used);
+                pos += n;
+                used += n;
+                if (used !== 512)
+                    continue;
+                used = 0;
+                if (header.every(byte => byte === 0)) {
+                    ended++;
+                    continue;
+                }
+                const size = header
+                    .toString('latin1', 124, 136)
+                    .replace(/[\0 ]+$/, '')
+                    .trimStart();
+                if (ended ||
+                    header.toString('latin1', 257, 262) !== 'ustar' ||
+                    !'\x00025gxLK'.includes(String.fromCharCode(header[156])) ||
+                    !/^[0-7]+$/.test(size)) {
+                    return done(new Error('Expected one uncompressed tar of regular files, links and directories'));
+                }
+                skip = Math.ceil(parseInt(size, 8) / 512) * 512;
+            }
+            done(null, chunk);
+        },
+        flush(done) {
+            if (used || skip || ended < 2)
+                return done(new Error('Truncated SSH archive'));
+            done();
+        },
+    });
+}
+// Only the new directory is mounted writable. Run all checks *inside* this
+// namespace, before the tree becomes visible to subsequent workspace commands.
+exports.extractArchive = String.raw `set -euo pipefail
+umask 077
+ulimit -f ${archiveLimit / 1024}
+tar --extract --file=- --restrict --no-same-owner --no-same-permissions --keep-old-files
+cat >/dev/null
+invalid=$(find . ! -type d ! -type l ! \( -type f -links 1 \) -print -quit)
+test -z "$invalid"
+find . -type l -print0 | while IFS= read -r -d '' link; do
+  target=$(readlink -- "$link")
+  [[ "$target" != /* ]]
+  [[ "$(realpath -ms -- "$link/../$target")" == "$PWD/"* ]]
+  [[ "$(realpath -m -- "$link")" == "$PWD/"* ]]
+done`;
+
+
+/***/ }),
+
 /***/ 57762:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
@@ -384688,9 +384770,11 @@ exports.SshSandbox = void 0;
 const node_child_process_1 = __nccwpck_require__(31421);
 const node_crypto_1 = __nccwpck_require__(77598);
 const promises_1 = __nccwpck_require__(51455);
+const promises_2 = __nccwpck_require__(46466);
+const ssh_archive_1 = __nccwpck_require__(47704);
 const ssh_config_1 = __nccwpck_require__(57762);
-// The outer shell gets a fixed script on stdin, never an interpolated SSH
-// command line. Only the inner /bin/sh in the namespace interprets user code.
+// Quote remote shell arguments. Only the inner shell in the namespace
+// interprets user commands. Archive streams never enter a command line.
 function literal(value) {
     if (value.includes('\0'))
         throw new Error('NUL in sandbox argument');
@@ -384716,8 +384800,9 @@ class SshSandbox {
         this.target = { ...config.transport };
         this.dir = (this.target.workspace_root || '/tmp') + '/visor-' + (0, node_crypto_1.randomUUID)();
     }
-    async connect(script, timeout, maxBuffer, signal) {
+    async connect(script, timeout, maxBuffer, signal, archive) {
         const t = this.target;
+        const body = preamble + '\n' + script + '\n';
         const args = [
             '-T',
             '-F',
@@ -384756,10 +384841,13 @@ class SshSandbox {
             t.user,
             '--',
             t.host,
-            'exec /bin/bash --noprofile --norc -s',
+            archive
+                ? 'exec /bin/bash --noprofile --norc -c ' + literal(body)
+                : 'exec /bin/bash --noprofile --norc -s',
         ];
         signal?.throwIfAborted();
-        return new Promise((resolve, reject) => {
+        let upload;
+        const result = new Promise((resolve, reject) => {
             const child = (0, node_child_process_1.execFile)('/usr/bin/ssh', args, {
                 signal,
                 timeout,
@@ -384779,10 +384867,22 @@ class SshSandbox {
                     resolve({ stdout, stderr, exitCode: Number(error?.code ?? 0) });
                 }
             });
-            // Early authentication or network failures can close the pipe before
-            // the write completes. execFile still reports the authoritative exit.
-            child.stdin?.on('error', () => { }).end(preamble + '\n' + script + '\n');
+            if (archive) {
+                upload = (0, promises_2.pipeline)(archive, (0, ssh_archive_1.boundedArchive)(), child.stdin);
+            }
+            else {
+                // Early failures can close the pipe. execFile reports the authoritative exit.
+                child.stdin?.on('error', () => { }).end(body);
+            }
         });
+        if (!upload)
+            return result;
+        const [sent, remote] = await Promise.allSettled([upload, result]);
+        if (remote.status === 'rejected')
+            throw remote.reason;
+        if (sent.status === 'rejected')
+            throw sent.reason;
+        return remote.value;
     }
     async prepare() {
         const t = this.target;
@@ -384814,6 +384914,65 @@ trap - ERR`, 110000, 65536);
         if (setup.exitCode !== 0 || setup.stdout)
             throw new Error('SSH sandbox setup failed');
     }
+    setupNamespace(lock, mounts) {
+        return `cd ${this.dir}
+exec 9<.
+flock -${lock} 9
+${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ''}
+test "$(pwd -P)" = ${this.dir}
+args=(--unshare-all --new-session --die-with-parent --clearenv
+      --ro-bind /usr /usr --dev /dev --tmpfs /tmp
+      ${mounts}
+      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
+for d in /bin /lib /lib64; do
+  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
+done`;
+    }
+    /** Import one uncompressed source snapshot before running workspace commands. */
+    async importArchive(source, directory) {
+        // A producer can fail while SSH is still preparing the workspace. Pipeline
+        // observes the stored stream error when it attaches.
+        const earlyError = () => { };
+        source.on('error', earlyError);
+        try {
+            if (this.stopped)
+                throw new Error('SSH sandbox has stopped');
+            if (this.config.read_only || this.config.network)
+                throw new Error('SSH archive requires a writable offline sandbox');
+            if (typeof directory !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(directory))
+                throw new Error('Invalid SSH archive directory');
+            await (this.ready ??= this.prepare());
+            if (this.stopped)
+                throw new Error('SSH sandbox has stopped');
+            const dest = '/workspace/' + directory;
+            const mounts = `--bind "$PWD/import" ${dest} --chdir ${dest}`;
+            const run = this.connect(`${this.setupNamespace('x', mounts)}
+test ! -e workspace/${directory} && test ! -L workspace/${directory} || exit 1
+mkdir -m 700 -- import
+trap 'rm -rf --one-file-system -- import' EXIT
+timeout -k 2 300 bwrap "\${args[@]}" -- /bin/bash --noprofile --norc -c ${literal(ssh_archive_1.extractArchive)}
+mv -T -- import workspace/${directory}`, 315000, 65536, undefined, source);
+            this.pending.add(run);
+            try {
+                const result = await run;
+                if (result.exitCode !== 0 || result.stdout)
+                    throw new Error('SSH archive extraction failed');
+            }
+            finally {
+                this.pending.delete(run);
+            }
+        }
+        catch (error) {
+            source.destroy();
+            // A failed producer may have already sent a valid prefix. Discard the
+            // entire job before returning, even if remote tar accepted that prefix.
+            await this.stop();
+            throw error;
+        }
+        finally {
+            source.off('error', earlyError);
+        }
+    }
     async exec(options) {
         if (this.stopped)
             throw new Error('SSH sandbox has stopped');
@@ -384828,20 +384987,11 @@ trap - ERR`, 110000, 65536);
         await (this.ready ??= this.prepare());
         if (this.stopped)
             throw new Error('SSH sandbox has stopped');
-        const run = this.connect(`cd ${this.dir}
-exec 9<.
-flock -s 9
-${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ''}
-test "$(pwd -P)" = ${this.dir}
-args=(--unshare-all --new-session --die-with-parent --clearenv
-      --ro-bind /usr /usr --dev /dev --proc /proc --tmpfs /tmp
+        const mounts = `--proc /proc
       --bind "$PWD/home" /home/visor
       ${this.config.read_only ? '--ro-bind' : '--bind'} "$PWD/workspace" /workspace
-      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp
-      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
-for d in /bin /lib /lib64; do
-  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
-done
+      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp`;
+        const run = this.connect(`${this.setupNamespace('s', mounts)}
 ${this.config.network === true
             ? `args+=(--share-net)
 for f in /etc/resolv.conf /etc/hosts /etc/ssl/certs /etc/pki/tls/certs; do
@@ -389642,7 +389792,7 @@ function toSlackMessageTrigger(t) {
  - Dual ESM/CJS bundle via tsup.
 */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.StateMachineExecutionEngine = void 0;
+exports.connectRemoteTools = exports.SshSandbox = exports.StateMachineExecutionEngine = void 0;
 exports.loadConfig = loadConfig;
 exports.resolveChecks = resolveChecks;
 exports.runChecks = runChecks;
@@ -389650,6 +389800,10 @@ __nccwpck_require__(48504);
 const state_machine_execution_engine_1 = __nccwpck_require__(12122);
 Object.defineProperty(exports, "StateMachineExecutionEngine", ({ enumerable: true, get: function () { return state_machine_execution_engine_1.StateMachineExecutionEngine; } }));
 const config_1 = __nccwpck_require__(75755);
+var ssh_sandbox_1 = __nccwpck_require__(86633);
+Object.defineProperty(exports, "SshSandbox", ({ enumerable: true, get: function () { return ssh_sandbox_1.SshSandbox; } }));
+var remote_ai_tools_1 = __nccwpck_require__(59096);
+Object.defineProperty(exports, "connectRemoteTools", ({ enumerable: true, get: function () { return remote_ai_tools_1.connectRemoteTools; } }));
 /**
  * Load and validate a Visor config.
  * @param configOrPath - Config object, file path, or omit to discover defaults
@@ -437448,6 +437602,14 @@ module.exports = require("node:stream");
 
 /***/ }),
 
+/***/ 46466:
+/***/ ((module) => {
+
+"use strict";
+module.exports = require("node:stream/promises");
+
+/***/ }),
+
 /***/ 46193:
 /***/ ((module) => {
 
@@ -476708,17 +476870,22 @@ class MailParser extends node_stream_1.Transform {
         if (this.options.skipImageLinks) {
             return done(null, html);
         }
-        html.replace(/\bcid:([^'"\s]{1,256})/g, (match, cid) => {
-            for (let i = 0, len = this.attachmentList.length; i < len; i++) {
-                if (this.attachmentList[i].cid === cid && /^image\/[\w]+$/i.test(this.attachmentList[i].contentType)) {
-                    cids.set(cid, {
-                        attachment: this.attachmentList[i]
-                    });
-                    break;
-                }
+        // The first image attachment of each Content-ID. Looked up by its id, because a message chooses
+        // both the number of attachments and the number of links, and going through the list for every
+        // link blocks the event loop for their product
+        let images = new Map();
+        for (let attachment of this.attachmentList) {
+            if (attachment.cid && !images.has(attachment.cid) && /^image\/[\w]+$/i.test(attachment.contentType)) {
+                images.set(attachment.cid, attachment);
             }
-            return match;
-        });
+        }
+        // in the order the HTML refers to them, which is the order of the callbacks
+        for (let [, cid] of html.matchAll(/\bcid:([^'"\s]{1,256})/g)) {
+            let attachment = images.get(cid);
+            if (attachment && !cids.has(cid)) {
+                cids.set(cid, { attachment });
+            }
+        }
         let cidList = [];
         cids.forEach(entry => {
             cidList.push(entry);

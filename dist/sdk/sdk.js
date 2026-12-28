@@ -19915,6 +19915,72 @@ var init_compose_generator = __esm({
   }
 });
 
+// src/sandbox/ssh-archive.ts
+function boundedArchive() {
+  const header = Buffer.alloc(512);
+  let total = 0;
+  let used = 0;
+  let skip = 0;
+  let ended = 0;
+  return new import_node_stream.Transform({
+    transform(chunk, _, done) {
+      total += chunk.length;
+      if (total > archiveLimit) return done(new Error("SSH archive exceeds 512 MiB"));
+      let pos = 0;
+      while (pos < chunk.length) {
+        if (skip) {
+          const n2 = Math.min(skip, chunk.length - pos);
+          skip -= n2;
+          pos += n2;
+          continue;
+        }
+        const n = chunk.copy(header, used, pos, pos + 512 - used);
+        pos += n;
+        used += n;
+        if (used !== 512) continue;
+        used = 0;
+        if (header.every((byte) => byte === 0)) {
+          ended++;
+          continue;
+        }
+        const size = header.toString("latin1", 124, 136).replace(/[\0 ]+$/, "").trimStart();
+        if (ended || header.toString("latin1", 257, 262) !== "ustar" || !"\x00025gxLK".includes(String.fromCharCode(header[156])) || !/^[0-7]+$/.test(size)) {
+          return done(
+            new Error("Expected one uncompressed tar of regular files, links and directories")
+          );
+        }
+        skip = Math.ceil(parseInt(size, 8) / 512) * 512;
+      }
+      done(null, chunk);
+    },
+    flush(done) {
+      if (used || skip || ended < 2) return done(new Error("Truncated SSH archive"));
+      done();
+    }
+  });
+}
+var import_node_stream, archiveLimit, extractArchive;
+var init_ssh_archive = __esm({
+  "src/sandbox/ssh-archive.ts"() {
+    "use strict";
+    import_node_stream = require("stream");
+    archiveLimit = 512 * 1024 * 1024;
+    extractArchive = String.raw`set -euo pipefail
+umask 077
+ulimit -f ${archiveLimit / 1024}
+tar --extract --file=- --restrict --no-same-owner --no-same-permissions --keep-old-files
+cat >/dev/null
+invalid=$(find . ! -type d ! -type l ! \( -type f -links 1 \) -print -quit)
+test -z "$invalid"
+find . -type l -print0 | while IFS= read -r -d '' link; do
+  target=$(readlink -- "$link")
+  [[ "$target" != /* ]]
+  [[ "$(realpath -ms -- "$link/../$target")" == "$PWD/"* ]]
+  [[ "$(realpath -m -- "$link")" == "$PWD/"* ]]
+done`;
+  }
+});
+
 // src/sandbox/ssh-sandbox.ts
 var ssh_sandbox_exports = {};
 __export(ssh_sandbox_exports, {
@@ -19924,13 +19990,15 @@ function literal(value) {
   if (value.includes("\0")) throw new Error("NUL in sandbox argument");
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
-var import_node_child_process, import_node_crypto2, import_promises3, preamble, SshSandbox;
+var import_node_child_process, import_node_crypto2, import_promises3, import_promises4, preamble, SshSandbox;
 var init_ssh_sandbox = __esm({
   "src/sandbox/ssh-sandbox.ts"() {
     "use strict";
     import_node_child_process = require("child_process");
     import_node_crypto2 = require("crypto");
     import_promises3 = require("fs/promises");
+    import_promises4 = require("stream/promises");
+    init_ssh_archive();
     init_ssh_config();
     preamble = `set -euo pipefail
 umask 077
@@ -19952,8 +20020,9 @@ test "$(id -u)" != 0`;
       ready;
       stopped = false;
       pending = /* @__PURE__ */ new Set();
-      async connect(script, timeout, maxBuffer, signal) {
+      async connect(script, timeout, maxBuffer, signal, archive) {
         const t = this.target;
+        const body = preamble + "\n" + script + "\n";
         const args = [
           "-T",
           "-F",
@@ -19992,10 +20061,11 @@ test "$(id -u)" != 0`;
           t.user,
           "--",
           t.host,
-          "exec /bin/bash --noprofile --norc -s"
+          archive ? "exec /bin/bash --noprofile --norc -c " + literal(body) : "exec /bin/bash --noprofile --norc -s"
         ];
         signal?.throwIfAborted();
-        return new Promise((resolve20, reject) => {
+        let upload;
+        const result = new Promise((resolve20, reject) => {
           const child = (0, import_node_child_process.execFile)(
             "/usr/bin/ssh",
             args,
@@ -20019,9 +20089,18 @@ test "$(id -u)" != 0`;
               }
             }
           );
-          child.stdin?.on("error", () => {
-          }).end(preamble + "\n" + script + "\n");
+          if (archive) {
+            upload = (0, import_promises4.pipeline)(archive, boundedArchive(), child.stdin);
+          } else {
+            child.stdin?.on("error", () => {
+            }).end(body);
+          }
         });
+        if (!upload) return result;
+        const [sent, remote] = await Promise.allSettled([upload, result]);
+        if (remote.status === "rejected") throw remote.reason;
+        if (sent.status === "rejected") throw sent.reason;
+        return remote.value;
       }
       async prepare() {
         const t = this.target;
@@ -20051,6 +20130,63 @@ trap - ERR`,
         );
         if (setup.exitCode !== 0 || setup.stdout) throw new Error("SSH sandbox setup failed");
       }
+      setupNamespace(lock, mounts) {
+        return `cd ${this.dir}
+exec 9<.
+flock -${lock} 9
+${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ""}
+test "$(pwd -P)" = ${this.dir}
+args=(--unshare-all --new-session --die-with-parent --clearenv
+      --ro-bind /usr /usr --dev /dev --tmpfs /tmp
+      ${mounts}
+      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
+for d in /bin /lib /lib64; do
+  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
+done`;
+      }
+      /** Import one uncompressed source snapshot before running workspace commands. */
+      async importArchive(source, directory) {
+        const earlyError = () => {
+        };
+        source.on("error", earlyError);
+        try {
+          if (this.stopped) throw new Error("SSH sandbox has stopped");
+          if (this.config.read_only || this.config.network)
+            throw new Error("SSH archive requires a writable offline sandbox");
+          if (typeof directory !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(directory))
+            throw new Error("Invalid SSH archive directory");
+          await (this.ready ??= this.prepare());
+          if (this.stopped) throw new Error("SSH sandbox has stopped");
+          const dest = "/workspace/" + directory;
+          const mounts = `--bind "$PWD/import" ${dest} --chdir ${dest}`;
+          const run = this.connect(
+            `${this.setupNamespace("x", mounts)}
+test ! -e workspace/${directory} && test ! -L workspace/${directory} || exit 1
+mkdir -m 700 -- import
+trap 'rm -rf --one-file-system -- import' EXIT
+timeout -k 2 300 bwrap "\${args[@]}" -- /bin/bash --noprofile --norc -c ${literal(extractArchive)}
+mv -T -- import workspace/${directory}`,
+            315e3,
+            65536,
+            void 0,
+            source
+          );
+          this.pending.add(run);
+          try {
+            const result = await run;
+            if (result.exitCode !== 0 || result.stdout)
+              throw new Error("SSH archive extraction failed");
+          } finally {
+            this.pending.delete(run);
+          }
+        } catch (error) {
+          source.destroy();
+          await this.stop();
+          throw error;
+        } finally {
+          source.off("error", earlyError);
+        }
+      }
       async exec(options) {
         if (this.stopped) throw new Error("SSH sandbox has stopped");
         if (Object.keys(options.env).length)
@@ -20063,21 +20199,12 @@ trap - ERR`,
         signal?.throwIfAborted();
         await (this.ready ??= this.prepare());
         if (this.stopped) throw new Error("SSH sandbox has stopped");
-        const run = this.connect(
-          `cd ${this.dir}
-exec 9<.
-flock -s 9
-${this.target.exclusive ? 'exec 8<..\nflock -xn 8 || { echo "SSH sandbox busy" >&2; exit 75; }' : ""}
-test "$(pwd -P)" = ${this.dir}
-args=(--unshare-all --new-session --die-with-parent --clearenv
-      --ro-bind /usr /usr --dev /dev --proc /proc --tmpfs /tmp
+        const mounts = `--proc /proc
       --bind "$PWD/home" /home/visor
       ${this.config.read_only ? "--ro-bind" : "--bind"} "$PWD/workspace" /workspace
-      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp
-      --setenv PATH /usr/local/go/bin:/usr/local/bin:/usr/bin:/bin)
-for d in /bin /lib /lib64; do
-  if [[ -d "$d" ]]; then args+=(--ro-bind "$d" "$d"); fi
-done
+      --chdir /workspace --setenv HOME /home/visor --setenv TMPDIR /tmp`;
+        const run = this.connect(
+          `${this.setupNamespace("s", mounts)}
 ${this.config.network === true ? `args+=(--share-net)
 for f in /etc/resolv.conf /etc/hosts /etc/ssl/certs /etc/pki/tls/certs; do
   if [[ -e "$f" ]]; then args+=(--ro-bind "$f" "$f"); fi
@@ -27244,12 +27371,12 @@ __export(command_executor_exports, {
 function shellQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
-var import_child_process8, import_promises4, import_os2, import_path10, import_util9, E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandExecutor, commandExecutor;
+var import_child_process8, import_promises5, import_os2, import_path10, import_util9, E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandExecutor, commandExecutor;
 var init_command_executor = __esm({
   "src/utils/command-executor.ts"() {
     "use strict";
     import_child_process8 = require("child_process");
-    import_promises4 = require("fs/promises");
+    import_promises5 = require("fs/promises");
     import_os2 = require("os");
     import_path10 = require("path");
     import_util9 = require("util");
@@ -27314,12 +27441,12 @@ var init_command_executor = __esm({
        * Also strips the env to essential vars to avoid a second E2BIG from a bloated env.
        */
       async executeE2BigFallback(command, options, timeout) {
-        const tempDir = await (0, import_promises4.mkdtemp)((0, import_path10.join)((0, import_os2.tmpdir)(), E2BIG_FALLBACK_TEMP_PREFIX));
+        const tempDir = await (0, import_promises5.mkdtemp)((0, import_path10.join)((0, import_os2.tmpdir)(), E2BIG_FALLBACK_TEMP_PREFIX));
         try {
-          await (0, import_promises4.chmod)(tempDir, 448);
+          await (0, import_promises5.chmod)(tempDir, 448);
           const scriptPath = (0, import_path10.join)(tempDir, "command.sh");
-          await (0, import_promises4.writeFile)(scriptPath, command, { encoding: "utf8", mode: 384 });
-          await (0, import_promises4.chmod)(scriptPath, 384);
+          await (0, import_promises5.writeFile)(scriptPath, command, { encoding: "utf8", mode: 384 });
+          await (0, import_promises5.chmod)(scriptPath, 384);
           let fallbackEnv = options.env;
           if (fallbackEnv) {
             let envSize = 0;
@@ -27352,7 +27479,7 @@ var init_command_executor = __esm({
             return this.handleExecutionError(error, timeout);
           }
         } finally {
-          await (0, import_promises4.rm)(tempDir, { recursive: true, force: true });
+          await (0, import_promises5.rm)(tempDir, { recursive: true, force: true });
         }
       }
       /**
@@ -27686,7 +27813,7 @@ async function readTextFromPathOrUrl(location) {
     }
     return await res.text();
   }
-  return await import_promises5.default.readFile(location, "utf8");
+  return await import_promises6.default.readFile(location, "utf8");
 }
 function parseJsonOrYaml(raw, location) {
   const ext = import_path11.default.extname(location).toLowerCase();
@@ -28348,11 +28475,11 @@ async function executeMappedApiTool(mappedTool, args) {
     clearTimeout(timeout);
   }
 }
-var import_promises5, import_path11, import_js_yaml2, import_swagger_parser, import_deepmerge, import_jsonpath_plus, import_minimatch, HTTP_METHODS, ApiToolRegistry;
+var import_promises6, import_path11, import_js_yaml2, import_swagger_parser, import_deepmerge, import_jsonpath_plus, import_minimatch, HTTP_METHODS, ApiToolRegistry;
 var init_api_tool_executor = __esm({
   "src/providers/api-tool-executor.ts"() {
     "use strict";
-    import_promises5 = __toESM(require("fs/promises"));
+    import_promises6 = __toESM(require("fs/promises"));
     import_path11 = __toESM(require("path"));
     import_js_yaml2 = __toESM(require("js-yaml"));
     import_swagger_parser = __toESM(require("@apidevtools/swagger-parser"));
@@ -38575,7 +38702,7 @@ async function migrateJsonToBackend(jsonPath, backend) {
   const resolvedPath = import_path13.default.resolve(process.cwd(), jsonPath);
   let content;
   try {
-    content = await import_promises6.default.readFile(resolvedPath, "utf-8");
+    content = await import_promises7.default.readFile(resolvedPath, "utf-8");
   } catch (err) {
     if (err.code === "ENOENT") {
       return 0;
@@ -38622,7 +38749,7 @@ async function migrateJsonToBackend(jsonPath, backend) {
 async function renameToMigrated(resolvedPath) {
   const migratedPath = `${resolvedPath}.migrated`;
   try {
-    await import_promises6.default.rename(resolvedPath, migratedPath);
+    await import_promises7.default.rename(resolvedPath, migratedPath);
     logger.info(`[JsonMigrator] Backed up ${resolvedPath} \u2192 ${migratedPath}`);
   } catch (err) {
     logger.warn(
@@ -38630,11 +38757,11 @@ async function renameToMigrated(resolvedPath) {
     );
   }
 }
-var import_promises6, import_path13;
+var import_promises7, import_path13;
 var init_json_migrator = __esm({
   "src/scheduler/store/json-migrator.ts"() {
     "use strict";
-    import_promises6 = __toESM(require("fs/promises"));
+    import_promises7 = __toESM(require("fs/promises"));
     import_path13 = __toESM(require("path"));
     init_logger();
   }
@@ -47191,7 +47318,7 @@ function resolveIsolatedWriterWorktree(selector, dependencyResults, sessionInfo,
   aiConfig.codexWorkingDirectoryFrom = selector;
   return selectedRoot;
 }
-var import_promises7, import_fs14, import_child_process9, import_path15, LUNA_READONLY_PROFILE2, LUNA_READONLY_TOOLS2, LUNA_ISOLATED_WRITER_PROFILE2, LUNA_WRITER_TOOLS, AICheckProvider;
+var import_promises8, import_fs14, import_child_process9, import_path15, LUNA_READONLY_PROFILE2, LUNA_READONLY_TOOLS2, LUNA_ISOLATED_WRITER_PROFILE2, LUNA_WRITER_TOOLS, AICheckProvider;
 var init_ai_check_provider = __esm({
   "src/providers/ai-check-provider.ts"() {
     "use strict";
@@ -47204,7 +47331,7 @@ var init_ai_check_provider = __esm({
     init_env_resolver();
     init_issue_filter();
     init_liquid_extensions();
-    import_promises7 = __toESM(require("fs/promises"));
+    import_promises8 = __toESM(require("fs/promises"));
     import_fs14 = __toESM(require("fs"));
     import_child_process9 = require("child_process");
     import_path15 = __toESM(require("path"));
@@ -47463,7 +47590,7 @@ var init_ai_check_provider = __esm({
           throw new Error("Invalid prompt file path: path traversal detected");
         }
         try {
-          const promptContent = await import_promises7.default.readFile(resolvedPath, "utf-8");
+          const promptContent = await import_promises8.default.readFile(resolvedPath, "utf-8");
           return promptContent;
         } catch (error) {
           throw new Error(
@@ -51204,7 +51331,7 @@ var init_claude_code_types = __esm({
 function isClaudeCodeConstructor(value) {
   return typeof value === "function";
 }
-var import_promises8, import_path16, ClaudeCodeSDKNotInstalledError, ClaudeCodeAPIKeyMissingError, ClaudeCodeCheckProvider;
+var import_promises9, import_path16, ClaudeCodeSDKNotInstalledError, ClaudeCodeAPIKeyMissingError, ClaudeCodeCheckProvider;
 var init_claude_code_check_provider = __esm({
   "src/providers/claude-code-check-provider.ts"() {
     "use strict";
@@ -51212,7 +51339,7 @@ var init_claude_code_check_provider = __esm({
     init_env_resolver();
     init_issue_filter();
     init_liquid_extensions();
-    import_promises8 = __toESM(require("fs/promises"));
+    import_promises9 = __toESM(require("fs/promises"));
     import_path16 = __toESM(require("path"));
     init_claude_code_types();
     ClaudeCodeSDKNotInstalledError = class extends Error {
@@ -51377,7 +51504,7 @@ var init_claude_code_check_provider = __esm({
             resolvedPath = import_path16.default.resolve(process.cwd(), str);
           }
           try {
-            const stat3 = await import_promises8.default.stat(resolvedPath);
+            const stat3 = await import_promises9.default.stat(resolvedPath);
             return stat3.isFile();
           } catch {
             return hasFileExtension && (isRelativePath || isAbsolutePath || hasPathSeparators);
@@ -51410,7 +51537,7 @@ var init_claude_code_check_provider = __esm({
           throw new Error("Invalid prompt file path: path traversal detected");
         }
         try {
-          const promptContent = await import_promises8.default.readFile(resolvedPath, "utf-8");
+          const promptContent = await import_promises9.default.readFile(resolvedPath, "utf-8");
           return promptContent;
         } catch (error) {
           throw new Error(
@@ -59803,7 +59930,7 @@ var require_client = __commonJS({
     var assert = require("assert");
     var net = require("net");
     var http3 = require("http");
-    var { pipeline } = require("stream");
+    var { pipeline: pipeline2 } = require("stream");
     var util = require_util();
     var timers = require_timers();
     var Request = require_request();
@@ -61221,7 +61348,7 @@ upgrade: ${upgrade}\r
         let onPipeData = function(chunk) {
           request.onBodySent(chunk);
         };
-        const pipe = pipeline(
+        const pipe = pipeline2(
           body,
           h2stream,
           (err) => {
@@ -62992,7 +63119,7 @@ var require_api_pipeline = __commonJS({
         util.destroy(ret, err);
       }
     };
-    function pipeline(opts, handler) {
+    function pipeline2(opts, handler) {
       try {
         const pipelineHandler = new PipelineHandler(opts, handler);
         this.dispatch({ ...opts, body: pipelineHandler.req }, pipelineHandler);
@@ -63001,7 +63128,7 @@ var require_api_pipeline = __commonJS({
         return new PassThrough().destroy(err);
       }
     }
-    module2.exports = pipeline;
+    module2.exports = pipeline2;
   }
 });
 
@@ -63824,11 +63951,11 @@ var require_pluralizer = __commonJS({
 var require_pending_interceptors_formatter = __commonJS({
   "../../home/runner/work/visor/visor/node_modules/undici/lib/mock/pending-interceptors-formatter.js"(exports2, module2) {
     "use strict";
-    var { Transform } = require("stream");
+    var { Transform: Transform2 } = require("stream");
     var { Console } = require("console");
     module2.exports = class PendingInterceptorsFormatter {
       constructor({ disableColors } = {}) {
-        this.transform = new Transform({
+        this.transform = new Transform2({
           transform(chunk, _enc, cb) {
             cb(null, chunk);
           }
@@ -65947,7 +66074,7 @@ var require_fetch = __commonJS({
     } = require_constants2();
     var { kHeadersList } = require_symbols();
     var EE = require("events");
-    var { Readable, pipeline } = require("stream");
+    var { Readable, pipeline: pipeline2 } = require("stream");
     var { addAbortListener, isErrored, isReadable, nodeMajor, nodeMinor } = require_util();
     var { dataURLProcessor, serializeAMimeType } = require_dataURL();
     var { TransformStream } = require("stream/web");
@@ -66866,7 +66993,7 @@ var require_fetch = __commonJS({
                 status,
                 statusText,
                 headersList: headers[kHeadersList],
-                body: decoders.length ? pipeline(this.body, ...decoders, () => {
+                body: decoders.length ? pipeline2(this.body, ...decoders, () => {
                 }) : this.body.on("error", () => {
                 })
               });
@@ -91781,7 +91908,9 @@ var init_state_machine_execution_engine = __esm({
 // src/sdk.ts
 var sdk_exports = {};
 __export(sdk_exports, {
+  SshSandbox: () => SshSandbox,
   StateMachineExecutionEngine: () => StateMachineExecutionEngine,
+  connectRemoteTools: () => connectRemoteTools,
   loadConfig: () => loadConfig,
   resolveChecks: () => resolveChecks,
   runChecks: () => runChecks
@@ -91790,6 +91919,8 @@ module.exports = __toCommonJS(sdk_exports);
 init_skill_host();
 init_state_machine_execution_engine();
 init_config();
+init_ssh_sandbox();
+init_remote_ai_tools();
 async function loadConfig(configOrPath, options) {
   const cm = new ConfigManager();
   if (typeof configOrPath === "object" && configOrPath !== null) {
@@ -91863,7 +91994,9 @@ async function runChecks(opts = {}) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  SshSandbox,
   StateMachineExecutionEngine,
+  connectRemoteTools,
   loadConfig,
   resolveChecks,
   runChecks
