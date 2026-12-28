@@ -532,7 +532,7 @@ function validateSshSandbox(config) {
     throw new Error("SSH transport requires transport.type: ssh and engine: bubblewrap");
   }
   for (const key of Object.keys(config)) {
-    if (!["engine", "transport", "network", "workdir", "read_only"].includes(key)) {
+    if (!["engine", "transport", "network", "workdir", "read_only", "resources"].includes(key)) {
       throw new Error(`SSH sandbox does not support '${key}'`);
     }
   }
@@ -558,6 +558,11 @@ function validateSshSandbox(config) {
     if (config[key] !== void 0 && typeof config[key] !== "boolean") {
       throw new Error(`SSH sandbox ${key} must be a boolean`);
     }
+  }
+  if (config.resources !== void 0) {
+    const r = config.resources;
+    if (!r || Object.keys(r).some((k) => k !== "cpu" && k !== "memory") || typeof r.cpu !== "number" || !Number.isFinite(r.cpu) || r.cpu < 0.01 || r.cpu > 1024 || typeof r.memory !== "string" || !/^[1-9][0-9]{0,6}[mg]$/i.test(r.memory))
+      throw Error("SSH resources require cpu and memory (e.g. 2 and 2g)");
   }
   if (!validHost(t.host))
     throw new Error("SSH transport.host requires a fixed DNS name or IP address");
@@ -7118,4 +7123,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-RGQIT7NE.mjs.map
+//# sourceMappingURL=chunk-4S5HPP6E.mjs.map

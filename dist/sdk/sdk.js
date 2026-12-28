@@ -3500,7 +3500,7 @@ function validateSshSandbox(config) {
     throw new Error("SSH transport requires transport.type: ssh and engine: bubblewrap");
   }
   for (const key of Object.keys(config)) {
-    if (!["engine", "transport", "network", "workdir", "read_only"].includes(key)) {
+    if (!["engine", "transport", "network", "workdir", "read_only", "resources"].includes(key)) {
       throw new Error(`SSH sandbox does not support '${key}'`);
     }
   }
@@ -3526,6 +3526,11 @@ function validateSshSandbox(config) {
     if (config[key] !== void 0 && typeof config[key] !== "boolean") {
       throw new Error(`SSH sandbox ${key} must be a boolean`);
     }
+  }
+  if (config.resources !== void 0) {
+    const r = config.resources;
+    if (!r || Object.keys(r).some((k) => k !== "cpu" && k !== "memory") || typeof r.cpu !== "number" || !Number.isFinite(r.cpu) || r.cpu < 0.01 || r.cpu > 1024 || typeof r.memory !== "string" || !/^[1-9][0-9]{0,6}[mg]$/i.test(r.memory))
+      throw Error("SSH resources require cpu and memory (e.g. 2 and 2g)");
   }
   if (!validHost(t.host))
     throw new Error("SSH transport.host requires a fixed DNS name or IP address");
@@ -20112,6 +20117,8 @@ test "$(id -u)" != 0`;
       pending = /* @__PURE__ */ new Set();
       async connect(script, timeout, maxBuffer, signal, archive) {
         const t = this.target;
+        const r = this.config.resources;
+        const scope = r && !this.stopped ? `/usr/bin/systemd-run --user --scope --quiet --description=Visor -p CPUQuota=${Math.floor(r.cpu * 100)}% -p MemoryMax=${r.memory.toUpperCase()} -p TasksMax=512 -- ` : "";
         const body = preamble + "\n" + script + "\n";
         const args = [
           "-T",
@@ -20151,7 +20158,7 @@ test "$(id -u)" != 0`;
           t.user,
           "--",
           t.host,
-          archive ? "exec /bin/bash --noprofile --norc -c " + literal(body) : "exec /bin/bash --noprofile --norc -s"
+          "exec " + scope + "/bin/bash --noprofile --norc " + (archive ? "-c " + literal(body) : "-s")
         ];
         signal?.throwIfAborted();
         let upload;
@@ -20353,7 +20360,7 @@ async function json2(body, limit) {
   }
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-async function serveSandboxes(path34, sandboxes) {
+async function serveSandboxes(path34, sandboxes, options = {}) {
   const targets = /* @__PURE__ */ new Map();
   for (const [name, config] of Object.entries(sandboxes)) {
     validateSshSandbox(config);
@@ -20366,15 +20373,74 @@ async function serveSandboxes(path34, sandboxes) {
     targets.set(name, { ...config, network: false, transport: { ...config.transport } });
   }
   if (!targets.size) throw Error("Sandbox socket needs an absolute path and SSH targets");
-  let active;
+  if (!options || typeof options !== "object" || Array.isArray(options) || Object.keys(options).some(
+    (key) => !["max_concurrent", "target_limits", "max_queue", "queue_timeout_ms"].includes(key)
+  ))
+    throw Error("Invalid sandbox server options");
+  const {
+    max_concurrent: capacity = 1,
+    max_queue: maxQueue = 0,
+    queue_timeout_ms: waitMs = 12e4,
+    target_limits: limits = {}
+  } = options;
+  const valid = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+  if (!valid(capacity, 1, 128) || !valid(maxQueue, 0, 1024) || !valid(waitMs, 1, 3e5) || !limits || typeof limits !== "object" || Array.isArray(limits))
+    throw Error("Invalid sandbox server limits");
+  const perTarget = new Map(Object.entries(limits));
+  for (const [name, limit] of perTarget)
+    if (!targets.has(name) || !valid(limit, 1, capacity))
+      throw Error("Invalid sandbox target limit");
+  for (const { transport } of targets.values())
+    if (capacity > 1 && transport?.type === "ssh" && transport.exclusive)
+      throw Error("Concurrent sandbox server requires non-exclusive SSH targets");
+  const active = /* @__PURE__ */ new Map();
+  const waiting = /* @__PURE__ */ new Map();
   let accepting = false;
+  function available(name) {
+    if (active.size >= capacity) return false;
+    let free = perTarget.get(name) ?? capacity;
+    for (const job of active.values()) if (job.target === name) free--;
+    return free > 0;
+  }
+  function dequeue(socket) {
+    clearTimeout(waiting.get(socket)?.timer);
+    waiting.delete(socket);
+  }
+  function start(socket, name, res) {
+    if (socket.destroyed || res.destroyed) return;
+    const job = {
+      socket,
+      target: name,
+      sandbox: new SshSandbox(name, targets.get(name)),
+      abort: new AbortController(),
+      imported: /* @__PURE__ */ new Set(),
+      started: false
+    };
+    active.set(socket, job);
+    const life = setTimeout(() => socket.destroy(), 2 * 60 * 6e4).unref();
+    socket.once("close", () => {
+      clearTimeout(life);
+      release(job).catch(() => {
+      });
+    });
+    res.end("{}");
+  }
+  function drain() {
+    for (const [socket, entry] of waiting) {
+      if (!accepting || active.size >= capacity) break;
+      if (!available(entry.name)) continue;
+      dequeue(socket);
+      start(socket, entry.name, entry.res);
+    }
+  }
   function release(job) {
     job.abort.abort();
     return job.cleanup ??= (async () => {
       await job.pending?.catch(() => {
       });
       await job.sandbox.stop();
-      active = void 0;
+      active.delete(job.socket);
+      drain();
     })();
   }
   async function execute(job, req) {
@@ -20409,28 +20475,21 @@ async function serveSandboxes(path34, sandboxes) {
     try {
       if (!accepting || req.method !== "POST") return reject(400);
       if (req.url?.startsWith("/open/")) {
-        if (active) return reject(409);
+        if (active.has(socket) || waiting.has(socket)) return reject(409);
         const name = req.url.slice("/open/".length);
-        const config = targets.get(name);
-        if (!config) return reject(403);
-        const job2 = {
-          socket,
-          sandbox: new SshSandbox(name, config),
-          abort: new AbortController(),
-          imported: /* @__PURE__ */ new Set(),
-          started: false
-        };
-        active = job2;
-        const life = setTimeout(() => socket.destroy(), 2 * 60 * 6e4).unref();
-        socket.once("close", () => {
-          clearTimeout(life);
-          release(job2).catch(() => {
-          });
-        });
-        return res.end("{}");
+        if (!targets.has(name)) return reject(403);
+        if (available(name)) return start(socket, name, res);
+        if (waiting.size >= maxQueue) return reject(409);
+        const timer = setTimeout(() => {
+          dequeue(socket);
+          reject(408);
+        }, waitMs).unref();
+        waiting.set(socket, { name, res, timer });
+        socket.once("close", () => dequeue(socket));
+        return;
       }
-      const job = active;
-      if (!job || job.socket !== socket || job.cleanup || job.pending) return reject(409);
+      const job = active.get(socket);
+      if (!job || job.cleanup || job.pending) return reject(409);
       if (req.url === "/stop") {
         await release(job);
         res.setHeader("Connection", "close");
@@ -20459,7 +20518,9 @@ async function serveSandboxes(path34, sandboxes) {
       accepting = false;
       server.close();
       server.closeAllConnections();
-      if (active) await release(active);
+      for (const socket of waiting.keys()) dequeue(socket);
+      const results = await Promise.allSettled([...active.values()].map(release));
+      if (results.some((r) => r.status === "rejected")) throw Error("Sandbox cleanup failed");
     }
   };
 }
@@ -20496,12 +20557,14 @@ var init_socket_sandbox = __esm({
       pending = Promise.resolve();
       opened = false;
       stopping;
+      opening = new AbortController();
       async send(path34, data, signal) {
         const req = (0, import_node_http.request)({ method: "POST", socketPath: this.path, agent: this.agent, path: path34, signal });
         const response = (0, import_node_events2.once)(req, "response").then(async ([message]) => {
           const res = message;
           if (res.statusCode !== 200) {
             res.resume();
+            if (res.statusCode === 408) throw Error("Sandbox queue timed out");
             throw Error(res.statusCode === 409 ? "Sandbox busy" : "Sandbox request failed");
           }
           return json2(res, 12 * maxOutput + 1024);
@@ -20510,11 +20573,13 @@ var init_socket_sandbox = __esm({
         else return (await Promise.all([response, (0, import_promises7.pipeline)(data, boundedArchive(), req)]))[0];
         return response;
       }
-      enqueue(fn) {
+      enqueue(fn, signal) {
         if (this.stopping) return Promise.reject(Error("Sandbox has stopped"));
         const next = this.pending.then(async () => {
           if (!this.opened) {
-            await this.send("/open/" + this.target, "", AbortSignal.timeout(15e3));
+            const signals = [this.opening.signal, AbortSignal.timeout(315e3)];
+            if (signal) signals.push(signal);
+            await this.send("/open/" + this.target, "", AbortSignal.any(signals));
             this.opened = true;
           }
           return fn();
@@ -20557,10 +20622,13 @@ var init_socket_sandbox = __esm({
           if (typeof result.stdout !== "string" || typeof result.stderr !== "string" || !Number.isInteger(result.exitCode))
             throw Error("Invalid sandbox result");
           return result;
-        });
+        }, signal);
       }
       stop() {
-        return this.stopping ??= this.pending.then(async () => {
+        if (!this.opened) this.opening.abort();
+        return this.stopping ??= this.pending.catch((err) => {
+          if (this.opened) throw err;
+        }).then(async () => {
           if (this.opened) await this.send("/stop", "", AbortSignal.timeout(45e3));
         }).finally(() => this.agent.destroy());
       }
