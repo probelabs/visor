@@ -27,28 +27,32 @@ const config: VisorConfig = {
 describe('SSH sandbox configuration', () => {
   const manager = new ConfigManager();
 
-  it('validates both the empty and pre-staged workspace modes in strict config validation', () => {
-    manager.validateConfig(config, true);
-    manager.validateConfig(
-      {
-        ...config,
-        sandboxes: {
-          remote: {
-            ...remote,
-            network: false,
-            read_only: true,
-            transport: {
-              ...transport,
-              port: 2222,
-              source: '/srv/approved',
-              workspace_root: '/srv/jobs',
+  it.each([undefined, 'copy', 'readonly'] as const)(
+    'validates SSH source mode %p in strict config validation',
+    source_mode => {
+      manager.validateConfig(config, true);
+      manager.validateConfig(
+        {
+          ...config,
+          sandboxes: {
+            remote: {
+              ...remote,
+              network: false,
+              read_only: true,
+              transport: {
+                ...transport,
+                port: 2222,
+                source: '/srv/approved',
+                source_mode,
+                workspace_root: '/srv/jobs',
+              },
             },
           },
         },
-      },
-      true
-    );
-  });
+        true
+      );
+    }
+  );
 
   it.each([
     { type: 'other' },
@@ -68,9 +72,23 @@ describe('SSH sandbox configuration', () => {
     { source: '/{{ inputs.branch }}' },
     { source: '/' },
     { source: '/tmp' },
+    { source_mode: 'readonly' },
+    { source_mode: 'write', source: '/srv/approved' },
+    { source_mode: ['readonly'], source: '/srv/approved' },
+    { source_mode: 'readonly', source: '/tmp/shared' },
+    { source_mode: 'readonly', source: '/srv/jobs/shared', workspace_root: '/srv/jobs' },
+    { source_mode: 'readonly', source: '/srv', workspace_root: '/srv/jobs' },
+    { source_mode: 'readonly', source: '/srv/jobs', workspace_root: '/srv/jobs' },
     { source: '/var/../seed' },
     { source: '/srv/checkout', workspace_root: '/srv/checkout/jobs' },
     { workspace_root: 'relative' },
+    { resource_slice: '' },
+    { resource_slice: 4 },
+    { resource_slice: 'jobs' },
+    { resource_slice: '../jobs.slice' },
+    { resource_slice: 'parent-child.slice' },
+    { resource_slice: 'jobs.slice; echo x' },
+    { resource_slice: 'jobs.slice\n' },
     { unsupported: true },
   ])('rejects invalid or dynamic connection details %p', patch => {
     expect(() =>

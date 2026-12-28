@@ -33,10 +33,12 @@ const archive = execFileSync('tar', ['-cf', '-', '-C', root, 'example.txt'], {
 });
 const sessions: Array<{ args: string[]; input: Buffer[] }> = [];
 let rejectImport = false;
+let sampleOutput = '';
 
 beforeEach(() => {
   sessions.length = 0;
   rejectImport = false;
+  sampleOutput = '';
   // Use an in-memory SSH peer. No executable is launched and no pin is opened.
   (execFile as unknown as jest.Mock).mockImplementation((file, args, options, done) => {
     expect(file).toBe('/usr/bin/ssh');
@@ -51,7 +53,7 @@ beforeEach(() => {
     });
     stdin.on('error', () => {});
     stdin.once('close', () =>
-      done(rejectImport && args.at(-1).includes('bwrap') ? { code: 2 } : null, '', '')
+      done(rejectImport && args.at(-1).includes('bwrap') ? { code: 2 } : null, sampleOutput, '')
     );
     return { stdin };
   });
@@ -96,6 +98,39 @@ test('streams bytes unchanged using pinned SSH and a fresh offline namespace', a
   expect(Buffer.concat(exec.input).toString()).toContain('--bind "$PWD/workspace" /workspace');
   expect(Buffer.concat(end.input).toString()).toContain('rm -rf --one-file-system');
 });
+
+test('read-only source is rechecked and mounted only for commands, never copied or used for archive import', async () => {
+  const s = sandbox({
+    transport: { ...transport, source: '/srv/shared', source_mode: 'readonly' },
+  });
+  await s.importArchive(Readable.from([archive]), 'project');
+  await s.exec({ command: 'ls /seed', env: {}, timeoutMs: 1000, maxBuffer: 1000 });
+  await s.stop();
+  const [setup, upload, exec, cleanup] = sessions;
+  const init = Buffer.concat(setup.input).toString();
+  const run = Buffer.concat(exec.input).toString();
+  for (const script of [init, run]) {
+    execFileSync('/bin/bash', ['-n'], { input: script });
+    expect(script).toContain('test -d /srv/shared');
+    expect(script).toContain('test "$(realpath -e /srv/shared)" = /srv/shared');
+    expect(script).not.toContain('cp -a');
+  }
+  expect(run).toContain('--ro-bind /srv/shared /seed');
+  expect(run).toContain('--bind "$PWD/workspace" /workspace');
+  expect(upload.args.join(' ')).not.toMatch(/\/seed|\/srv\/shared/);
+  expect(Buffer.concat(cleanup.input).toString()).not.toMatch(/\/seed|\/srv\/shared/);
+});
+
+test.each([undefined, 'copy'])(
+  'source mode %p preserves workspace copy behavior',
+  async source_mode => {
+    const s = sandbox({ transport: { ...transport, source: '/srv/shared', source_mode } });
+    await s.exec({ command: 'pwd', env: {}, timeoutMs: 1000, maxBuffer: 1000 });
+    await s.stop();
+    expect(Buffer.concat(sessions[0].input).toString()).toContain('-- /srv/shared/. workspace/');
+    expect(Buffer.concat(sessions[1].input).toString()).not.toContain('/seed');
+  }
+);
 
 test.each([
   '',
@@ -184,4 +219,55 @@ test('uses transient limits for setup, import and commands while keeping cleanup
     expect(args.at(-1)).toContain('CPUQuota=150% -p MemoryMax=3G -p TasksMax=512');
   }
   expect(sessions[3].args.at(-1)).not.toContain('systemd-run');
+});
+
+const pooled = { ...transport, resource_slice: 'jobs.slice' };
+
+test('shared slice checks for an installed unit on every operation without per-command limits', async () => {
+  const s = sandbox({ transport: pooled });
+  await s.importArchive(Readable.from([archive]), 'source');
+  await s.exec({ command: 'pwd', env: {}, timeoutMs: 1000, maxBuffer: 1000 });
+  await s.stop();
+  expect(sessions).toHaveLength(4);
+  for (const { args } of sessions.slice(0, 3)) {
+    const cmd = args.at(-1)!;
+    expect(cmd).toContain(
+      'test -n "$(/usr/bin/systemctl --user show --value -p FragmentPath jobs.slice)" && exec /usr/bin/systemd-run'
+    );
+    expect(cmd).toContain('--slice=jobs.slice');
+    expect(cmd).not.toMatch(/CPUQuota|MemoryMax|TasksMax/);
+    execFileSync('/bin/bash', ['-n'], { input: cmd });
+  }
+  expect(sessions[3].args.at(-1)).not.toContain('systemd');
+});
+
+test('sample reads aggregate counters over pinned SSH outside the scope without a workspace', async () => {
+  const s = sandbox({ transport: pooled });
+  sampleOutput = '2334\n123456789\n4\n';
+  await expect(s.sampleResources()).resolves.toEqual({
+    cpuUsec: 2334,
+    memoryBytes: 123456789,
+    tasks: 4,
+  });
+  await s.stop();
+  expect(sessions).toHaveLength(1);
+  const [{ args, input }] = sessions;
+  expect(args).toContain('StrictHostKeyChecking=yes');
+  expect(args.at(-1)).not.toContain('systemd-run');
+  const script = Buffer.concat(input).toString();
+  execFileSync('/bin/bash', ['-n'], { input: script });
+  expect(script).toContain('ControlGroup jobs.slice');
+  expect(script).toContain('cpu.stat');
+  expect(script).toContain('memory.current pids.current');
+  expect(script).not.toMatch(/mkdir|workspace|bwrap/);
+});
+
+test('sampling requires a slice and rejects partial or invalid readings', async () => {
+  await expect(sandbox().sampleResources()).rejects.toThrow(/configured slice/);
+  expect(sessions).toHaveLength(0);
+  for (sampleOutput of ['', '12 23', 'missing 45 5', '12 2 -1', '12 34 5 unexpected']) {
+    await expect(sandbox({ transport: pooled }).sampleResources()).rejects.toThrow(
+      /sampling failed/
+    );
+  }
 });

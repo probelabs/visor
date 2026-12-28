@@ -3193,13 +3193,24 @@ export const configSchema = {
           type: 'string',
           description: 'Private parent directory on the remote host for per-run workspaces.',
         },
+        resource_slice: {
+          type: 'string',
+          description:
+            'Operator-provisioned top-level systemd user slice shared across remote workspaces.',
+        },
         exclusive: {
           type: 'boolean',
           description: 'Refuse overlapping commands sharing this private workspace root.',
         },
         source: {
           type: 'string',
-          description: 'Pre-staged remote source directory to copy into each fresh workspace.',
+          description: 'Trusted pre-staged directory on the remote host.',
+        },
+        source_mode: {
+          type: 'string',
+          enum: ['copy', 'readonly'],
+          description:
+            'Copy source into each workspace (default) or mount it read-only at /seed for commands.',
         },
       },
       required: ['type', 'host', 'user', 'identity_file', 'known_hosts_file'],

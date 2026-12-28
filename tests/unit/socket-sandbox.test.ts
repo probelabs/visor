@@ -2,9 +2,12 @@ import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { emitImmediateSpan } from '../../src/sandbox/sandbox-telemetry';
 import { SshSandbox } from '../../src/sandbox/ssh-sandbox';
 import { serveSandboxes, SocketSandbox } from '../../src/sandbox/socket-sandbox';
 import type { SandboxConfig } from '../../src/sandbox/types';
+
+jest.mock('../../src/sandbox/sandbox-telemetry', () => ({ emitImmediateSpan: jest.fn() }));
 
 const config: SandboxConfig = {
   engine: 'bubblewrap',
@@ -169,7 +172,7 @@ describe('Unix sandbox transport', () => {
     { max_concurrent: null },
     { max_concurrent: 1.5 },
     { max_queue: -1 },
-    { queue_timeout_ms: 300001 },
+    { queue_timeout_ms: 900001 },
     { target_limits: { missing: 1 } },
   ])('rejects invalid server limits %j', async options => {
     await expect(
@@ -179,6 +182,114 @@ describe('Unix sandbox transport', () => {
         options as Parameters<typeof serveSandboxes>[2]
       )
     ).rejects.toThrow();
+  });
+
+  describe('pool telemetry', () => {
+    const previous = process.env.VISOR_TELEMETRY_ENABLED;
+    const emit = jest.mocked(emitImmediateSpan);
+    const events = (event: string) =>
+      emit.mock.calls
+        .filter(
+          ([name, attrs]) => name === 'visor.sandbox.pool' && attrs?.['sandbox.event'] === event
+        )
+        .map(([, attrs]) => attrs!);
+    beforeEach(() => {
+      process.env.VISOR_TELEMETRY_ENABLED = 'true';
+      emit.mockClear();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+      if (previous === undefined) delete process.env.VISOR_TELEMETRY_ENABLED;
+      else process.env.VISOR_TELEMETRY_ENABLED = previous;
+    });
+
+    test('accepts a 15-minute queue and distinguishes command exits from lease outcomes', async () => {
+      await pool({ max_concurrent: 1, max_queue: 1, queue_timeout_ms: 900000 });
+      const first = client(),
+        second = client('gateway');
+      await first.waitForSlot();
+      const waiting = second.waitForSlot();
+      await expect(client().waitForSlot()).rejects.toThrow('busy');
+      expect(events('sample')).toContainEqual(
+        expect.objectContaining({
+          'sandbox.active': 1,
+          'sandbox.capacity': 1,
+          'sandbox.queued': 1,
+        })
+      );
+      expect(events('rejected')[0]['sandbox.result']).toBe('full');
+      exec.mockResolvedValueOnce({
+        exitCode: 2,
+        stdout: 'private-output',
+        stderr: 'private-error',
+      });
+      await first.exec({ ...cmd, command: 'private-command' });
+      await first.stop();
+      await waiting;
+      expect(events('admitted')[1]).toMatchObject({
+        'sandbox.target': 'gateway',
+        'sandbox.wait_ms': expect.any(Number),
+      });
+      exec.mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' });
+      await second.exec(cmd);
+      stop.mockRejectedValueOnce(Error('private-workspace'));
+      await expect(second.stop()).rejects.toThrow('Sandbox request failed');
+      expect(events('command').map(e => e['sandbox.result'])).toEqual(['failed', 'ok']);
+      expect(events('finished').map(e => e['sandbox.result'])).toEqual(['ok', 'cleanup_failed']);
+      for (const e of [...events('command'), ...events('finished')]) {
+        expect(e).toEqual({
+          'sandbox.event': expect.any(String),
+          'sandbox.result': expect.any(String),
+          'sandbox.count': 1,
+          'sandbox.target': expect.any(String),
+          'sandbox.duration_ms': expect.any(Number),
+        });
+      }
+      expect(JSON.stringify(emit.mock.calls)).not.toContain('private-');
+    });
+
+    test('records transport failures without including their error messages', async () => {
+      await pool({});
+      exec.mockRejectedValueOnce(Error('private-transport-error'));
+      await expect(client().exec(cmd)).rejects.toThrow('Sandbox request failed');
+      await server.close();
+      expect(events('finished').map(e => e['sandbox.result'])).toEqual(['failed']);
+      expect(JSON.stringify(emit.mock.calls)).not.toContain('private-');
+    });
+
+    test('samples a shared slice once per tick and reports missing samples separately', async () => {
+      await server.close();
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      if (config.transport?.type !== 'ssh') throw Error('Expected SSH fixture');
+      const target = {
+        ...config,
+        transport: { ...config.transport, host: 'private-worker', resource_slice: 'visor.slice' },
+      };
+      const sample = jest
+        .spyOn(SshSandbox.prototype, 'sampleResources')
+        .mockResolvedValueOnce({ cpuUsec: 100, memoryBytes: 1048576, tasks: 3 })
+        .mockResolvedValueOnce({ cpuUsec: 30000100, memoryBytes: 2097152, tasks: 5 })
+        .mockRejectedValueOnce(Error('private-sampling-error'));
+      server = await serveSandboxes(
+        path,
+        { worker: target, gateway: target },
+        { max_concurrent: 2 }
+      );
+      const a = client(),
+        b = client('gateway');
+      await Promise.all([a.waitForSlot(), b.waitForSlot()]);
+      await jest.advanceTimersByTimeAsync(45000);
+      await Promise.all([a.stop(), b.stop()]);
+      await jest.advanceTimersByTimeAsync(15000);
+      expect(sample).toHaveBeenCalledTimes(3);
+      const base = { 'sandbox.event': 'resources', 'sandbox.count': 1, 'sandbox.result': 'ok' };
+      expect(events('resources')).toEqual([
+        { ...base, 'sandbox.memory_mib': 1, 'sandbox.tasks': 3 },
+        { ...base, 'sandbox.memory_mib': 2, 'sandbox.tasks': 5, 'sandbox.cpu_cores': 2 },
+        { ...base, 'sandbox.result': 'sample_failed' },
+      ]);
+      expect(JSON.stringify(emit.mock.calls)).not.toContain('private-');
+    });
   });
 
   test('rejects host-wide exclusive locks with parallel workspaces', async () => {

@@ -102,10 +102,14 @@ export interface SshTransportConfig {
   port?: number;
   /** Private parent directory on the remote host for per-run workspaces. */
   workspace_root?: string;
+  /** Operator-provisioned top-level systemd user slice shared across remote workspaces. */
+  resource_slice?: string;
   /** Refuse overlapping commands sharing this private workspace root. */
   exclusive?: boolean;
-  /** Pre-staged remote source directory to copy into each fresh workspace. */
+  /** Trusted pre-staged directory on the remote host. */
   source?: string;
+  /** Copy source into each workspace (default) or mount it read-only at /seed for commands. */
+  source_mode?: 'copy' | 'readonly';
 }
 
 /**
@@ -194,6 +198,8 @@ export interface SandboxInstance {
   config: SandboxConfig;
   /** Execute a command inside the sandbox */
   exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+  /** Wait for a slot before starting a time-limited or streaming producer. */
+  waitForSlot?(): Promise<void>;
   /** Stream a source archive into a new directory in this sandbox. */
   importArchive?(source: import('node:stream').Readable, directory: string): Promise<void>;
   /** Stop and remove the sandbox container */
