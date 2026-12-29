@@ -377,7 +377,7 @@ export async function trackExecution<T>(
       }
 
       if (await opts.onInputRequired?.()) {
-        await liveUpdateManager?.complete('Waiting for your response in this thread.');
+        await liveUpdateManager?.pause('Waiting for your response in this thread.');
         return { task, result };
       }
       // Extract response text via multi-pass extraction.
