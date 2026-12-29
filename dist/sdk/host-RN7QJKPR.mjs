@@ -27,13 +27,13 @@ var init_host = __esm({
             const { GitHubFrontend } = await import("./github-frontend-JQY546MV.mjs");
             this.frontends.push(new GitHubFrontend());
           } else if (spec.name === "slack") {
-            const { SlackFrontend } = await import("./slack-frontend-D3W54XZL.mjs");
+            const { SlackFrontend } = await import("./slack-frontend-53PAZWN2.mjs");
             this.frontends.push(new SlackFrontend(spec.config));
           } else if (spec.name === "tui") {
             const { TuiFrontend } = await import("./tui-frontend-T56PZB67.mjs");
             this.frontends.push(new TuiFrontend(spec.config));
           } else if (spec.name === "telegram") {
-            const { TelegramFrontend } = await import("./telegram-frontend-J5MMFVDO.mjs");
+            const { TelegramFrontend } = await import("./telegram-frontend-YPCB4XVD.mjs");
             this.frontends.push(new TelegramFrontend(spec.config));
           } else if (spec.name === "email") {
             const { EmailFrontend } = await import("./email-frontend-F4UY6LZ7.mjs");
@@ -42,7 +42,7 @@ var init_host = __esm({
             const { WhatsAppFrontend } = await import("./whatsapp-frontend-VVXI7UUB.mjs");
             this.frontends.push(new WhatsAppFrontend(spec.config));
           } else if (spec.name === "teams") {
-            const { TeamsFrontend } = await import("./teams-frontend-XRKXQLHM.mjs");
+            const { TeamsFrontend } = await import("./teams-frontend-CEYOIMJV.mjs");
             this.frontends.push(new TeamsFrontend(spec.config));
           } else if (spec.name === "a2a") {
             const { A2AFrontend } = await import("./a2a-frontend-KW2RCXYI.mjs");
@@ -84,4 +84,4 @@ export {
   FrontendsHost,
   isActiveFrontend
 };
-//# sourceMappingURL=host-DSN6CQFI.mjs.map
+//# sourceMappingURL=host-RN7QJKPR.mjs.map

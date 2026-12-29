@@ -436,6 +436,20 @@ Good update example:
           this.firstTickTimer.unref();
         }
       }
+      async pause(text) {
+        if (this.completed) return;
+        this.completed = true;
+        this.stop();
+        await this.waitForInflightSinkPublishes();
+        try {
+          if (this.lastPostedMessage) {
+            this.recordSinkRef(await this.ctx.sink.update(this.decorateText(text)));
+          }
+          this.ctx.appendHistory?.(text, "input_required");
+        } catch {
+          logger.warn("[TaskLiveUpdates] Could not update the waiting status");
+        }
+      }
       async complete(finalText) {
         if (this.completed) return;
         this.completed = true;
@@ -766,4 +780,4 @@ export {
   TaskLiveUpdateManager,
   init_task_live_updates
 };
-//# sourceMappingURL=chunk-VOKMQNSD.mjs.map
+//# sourceMappingURL=chunk-SVUGCDGV.mjs.map

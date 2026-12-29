@@ -42840,6 +42840,20 @@ Good update example:
           this.firstTickTimer.unref();
         }
       }
+      async pause(text2) {
+        if (this.completed) return;
+        this.completed = true;
+        this.stop();
+        await this.waitForInflightSinkPublishes();
+        try {
+          if (this.lastPostedMessage) {
+            this.recordSinkRef(await this.ctx.sink.update(this.decorateText(text2)));
+          }
+          this.ctx.appendHistory?.(text2, "input_required");
+        } catch {
+          logger.warn("[TaskLiveUpdates] Could not update the waiting status");
+        }
+      }
       async complete(finalText) {
         if (this.completed) return;
         this.completed = true;
@@ -43675,7 +43689,7 @@ async function trackExecution(opts, executor) {
         return { task, result };
       }
       if (await opts.onInputRequired?.()) {
-        await liveUpdateManager?.complete("Waiting for your response in this thread.");
+        await liveUpdateManager?.pause("Waiting for your response in this thread.");
         return { task, result };
       }
       let responseText = "Execution completed";

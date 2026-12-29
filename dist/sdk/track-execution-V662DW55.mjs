@@ -2,7 +2,7 @@ import {
   TaskLiveUpdateManager,
   init_task_live_updates,
   resolveTaskLiveUpdatesConfig
-} from "./chunk-VOKMQNSD.mjs";
+} from "./chunk-SVUGCDGV.mjs";
 import "./chunk-BVEATT5V.mjs";
 import {
   init_task_trace_resolution,
@@ -255,7 +255,7 @@ async function trackExecution(opts, executor) {
         return { task, result };
       }
       if (await opts.onInputRequired?.()) {
-        await liveUpdateManager?.complete("Waiting for your response in this thread.");
+        await liveUpdateManager?.pause("Waiting for your response in this thread.");
         return { task, result };
       }
       let responseText = "Execution completed";
@@ -344,4 +344,4 @@ init_track_execution();
 export {
   trackExecution
 };
-//# sourceMappingURL=track-execution-6EUY4JSK.mjs.map
+//# sourceMappingURL=track-execution-V662DW55.mjs.map

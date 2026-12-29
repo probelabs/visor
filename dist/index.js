@@ -324932,6 +324932,24 @@ class TaskLiveUpdateManager {
             this.firstTickTimer.unref();
         }
     }
+    async pause(text) {
+        if (this.completed)
+            return;
+        this.completed = true;
+        this.stop();
+        await this.waitForInflightSinkPublishes();
+        try {
+            // The interaction card has already been delivered. Only edit an existing
+            // progress message, so short tasks do not post a second waiting notice.
+            if (this.lastPostedMessage) {
+                this.recordSinkRef(await this.ctx.sink.update(this.decorateText(text)));
+            }
+            this.ctx.appendHistory?.(text, 'input_required');
+        }
+        catch {
+            logger_1.logger.warn('[TaskLiveUpdates] Could not update the waiting status');
+        }
+    }
     async complete(finalText) {
         if (this.completed)
             return;
@@ -331528,7 +331546,7 @@ async function trackExecution(opts, executor) {
                 return { task, result };
             }
             if (await opts.onInputRequired?.()) {
-                await liveUpdateManager?.complete('Waiting for your response in this thread.');
+                await liveUpdateManager?.pause('Waiting for your response in this thread.');
                 return { task, result };
             }
             // Extract response text via multi-pass extraction.

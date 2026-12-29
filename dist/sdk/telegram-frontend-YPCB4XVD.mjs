@@ -1,7 +1,7 @@
 import {
   init_task_live_updates,
   isFrontendLiveUpdatesEnabled
-} from "./chunk-VOKMQNSD.mjs";
+} from "./chunk-SVUGCDGV.mjs";
 import "./chunk-BVEATT5V.mjs";
 import {
   formatUserFacingExecutionMessage,
@@ -596,4 +596,4 @@ init_telegram_frontend();
 export {
   TelegramFrontend
 };
-//# sourceMappingURL=telegram-frontend-J5MMFVDO.mjs.map
+//# sourceMappingURL=telegram-frontend-YPCB4XVD.mjs.map
