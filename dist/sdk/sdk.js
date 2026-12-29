@@ -3256,7 +3256,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.217",
+      version: "0.1.218",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
