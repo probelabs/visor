@@ -14,7 +14,7 @@ import {
   renderMermaidToPng,
   replaceFileSections,
   replaceMermaidBlocks
-} from "./chunk-IJZJTTXT.mjs";
+} from "./chunk-RM5TJZFI.mjs";
 import {
   executionFailureMessage,
   formatUserFacingExecutionMessage,
@@ -34,6 +34,14 @@ import {
   __esm
 } from "./chunk-J7LXIPZS.mjs";
 
+// src/slack/decision-notes.ts
+import { Lexer } from "marked";
+var init_decision_notes = __esm({
+  "src/slack/decision-notes.ts"() {
+    "use strict";
+  }
+});
+
 // src/slack/interaction-blocks.ts
 function readable(value) {
   return value.split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm).map(
@@ -43,6 +51,7 @@ function readable(value) {
 var init_interaction_blocks = __esm({
   "src/slack/interaction-blocks.ts"() {
     "use strict";
+    init_decision_notes();
     init_questions();
   }
 });
@@ -1266,4 +1275,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-V2KXAXX2.mjs.map
+//# sourceMappingURL=slack-frontend-UK4WTT7G.mjs.map
