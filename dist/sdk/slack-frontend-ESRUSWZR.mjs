@@ -9,11 +9,12 @@ import {
   extractFileSections,
   formatSlackText,
   init_markdown,
+  init_questions,
   init_run,
   renderMermaidToPng,
   replaceFileSections,
   replaceMermaidBlocks
-} from "./chunk-DVO3UVFS.mjs";
+} from "./chunk-22BZIEVT.mjs";
 import {
   executionFailureMessage,
   formatUserFacingExecutionMessage,
@@ -32,6 +33,100 @@ import {
 import {
   __esm
 } from "./chunk-J7LXIPZS.mjs";
+
+// src/slack/interaction-blocks.ts
+function readable(value) {
+  return value.split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm).map(
+    (part, i) => i % 2 ? part : part.replace(/^#{1,6}\s+(.+)$/gm, "$1").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^[*-] (.+)$/gm, "\u2022 $1").replace(/^---$/gm, "")
+  ).join("").trim();
+}
+var init_interaction_blocks = __esm({
+  "src/slack/interaction-blocks.ts"() {
+    "use strict";
+    init_questions();
+  }
+});
+
+// src/slack/result-card.ts
+function field(data, name) {
+  if (!data || typeof data !== "object" || !Object.hasOwn(data, name)) return;
+  return data[name];
+}
+function resultCard(cfg, result) {
+  const out = result?.output;
+  if (result?.issues?.length || field(out, "success") === false || !cfg.view_from?.startsWith("output."))
+    return fallback();
+  const view = cfg.view_from.split(".").slice(1).reduce(field, out);
+  if (typeof view !== "string" || !Object.hasOwn(labels, view) || !cfg.allowed_views?.some((v) => v === view))
+    return fallback();
+  const heading = labels[view];
+  const summary = field(out, "summary") ?? field(out, "text");
+  const details = field(out, view === "findings" ? "findings" : "evidence");
+  if (typeof summary !== "string" || summary.length > 2300 || !readable(summary)) return fallback();
+  const lines = [readable(summary)];
+  if (view === "progress") {
+    const count = field(out, "completed"), total = field(out, "total");
+    if (count !== void 0 || total !== void 0) {
+      if (typeof count !== "number" || typeof total !== "number" || !Number.isSafeInteger(count) || !Number.isSafeInteger(total) || count < 0 || count > total || total < 1)
+        return fallback();
+      lines.push(count + " of " + total + " complete");
+    }
+  } else if (details !== void 0) {
+    if (!Array.isArray(details) || details.length > 8 || details.some((d) => typeof d !== "string" || d.length > 300 || !d.trim()))
+      return fallback();
+    for (const item of details) lines.push("\u2022 " + readable(item));
+  }
+  const text = literal([heading, ...lines].join("\n"));
+  return {
+    text: text.length <= 3900 ? text : "",
+    blocks: [
+      { type: "header", text: plain(heading) },
+      ...lines.map((line) => ({ type: "section", text: plain(line) }))
+    ]
+  };
+}
+var labels, plain, literal, fallback, ResultCards;
+var init_result_card = __esm({
+  "src/slack/result-card.ts"() {
+    "use strict";
+    init_interaction_blocks();
+    labels = {
+      progress: "In progress",
+      result: "Result",
+      findings: "Findings",
+      evidence: "Evidence"
+    };
+    plain = (text) => ({ type: "plain_text", text, emoji: false });
+    literal = (text) => text.replace(/[<>&@]/g, " ");
+    fallback = () => ({
+      text: "No verified summary is available for this step.",
+      blocks: []
+    });
+    ResultCards = class {
+      last;
+      tail = Promise.resolve();
+      publish(client, channel, thread, cfg, result) {
+        const card = resultCard(cfg, result);
+        const task = this.tail.then(async () => {
+          const body = JSON.stringify(card);
+          if (cfg.update === "current" && this.last?.channel === channel && this.last.thread === thread) {
+            if (this.last.body === body) return;
+            const response = await client.chat.update({ channel, ts: this.last.ts, ...card });
+            if (!response.ok) throw Error("Could not update workflow card");
+            this.last.body = body;
+          } else {
+            const response = await client.chat.postMessage({ channel, thread_ts: thread, ...card });
+            if (!response.ok || !response.ts) throw Error("Could not deliver workflow card");
+            if (cfg.update === "current") this.last = { channel, thread, ts: response.ts, body };
+          }
+        });
+        this.tail = task.catch(() => {
+        });
+        return task;
+      }
+    };
+  }
+});
 
 // src/slack/client.ts
 var SlackClient;
@@ -423,6 +518,7 @@ var init_client = __esm({
 var SlackFrontend;
 var init_slack_frontend = __esm({
   "src/frontends/slack-frontend.ts"() {
+    init_result_card();
     init_run();
     init_client();
     init_markdown();
@@ -480,6 +576,7 @@ var init_slack_frontend = __esm({
           }
         } catch {
         }
+        const cards = new ResultCards();
         this.subs.push(
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
@@ -490,8 +587,8 @@ var init_slack_frontend = __esm({
             const mapping = ctx.config?.checks?.[ev.checkId]?.interaction;
             if (mapping?.enabled && mapping.reactions && ctx.config?.slack?.reactions?.enabled !== false) {
               this.mappedOutcome = true;
-              const { field, map } = mapping.reactions;
-              const outcome = ev.result?.output?.[field];
+              const { field: field2, map } = mapping.reactions;
+              const outcome = ev.result?.output?.[field2];
               const origin = this.getInboundSlackPayload(ctx)?.event;
               if (typeof outcome === "string" && Object.hasOwn(map, outcome) && /^[a-z0-9_+-]{1,64}$/.test(map[outcome]) && !ev.result?.issues?.length && ev.result?.output?.success !== false && origin?.channel && origin.ts) {
                 const request = this.getSlack(ctx)?.reactions?.add?.({
@@ -511,6 +608,21 @@ var init_slack_frontend = __esm({
             if (ctx.config?.checks?.[ev.checkId]?.type === "workflow") {
               if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
               else this.incompleteWorkflows.delete(ev.checkId);
+            }
+            if (mapping?.enabled && mapping.view_from) {
+              const origin = this.getInboundSlackPayload(ctx)?.event;
+              const client = this.getSlack(ctx);
+              if (client && origin?.channel && origin.ts) {
+                const pending = cards.publish(client, origin.channel, origin.thread_ts || origin.ts, mapping, ev.result).catch(() => {
+                  ctx.logger.warn("[slack-frontend] Could not deliver workflow summary");
+                });
+                this.pendingReplies.add(pending);
+                await pending;
+                this.pendingReplies.delete(pending);
+                await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {
+                });
+                return;
+              }
             }
             const reply = this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
@@ -1151,4 +1263,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-53PAZWN2.mjs.map
+//# sourceMappingURL=slack-frontend-ESRUSWZR.mjs.map

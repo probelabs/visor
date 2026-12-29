@@ -15,14 +15,14 @@ import {
   workflowFailureMessage
 } from "./chunk-YPGFIXSA.mjs";
 import {
-  getInstanceId,
-  init_instance_id,
-  require_package
-} from "./chunk-X7BFL6Q5.mjs";
-import {
   init_logger,
   logger
 } from "./chunk-6E625R3C.mjs";
+import {
+  getInstanceId,
+  init_instance_id,
+  require_package
+} from "./chunk-7DSA54BM.mjs";
 import {
   init_lazy_otel,
   trace
@@ -258,6 +258,11 @@ async function trackExecution(opts, executor) {
         await liveUpdateManager?.pause("Waiting for your response in this thread.");
         return { task, result };
       }
+      if (result?.needs_input?.form && summary) {
+        taskStore.updateTaskState(task.id, "input_required");
+        await liveUpdateManager?.pause("Workflow paused for input.");
+        return { task, result };
+      }
       let responseText = "Execution completed";
       try {
         const history = result?.reviewSummary?.history;
@@ -344,4 +349,4 @@ init_track_execution();
 export {
   trackExecution
 };
-//# sourceMappingURL=track-execution-V662DW55.mjs.map
+//# sourceMappingURL=track-execution-WFHELGE3.mjs.map

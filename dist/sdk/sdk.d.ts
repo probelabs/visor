@@ -983,13 +983,29 @@ interface InteractionQuestion {
     required?: boolean;
     options?: string[];
     allow_custom?: boolean;
+    /** IDs of earlier answers which invalidate this answer when changed. */
+    depends_on?: string[];
+    /** Only configured text fields can offer an authored suggestion. */
+    suggestion?: string;
 }
 interface InteractionConfig {
     enabled: boolean;
+    /** Read a named layout from the completed step output, e.g. output.view. */
+    view_from?: string;
+    allowed_views?: ('progress' | 'result' | 'findings' | 'evidence')[];
+    update?: 'current' | 'new';
+    on?: 'completed';
+    fallback?: 'text';
     /** Idle time allowed for the checkpoint, in seconds. */
     timeout?: number;
     presentation?: 'summary' | 'walk';
     questions?: InteractionQuestion[];
+    /** Allow suggestions declared in static questions, never agent-supplied values. */
+    allow_accept_suggestion?: boolean;
+    /** Read evidence from a dependency declared on this check. */
+    details_from?: string;
+    /** Return a structured needs_input result for unattended runs. */
+    unattended?: 'return_needs_input';
     /** Additional instructions for AI-generated questions only. */
     instructions?: string;
     /** Optional mapping from a verified output field to a reaction on the initiating message. */
@@ -1375,6 +1391,13 @@ interface CheckConfig {
     require_sandbox?: boolean;
     /** Import a direct git-checkout dependency into /workspace/<step id> before remote execution. */
     sandbox_checkout?: string;
+    /** Optional named text artifacts on a remote step after checkout. */
+    sandbox_checkpoint?: {
+        source: string;
+        files: string[];
+        ttl?: number;
+        version: string;
+    };
     /** Per-step policy override (enterprise) */
     policy?: StepPolicyOverride;
 }
@@ -3069,6 +3092,12 @@ interface GraphJournalCheckpointV1 {
     };
 }
 
+interface QuestionSet {
+    title: string;
+    questions: InteractionQuestion[];
+    evidence?: string;
+}
+
 interface GitFileChange {
     filename: string;
     status: 'added' | 'removed' | 'modified' | 'renamed';
@@ -3095,6 +3124,11 @@ interface GitRepositoryInfo {
 }
 
 interface AnalysisResult {
+    needs_input?: {
+        step: string;
+        form: QuestionSet;
+        summary?: string;
+    };
     repositoryInfo: GitRepositoryInfo;
     reviewSummary: ReviewSummary;
     executionTime: number;

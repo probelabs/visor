@@ -1215,7 +1215,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1231,7 +1231,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1319,6 +1319,32 @@ export declare const configSchema: {
                     readonly type: "string";
                     readonly description: "Import a direct git-checkout dependency into /workspace/<step id> before remote execution.";
                 };
+                readonly sandbox_checkpoint: {
+                    readonly type: "object";
+                    readonly properties: {
+                        readonly source: {
+                            readonly type: "string";
+                        };
+                        readonly files: {
+                            readonly type: "array";
+                            readonly items: {
+                                readonly type: "string";
+                            };
+                        };
+                        readonly ttl: {
+                            readonly type: "number";
+                        };
+                        readonly version: {
+                            readonly type: "string";
+                        };
+                    };
+                    readonly required: readonly ["source", "files", "version"];
+                    readonly additionalProperties: false;
+                    readonly description: "Optional named text artifacts on a remote step after checkout.";
+                    readonly patternProperties: {
+                        readonly '^x-': {};
+                    };
+                };
                 readonly policy: {
                     readonly $ref: "#/definitions/StepPolicyOverride";
                     readonly description: "Per-step policy override (enterprise)";
@@ -1336,6 +1362,29 @@ export declare const configSchema: {
                 readonly enabled: {
                     readonly type: "boolean";
                 };
+                readonly view_from: {
+                    readonly type: "string";
+                    readonly description: "Read a named layout from the completed step output, e.g. output.view.";
+                };
+                readonly allowed_views: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                        readonly enum: readonly ["progress", "result", "findings", "evidence"];
+                    };
+                };
+                readonly update: {
+                    readonly type: "string";
+                    readonly enum: readonly ["current", "new"];
+                };
+                readonly on: {
+                    readonly type: "string";
+                    readonly const: "completed";
+                };
+                readonly fallback: {
+                    readonly type: "string";
+                    readonly const: "text";
+                };
                 readonly timeout: {
                     readonly type: "number";
                     readonly description: "Idle time allowed for the checkpoint, in seconds.";
@@ -1349,6 +1398,19 @@ export declare const configSchema: {
                     readonly items: {
                         readonly $ref: "#/definitions/InteractionQuestion";
                     };
+                };
+                readonly allow_accept_suggestion: {
+                    readonly type: "boolean";
+                    readonly description: "Allow suggestions declared in static questions, never agent-supplied values.";
+                };
+                readonly details_from: {
+                    readonly type: "string";
+                    readonly description: "Read evidence from a dependency declared on this check.";
+                };
+                readonly unattended: {
+                    readonly type: "string";
+                    readonly const: "return_needs_input";
+                    readonly description: "Return a structured needs_input result for unattended runs.";
                 };
                 readonly instructions: {
                     readonly type: "string";
@@ -1402,6 +1464,17 @@ export declare const configSchema: {
                 };
                 readonly allow_custom: {
                     readonly type: "boolean";
+                };
+                readonly depends_on: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                    };
+                    readonly description: "IDs of earlier answers which invalidate this answer when changed.";
+                };
+                readonly suggestion: {
+                    readonly type: "string";
+                    readonly description: "Only configured text fields can offer an authored suggestion.";
                 };
             };
             readonly required: readonly ["id", "type", "label"];
@@ -2214,7 +2287,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2229,13 +2302,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>': {
+        readonly 'Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

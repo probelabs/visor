@@ -32,6 +32,9 @@ import {
   logger
 } from "./chunk-6E625R3C.mjs";
 import {
+  init_trace_helpers
+} from "./chunk-A5Q3P6BB.mjs";
+import {
   __esm,
   __export,
   __require,
@@ -513,6 +516,22 @@ var init_config_loader = __esm({
   }
 });
 
+// src/interactions/artifacts.ts
+import { createHash, randomUUID } from "crypto";
+function validateArtifacts(cfg) {
+  const ttl = cfg.ttl ?? 86400;
+  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > 86400 || !Array.isArray(cfg.files) || cfg.files.length === 0 || cfg.files.length > 8 || new Set(cfg.files).size !== cfg.files.length || !cfg.files.every(
+    (f) => typeof f === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,48}\.(md|txt|patch|diff)$/.test(f) && !/(secret|credential|license|password|token|private)/i.test(f)
+  ) || typeof cfg.version !== "string" || !cfg.version.trim() || cfg.version.length > 80)
+    throw Error("Invalid sandbox checkpoint policy");
+}
+var init_artifacts = __esm({
+  "src/interactions/artifacts.ts"() {
+    "use strict";
+    init_trace_helpers();
+  }
+});
+
 // src/sandbox/ssh-config.ts
 import { isIP } from "net";
 function fixedPath(key, value) {
@@ -620,6 +639,18 @@ function requiredSandboxName(checkId, check, config) {
   const definitions = config.sandboxes;
   const name = check.sandbox || config.sandbox;
   const selected = name && definitions?.[name];
+  if (check.sandbox_checkpoint !== void 0) {
+    const policy = check.sandbox_checkpoint;
+    validateArtifacts(policy);
+    const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+    const checks = config.checks || config.steps;
+    if (!selected || !selected.transport || selected.network || selected.read_only || !check.require_sandbox || !deps.includes(policy.source) || checks?.[policy.source]?.type !== "git-checkout" || !deps.some(
+      (id) => id && checks?.[id]?.sandbox_checkout === policy.source && checks[id].sandbox === name
+    ))
+      throw Error(
+        "Checkpoint requires the verified source and its offline sandbox preparation as dependencies"
+      );
+  }
   const source = check.sandbox_checkout;
   if (source !== void 0) {
     if (!selected || !selected.transport || selected.network || selected.read_only) {
@@ -670,6 +701,7 @@ function requiredSandboxName(checkId, check, config) {
 var init_required_sandbox = __esm({
   "src/sandbox/required-sandbox.ts"() {
     "use strict";
+    init_artifacts();
     init_ssh_config();
   }
 });
@@ -2202,7 +2234,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2218,7 +2250,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2309,6 +2341,32 @@ var init_config_schema = __esm({
               type: "string",
               description: "Import a direct git-checkout dependency into /workspace/<step id> before remote execution."
             },
+            sandbox_checkpoint: {
+              type: "object",
+              properties: {
+                source: {
+                  type: "string"
+                },
+                files: {
+                  type: "array",
+                  items: {
+                    type: "string"
+                  }
+                },
+                ttl: {
+                  type: "number"
+                },
+                version: {
+                  type: "string"
+                }
+              },
+              required: ["source", "files", "version"],
+              additionalProperties: false,
+              description: "Optional named text artifacts on a remote step after checkout.",
+              patternProperties: {
+                "^x-": {}
+              }
+            },
             policy: {
               $ref: "#/definitions/StepPolicyOverride",
               description: "Per-step policy override (enterprise)"
@@ -2326,6 +2384,29 @@ var init_config_schema = __esm({
             enabled: {
               type: "boolean"
             },
+            view_from: {
+              type: "string",
+              description: "Read a named layout from the completed step output, e.g. output.view."
+            },
+            allowed_views: {
+              type: "array",
+              items: {
+                type: "string",
+                enum: ["progress", "result", "findings", "evidence"]
+              }
+            },
+            update: {
+              type: "string",
+              enum: ["current", "new"]
+            },
+            on: {
+              type: "string",
+              const: "completed"
+            },
+            fallback: {
+              type: "string",
+              const: "text"
+            },
             timeout: {
               type: "number",
               description: "Idle time allowed for the checkpoint, in seconds."
@@ -2339,6 +2420,19 @@ var init_config_schema = __esm({
               items: {
                 $ref: "#/definitions/InteractionQuestion"
               }
+            },
+            allow_accept_suggestion: {
+              type: "boolean",
+              description: "Allow suggestions declared in static questions, never agent-supplied values."
+            },
+            details_from: {
+              type: "string",
+              description: "Read evidence from a dependency declared on this check."
+            },
+            unattended: {
+              type: "string",
+              const: "return_needs_input",
+              description: "Return a structured needs_input result for unattended runs."
             },
             instructions: {
               type: "string",
@@ -2392,6 +2486,17 @@ var init_config_schema = __esm({
             },
             allow_custom: {
               type: "boolean"
+            },
+            depends_on: {
+              type: "array",
+              items: {
+                type: "string"
+              },
+              description: "IDs of earlier answers which invalidate this answer when changed."
+            },
+            suggestion: {
+              type: "string",
+              description: "Only configured text fields can offer an authored suggestion."
             }
           },
           required: ["id", "type", "label"],
@@ -3256,7 +3361,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3271,13 +3376,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>": {
+        "Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>": {
+        "Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>": {
           type: "object",
           additionalProperties: false
         },
@@ -7225,4 +7330,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-DN2AQM3R.mjs.map
+//# sourceMappingURL=chunk-L5OQQM7P.mjs.map

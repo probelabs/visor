@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.215';
+process.env.VISOR_VERSION = '0.1.216';
 process.env.PROBE_VERSION = '0.6.0-rc356';
 process.env.VISOR_COMMIT_SHA = 'unknown';
 process.env.VISOR_COMMIT_SHORT = 'unknown';
@@ -324525,12 +324525,17 @@ class SlackTaskLiveUpdateSink {
         return this.publishQueue;
     }
     async publish(text, mode) {
-        if (this.messageTs) {
+        const formatted = (0, markdown_1.formatSlackText)(text);
+        // Long final messages work via postMessage, but Slack can reject the
+        // same update with msg_too_long. Keep the old status until delivery.
+        if (this.messageTs && (mode === 'progress' || formatted.length <= 3900)) {
             logger_1.logger.debug(`[TaskLiveUpdates][Slack] Updating existing message ts=${this.messageTs} in channel=${this.channel}`);
             const updated = await this.slack.chat.update({
                 channel: this.channel,
                 ts: this.messageTs,
-                text: (0, markdown_1.formatSlackText)(text),
+                text: mode === 'progress' && formatted.length > 3900
+                    ? formatted.slice(0, 3898).replace(/[\uD800-\uDBFF]$/, '') + '…'
+                    : formatted,
             });
             if (updated?.ok) {
                 this.consecutiveUpdateFailures = 0;
@@ -324550,7 +324555,7 @@ class SlackTaskLiveUpdateSink {
         const posted = await this.slack.chat.postMessage({
             channel: this.channel,
             thread_ts: this.threadTs,
-            text: (0, markdown_1.formatSlackText)(text),
+            text: formatted,
         });
         if (posted?.ok && posted.ts) {
             const previousTs = this.messageTs;
@@ -331547,6 +331552,11 @@ async function trackExecution(opts, executor) {
             }
             if (await opts.onInputRequired?.()) {
                 await liveUpdateManager?.pause('Waiting for your response in this thread.');
+                return { task, result };
+            }
+            if (result?.needs_input?.form && summary) {
+                taskStore.updateTaskState(task.id, 'input_required');
+                await liveUpdateManager?.pause('Workflow paused for input.');
                 return { task, result };
             }
             // Extract response text via multi-pass extraction.
@@ -346097,6 +346107,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.SlackFrontend = void 0;
+const result_card_1 = __nccwpck_require__(70152);
 const run_1 = __nccwpck_require__(96862);
 const client_1 = __nccwpck_require__(98403);
 const markdown_1 = __nccwpck_require__(82017);
@@ -346162,6 +346173,7 @@ class SlackFrontend {
             }
         }
         catch { }
+        const cards = new result_card_1.ResultCards();
         // Listen to check lifecycle; we only post on completion/error (no queued placeholders)
         this.subs.push(bus.on('CheckCompleted', async (env) => {
             const ev = (env && env.payload) || env;
@@ -346207,6 +346219,22 @@ class SlackFrontend {
                     this.incompleteWorkflows.add(ev.checkId);
                 else
                     this.incompleteWorkflows.delete(ev.checkId);
+            }
+            if (mapping?.enabled && mapping.view_from) {
+                const origin = this.getInboundSlackPayload(ctx)?.event;
+                const client = this.getSlack(ctx);
+                if (client && origin?.channel && origin.ts) {
+                    const pending = cards
+                        .publish(client, origin.channel, origin.thread_ts || origin.ts, mapping, ev.result)
+                        .catch(() => {
+                        ctx.logger.warn('[slack-frontend] Could not deliver workflow summary');
+                    });
+                    this.pendingReplies.add(pending);
+                    await pending;
+                    this.pendingReplies.delete(pending);
+                    await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => { });
+                    return;
+                }
             }
             // For chat-style AI checks, post direct replies into the Slack thread
             const reply = this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => { });
@@ -348863,7 +348891,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -348879,7 +348907,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -348970,6 +348998,32 @@ exports.configSchema = {
                     type: 'string',
                     description: 'Import a direct git-checkout dependency into /workspace/<step id> before remote execution.',
                 },
+                sandbox_checkpoint: {
+                    type: 'object',
+                    properties: {
+                        source: {
+                            type: 'string',
+                        },
+                        files: {
+                            type: 'array',
+                            items: {
+                                type: 'string',
+                            },
+                        },
+                        ttl: {
+                            type: 'number',
+                        },
+                        version: {
+                            type: 'string',
+                        },
+                    },
+                    required: ['source', 'files', 'version'],
+                    additionalProperties: false,
+                    description: 'Optional named text artifacts on a remote step after checkout.',
+                    patternProperties: {
+                        '^x-': {},
+                    },
+                },
                 policy: {
                     $ref: '#/definitions/StepPolicyOverride',
                     description: 'Per-step policy override (enterprise)',
@@ -348987,6 +349041,29 @@ exports.configSchema = {
                 enabled: {
                     type: 'boolean',
                 },
+                view_from: {
+                    type: 'string',
+                    description: 'Read a named layout from the completed step output, e.g. output.view.',
+                },
+                allowed_views: {
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        enum: ['progress', 'result', 'findings', 'evidence'],
+                    },
+                },
+                update: {
+                    type: 'string',
+                    enum: ['current', 'new'],
+                },
+                on: {
+                    type: 'string',
+                    const: 'completed',
+                },
+                fallback: {
+                    type: 'string',
+                    const: 'text',
+                },
                 timeout: {
                     type: 'number',
                     description: 'Idle time allowed for the checkpoint, in seconds.',
@@ -349000,6 +349077,19 @@ exports.configSchema = {
                     items: {
                         $ref: '#/definitions/InteractionQuestion',
                     },
+                },
+                allow_accept_suggestion: {
+                    type: 'boolean',
+                    description: 'Allow suggestions declared in static questions, never agent-supplied values.',
+                },
+                details_from: {
+                    type: 'string',
+                    description: 'Read evidence from a dependency declared on this check.',
+                },
+                unattended: {
+                    type: 'string',
+                    const: 'return_needs_input',
+                    description: 'Return a structured needs_input result for unattended runs.',
                 },
                 instructions: {
                     type: 'string',
@@ -349053,6 +349143,17 @@ exports.configSchema = {
                 },
                 allow_custom: {
                     type: 'boolean',
+                },
+                depends_on: {
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                    },
+                    description: 'IDs of earlier answers which invalidate this answer when changed.',
+                },
+                suggestion: {
+                    type: 'string',
+                    description: 'Only configured text fields can offer an authored suggestion.',
                 },
             },
             required: ['id', 'type', 'label'],
@@ -349917,7 +350018,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -349932,13 +350033,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>': {
+        'Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>': {
+        'Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -356599,6 +356700,202 @@ if (process.env.VISOR_E2E_FORCE_RUN === 'true' ||
 
 /***/ }),
 
+/***/ 66676:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.DraftStore = void 0;
+exports.validateArtifacts = validateArtifacts;
+const node_crypto_1 = __nccwpck_require__(77598);
+const trace_helpers_1 = __nccwpck_require__(14072);
+const hash = (value) => (0, node_crypto_1.createHash)('sha256').update(value).digest('hex');
+const limit = 32768;
+function validateArtifacts(cfg) {
+    const ttl = cfg.ttl ?? 86400;
+    if (!Number.isSafeInteger(ttl) ||
+        ttl < 1 ||
+        ttl > 86400 ||
+        !Array.isArray(cfg.files) ||
+        cfg.files.length === 0 ||
+        cfg.files.length > 8 ||
+        new Set(cfg.files).size !== cfg.files.length ||
+        !cfg.files.every(f => typeof f === 'string' &&
+            /^[a-zA-Z][a-zA-Z0-9_-]{0,48}\.(md|txt|patch|diff)$/.test(f) &&
+            !/(secret|credential|license|password|token|private)/i.test(f)) ||
+        typeof cfg.version !== 'string' ||
+        !cfg.version.trim() ||
+        cfg.version.length > 80)
+        throw Error('Invalid sandbox checkpoint policy');
+}
+function checked(encoded) {
+    const data = Buffer.from(encoded, 'base64');
+    if (data.length > limit || data.toString('base64') !== encoded)
+        throw Error('Invalid or oversized draft');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    if (/\x00|-----BEGIN [A-Z ]*PRIVATE KEY|\beyJ[\w-]+\.[\w-]+\.[\w-]+|(?:api[_-]?key|password|token|secret)\s*[:=]\s*\S+|\b(?:ghp_|github_pat_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{12,}/i.test(text))
+        throw Error('Refusing to retain sensitive draft');
+}
+async function exec(target, command) {
+    const r = await target.exec({ command, env: {}, timeoutMs: 15000, maxBuffer: 65536 });
+    if (r.exitCode !== 0)
+        throw Error('Unable to transfer selected drafts safely. Reopen the original revision or start a fresh thread.');
+    return r.stdout.trim();
+}
+async function load(target, cfg) {
+    const result = {};
+    for (const f of cfg.files) {
+        const out = await exec(target, `set -eu
+file=./${f}
+test ! -L "$file"
+if test -e "$file"; then
+  test -f "$file"
+  test "$(stat -c %h "$file")" = 1
+  test "$(wc -c < "$file")" -le 32768
+  printf :
+  base64 < "$file"
+fi`);
+        if (!out)
+            continue;
+        if (!out.startsWith(':'))
+            throw Error('Invalid remote draft response');
+        const data = out.slice(1).replace(/\s/g, '');
+        checked(data);
+        result[f] = data;
+    }
+    return result;
+}
+async function restore(target, cfg, files) {
+    for (const [file, encoded] of Object.entries(files)) {
+        if (!cfg.files.includes(file))
+            throw Error('Draft no longer permitted');
+        checked(encoded);
+        // No file contents or workspace paths are evaluated as shell commands.
+        await exec(target, 'set -Ce; umask 077; test ! -L ./' +
+            file +
+            '; test ! -e ./' +
+            file +
+            '; printf %s "' +
+            encoded +
+            '" | base64 -d > ./' +
+            file);
+    }
+}
+class DraftStore {
+    db;
+    constructor(db) {
+        this.db = db;
+        this.db.exec('CREATE TABLE IF NOT EXISTS interaction_drafts (id TEXT PRIMARY KEY, team TEXT NOT NULL, owner TEXT NOT NULL, revision TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, token TEXT NOT NULL, lease INTEGER NOT NULL, data TEXT NOT NULL, digest TEXT NOT NULL)');
+    }
+    sweep() {
+        return this.db
+            .prepare('DELETE FROM interaction_drafts WHERE expires<=? AND lease<=?')
+            .run(Date.now(), Date.now()).changes;
+    }
+    forget(owner) {
+        const key = this.key(owner);
+        return this.db
+            .transaction(() => {
+            if (this.db
+                .prepare('SELECT 1 FROM interaction_drafts WHERE owner=? AND lease>?')
+                .get(key, Date.now()))
+                throw Error('Workspace is busy');
+            return this.db.prepare('DELETE FROM interaction_drafts WHERE owner=?').run(key).changes;
+        })
+            .immediate();
+    }
+    key(o) {
+        const fields = [o.team, o.channel, o.thread, o.user];
+        if (!fields.every(v => typeof v === 'string' && v))
+            throw Error('Missing draft owner');
+        return hash(JSON.stringify(fields));
+    }
+    async use(owner, policy, scope, target, run) {
+        validateArtifacts(policy);
+        if (!scope.repository || !scope.config || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(scope.commit))
+            throw Error('Missing verified checkpoint revision');
+        const user = this.key(owner), team = hash(owner.team);
+        const id = hash(JSON.stringify([user, scope.repository]));
+        const revision = hash(JSON.stringify([scope.commit, scope.config, policy.version, policy.files]));
+        const token = (0, node_crypto_1.randomUUID)();
+        const now = Date.now(), ttl = (policy.ttl ?? 86400) * 1000, lease = 90000;
+        const row = this.db
+            .transaction(() => {
+            this.sweep();
+            const saved = this.db
+                .prepare('SELECT revision,created,data,digest,lease FROM interaction_drafts WHERE id=?')
+                .get(id);
+            if (saved?.lease && saved.lease > now)
+                throw Error('Another edit is active in this workspace. Retry when it finishes.');
+            if (saved && (saved.revision !== revision || hash(saved.data) !== saved.digest))
+                throw Error('Draft revision changed or checkpoint damaged. Use the original revision, forget workspace or start another thread.');
+            if (!saved) {
+                const quota = this.db
+                    .prepare('SELECT count(*) AS total, count(CASE WHEN team=? THEN 1 END) AS member FROM interaction_drafts')
+                    .get(team);
+                if (quota.total >= 256 || quota.member >= 100)
+                    throw Error('Draft quota reached');
+                this.db
+                    .prepare('INSERT INTO interaction_drafts VALUES(?,?,?,?,?,?,?,?,?,?)')
+                    .run(id, team, user, revision, now, now + ttl, token, now + lease, '{}', hash('{}'));
+            }
+            else
+                this.db
+                    .prepare('UPDATE interaction_drafts SET token=?,lease=? WHERE id=?')
+                    .run(token, now + lease, id);
+            return saved;
+        })
+            .immediate();
+        const timer = setInterval(() => {
+            try {
+                this.db
+                    .prepare('UPDATE interaction_drafts SET lease=? WHERE id=? AND token=?')
+                    .run(Date.now() + lease, id, token);
+            }
+            catch {
+                /* commit verifies ownership */
+            }
+        }, 30000);
+        timer.unref();
+        let saved = false;
+        try {
+            if (row)
+                await restore(target, policy, JSON.parse(row.data));
+            const result = await run();
+            if (result.issues?.length || result.output?.success === false)
+                return result;
+            const files = await load(target, policy), data = JSON.stringify(files);
+            const expires = Math.min(Date.now() + ttl, (row?.created ?? now) + 72 * 3600000);
+            if (expires <= Date.now() ||
+                !this.db
+                    .prepare('UPDATE interaction_drafts SET data=?,digest=?,expires=?,lease=0,token=? WHERE id=? AND token=? AND lease>?')
+                    .run(data, hash(data), expires, '', id, token, Date.now()).changes)
+                throw Error('Draft lease expired. No changes saved.');
+            saved = true;
+            (0, trace_helpers_1.emitImmediateSpan)('visor.interaction.drafts', {
+                'interaction.restored': !!row,
+                'interaction.files': Object.keys(files).length,
+                'interaction.bytes': Buffer.byteLength(data),
+            });
+            return result;
+        }
+        finally {
+            clearInterval(timer);
+            if (!saved)
+                this.db
+                    .prepare(row
+                    ? 'UPDATE interaction_drafts SET lease=0 WHERE id=? AND token=?'
+                    : 'DELETE FROM interaction_drafts WHERE id=? AND token=?')
+                    .run(id, token);
+        }
+    }
+}
+exports.DraftStore = DraftStore;
+
+
+/***/ }),
+
 /***/ 40094:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -356637,6 +356934,12 @@ exports.questionSchema = {
                         type: 'string',
                         enum: ['text', 'single_choice', 'multiple_choice', 'confirmation'],
                     },
+                    depends_on: {
+                        type: 'array',
+                        maxItems: 7,
+                        uniqueItems: true,
+                        items: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,31}$' },
+                    },
                     required: { type: 'boolean' },
                     allow_custom: { type: 'boolean' },
                     options: {
@@ -356663,6 +356966,7 @@ function decision(data, cfg) {
         const choice = q.type.endsWith('_choice');
         if (!q.label.trim() ||
             ids.has(q.id) ||
+            q.depends_on?.some(id => !ids.has(id)) ||
             q.id in Object.prototype ||
             choice !== !!q.options ||
             (q.allow_custom && q.type !== 'single_choice') ||
@@ -356678,11 +356982,21 @@ exports.choices = choices;
 function missing(d) {
     return d.form.questions.filter(q => q.required !== false && !d.answers[q.id]);
 }
+function invalidateFollowers(d, id) {
+    for (const q of d.form.questions) {
+        if (!q.depends_on?.includes(id))
+            continue;
+        delete d.answers[q.id];
+        invalidateFollowers(d, q.id);
+    }
+}
 function setAnswer(d, id, value) {
     const q = d.form.questions.find(f => f.id === id);
     if (!q || typeof value !== 'string' || value.length > 1500)
         throw Error('Invalid answer');
     value = value.trim();
+    if (!value && d.answers[id])
+        invalidateFollowers(d, id);
     if (!value) {
         delete d.answers[id];
         return;
@@ -356693,6 +357007,8 @@ function setAnswer(d, id, value) {
         if (new Set(picked).size !== picked.length || picked.some(s => !opts.includes(s)))
             throw Error('Unknown answer');
     }
+    if (d.answers[id] && d.answers[id] !== value)
+        invalidateFollowers(d, id);
     d.answers[id] = value;
 }
 // Free text is a proposal. Only Review/Continue on a versioned card can commit it.
@@ -356700,7 +357016,10 @@ function setAnswer(d, id, value) {
 function reply(d, text) {
     const rest = missing(d);
     const answer = text.trim();
-    if (!answer || answer.length > 1500 || answer.endsWith('?'))
+    if (!answer ||
+        answer.length > 1500 ||
+        answer.includes('?') ||
+        /^(?:why|help|yes|no|ok|stop|cancel|confirm|continue|not sure|maybe)[.!]*$/i.test(answer))
         return false;
     const values = {};
     const lines = answer.split('\n');
@@ -356708,12 +357027,25 @@ function reply(d, text) {
         const pair = line.match(/^([a-z][a-z0-9_]*):\s*(.+)$/i);
         const id = pair?.[1].toLowerCase();
         const q = id ? d.form.questions.find(f => f.id === id) : rest[0];
+        if (q && Object.hasOwn(values, q.id))
+            return false;
         if (!q ||
             (q.type === 'confirmation' && !id) ||
-            q.type === 'multiple_choice' ||
+            (q.type === 'multiple_choice' && !id) ||
             (!id && lines.length > 1))
             return false;
-        const content = pair?.[2] || line;
+        const content = (pair?.[2] || line).trim();
+        if (!content)
+            return false;
+        if (q.type === 'multiple_choice') {
+            const list = content
+                .split(',')
+                .map(v => (0, exports.choices)(q).find(c => c.toLowerCase() === v.trim().toLowerCase()));
+            if (list.some(c => !c) || new Set(list).size !== list.length)
+                return false;
+            values[q.id] = list.join('\n');
+            continue;
+        }
         if (q.type === 'confirmation') {
             if (!/^(yes|no)$/i.test(content))
                 return false;
@@ -356728,18 +357060,23 @@ function reply(d, text) {
         const options = (0, exports.choices)(q);
         const opt = options.find(v => v.toLowerCase() === name.trim().toLowerCase()) ||
             (/^[a-j]$/i.test(name) ? options[name.toUpperCase().charCodeAt(0) - 65] : undefined);
+        if (!opt && q.allow_custom && id && /^other\s*:\s*\S/i.test(content)) {
+            values[q.id] = content.replace(/^other\s*:\s*/i, '');
+            continue;
+        }
         if (!opt)
             return false;
         values[q.id] = opt;
         if (why.length) {
             const reason = d.form.questions.find(f => f.type === 'text' && ['why', 'reason', 'rationale'].includes(f.id));
-            if (!reason)
+            if (!reason || Object.hasOwn(values, reason.id))
                 return false;
             values[reason.id] = why.join(' because ');
         }
     }
-    for (const [id, value] of Object.entries(values))
-        setAnswer(d, id, value);
+    for (const q of d.form.questions)
+        if (Object.hasOwn(values, q.id))
+            setAnswer(d, q.id, values[q.id]);
     d.review = !missing(d).length;
     return true;
 }
@@ -356800,11 +357137,14 @@ const interactionHash = (config) => (0, crypto_1.createHash)('sha256')
 exports.interactionHash = interactionHash;
 class InteractionRun {
     previous;
+    unattended;
     root;
+    drafts;
     route;
     waiting;
-    constructor(previous) {
+    constructor(previous, unattended = false) {
         this.previous = previous;
+        this.unattended = unattended;
     }
     run(fn) {
         return active.run(this, fn);
@@ -356872,10 +357212,10 @@ class InteractionRun {
             : ctx === this.root
                 ? ctx.config.checks?.[id]?.interaction
                 : undefined;
-        if (!cfg?.enabled)
+        if (!cfg?.enabled || (this.unattended && cfg.unattended !== 'return_needs_input'))
             return execute(config);
         const resume = this.previous?.check === step ? this.previous : undefined;
-        if (cfg.reactions && !cfg.questions && !cfg.instructions)
+        if ((cfg.reactions || cfg.view_from) && !cfg.questions && !cfg.instructions)
             return execute(config);
         if (config.type === 'workflow' && config.workflow === 'assistant') {
             return assistant.run({ step, cfg }, () => execute(config));
@@ -356899,9 +357239,35 @@ class InteractionRun {
             const render = (value) => liquid.parseAndRender(value, { outputs: deps, inputs: config.workflowInputs || {} });
             const title = await render(config.prompt || 'Please provide input');
             const questions = cfg.questions
-                ? await Promise.all(cfg.questions.map(async (q) => ({ ...q, label: await render(q.label) })))
+                ? await Promise.all(cfg.questions.map(async ({ suggestion, ...q }) => ({
+                    ...q,
+                    label: await render(q.label),
+                })))
                 : [{ type: 'text', id: 'answer', label: title }];
-            this.pause(step, cfg, { title, questions });
+            let evidence;
+            if (cfg.details_from) {
+                const path = cfg.details_from.split('.');
+                let current = deps;
+                for (const part of path) {
+                    if (!current || typeof current !== 'object' || !Object.hasOwn(current, part))
+                        throw Error('Invalid interaction evidence reference');
+                    current = current[part];
+                }
+                if (typeof current !== 'string')
+                    throw Error('Expected text evidence');
+                evidence = current;
+            }
+            const suggestions = {};
+            for (const q of cfg.questions || []) {
+                if (!cfg.allow_accept_suggestion || q.type !== 'text' || !q.suggestion)
+                    continue;
+                const value = (await render(q.suggestion)).trim();
+                if (value && value.length <= 1500)
+                    suggestions[q.id] = value;
+            }
+            this.pause(step, cfg, { title, questions, ...(evidence ? { evidence } : {}) });
+            if (Object.keys(suggestions).length)
+                this.waiting.decision.suggestions = suggestions;
             return { issues: [] };
         }
         if (config.type !== 'ai')
@@ -356935,7 +357301,7 @@ class InteractionRun {
             }).replace(/\{(?=[{%])/g, '\\u007b')
             : '';
         const prompt = String(config.prompt || config.focus || '') +
-            '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. Do not repeat the questions there. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
+            '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. Keep option labels under 22 characters where possible. Use plain text, paragraphs and bullets in Slack drafts. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. Do not repeat the questions there. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
             '\n' +
             (cfg.instructions || '') +
             (prior
@@ -357069,7 +357435,7 @@ class QuestionStore {
     }
     expire() {
         return this.db
-            .prepare("DELETE FROM interaction_requests WHERE expires<=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId")
+            .prepare("DELETE FROM interaction_requests WHERE expires<=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId,channel,message")
             .all(Date.now());
     }
 }
@@ -384956,6 +385322,7 @@ exports.remoteSandbox = new node_async_hooks_1.AsyncLocalStorage();
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.requiredSandboxName = requiredSandboxName;
+const artifacts_1 = __nccwpck_require__(66676);
 const ssh_config_1 = __nccwpck_require__(57762);
 /**
  * Resolve the operator's mandatory route at both config load and dispatch.
@@ -384968,6 +385335,21 @@ function requiredSandboxName(checkId, check, config) {
     const definitions = config.sandboxes;
     const name = check.sandbox || config.sandbox;
     const selected = name && definitions?.[name];
+    if (check.sandbox_checkpoint !== undefined) {
+        const policy = check.sandbox_checkpoint;
+        (0, artifacts_1.validateArtifacts)(policy);
+        const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+        const checks = config.checks || config.steps;
+        if (!selected ||
+            !selected.transport ||
+            selected.network ||
+            selected.read_only ||
+            !check.require_sandbox ||
+            !deps.includes(policy.source) ||
+            checks?.[policy.source]?.type !== 'git-checkout' ||
+            !deps.some(id => id && checks?.[id]?.sandbox_checkout === policy.source && checks[id].sandbox === name))
+            throw Error('Checkpoint requires the verified source and its offline sandbox preparation as dependencies');
+    }
     const source = check.sandbox_checkout;
     if (source !== undefined) {
         if (!selected || !selected.transport || selected.network || selected.read_only) {
@@ -392293,12 +392675,44 @@ exports.SlackClient = SlackClient;
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.confirmText = void 0;
+exports.readable = readable;
 exports.card = card;
 exports.modal = modal;
 exports.submitForm = submitForm;
 const questions_1 = __nccwpck_require__(40094);
 const plain = (text) => ({ type: 'plain_text', text, emoji: false });
 const section = (text) => ({ type: 'section', text: plain(text) });
+// Keep previews inert. Plain text avoids rendering mention or link markup.
+function readable(value) {
+    return value
+        .split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm)
+        .map((part, i) => i % 2
+        ? part
+        : part
+            .replace(/^#{1,6}\s+(.+)$/gm, '$1')
+            .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+            .replace(/^[*-] (.+)$/gm, '• $1')
+            .replace(/^---$/gm, ''))
+        .join('')
+        .trim();
+}
+function sections(value) {
+    const result = [];
+    while (value.length > 2900) {
+        let pos = value.lastIndexOf('\n', 2900);
+        if (pos < 1700)
+            pos = 2900;
+        if (/[\uD800-\uDBFF]/.test(value[pos - 1]))
+            pos--;
+        const chunk = value.slice(0, pos);
+        if (chunk.trim())
+            result.push(section(chunk));
+        value = value.slice(pos).trimStart();
+    }
+    if (value.trim())
+        result.push(section(value));
+    return result;
+}
 const confirmText = (p) => 'confirm ' + p.id.slice(0, 8) + '-' + p.rev;
 exports.confirmText = confirmText;
 function card(p) {
@@ -392309,30 +392723,43 @@ function card(p) {
         action_id: `visor:` + p.id + ':' + p.rev + ':' + id,
         ...(primary ? { style: 'primary' } : {}),
     });
-    const blocks = [section(d.form.title)];
-    if (p.context?.trim()) {
-        const summary = p.context.slice(0, 2900);
-        blocks.push(section(summary));
-        // Do not ask for a decision on an invisible part of a draft.
-        for (let i = summary.length; i < p.context.length; i += 2900) {
-            const chunk = p.context.slice(i, i + 2900);
-            if (chunk.trim())
-                blocks.push(section(chunk));
-        }
-    }
+    const blocks = [
+        { type: 'header', text: plain(readable(d.form.title) || d.form.title) },
+    ];
+    const summary = readable(p.context || '');
+    blocks.push(...sections(summary));
     const buttons = [];
     const remaining = (0, questions_1.missing)(d);
     const visible = d.walk && remaining.length && !d.review ? [remaining[0]] : d.form.questions;
     for (const q of visible) {
         const opts = (0, questions_1.choices)(q);
         const selected = d.answers[q.id];
-        const prompt = q.label + (q.required === false ? ' (optional)' : '');
+        const prompt = (d.form.questions.length > 1 ? d.form.questions.indexOf(q) + 1 + '. ' : '') +
+            q.label +
+            (q.required === false ? ' (optional)' : '');
         const label = selected ? prompt + '\n✓ ' + selected : prompt;
         blocks.push(section(label));
-        if (opts.length && !selected && !d.review && q.type !== 'multiple_choice' && opts.length <= 4) {
+        const suggestion = d.suggestions?.[q.id];
+        if (!selected && suggestion && !d.review) {
+            blocks.push(section('Suggested answer\n' + suggestion));
             blocks.push({
                 type: 'actions',
-                elements: opts.map((label, i) => action('pick:' + q.id + ':' + i, q.type === 'confirmation' ? label : String.fromCharCode(65 + i) + '. ' + label)),
+                elements: [action('suggest:' + q.id, 'Use suggested answer')],
+            });
+        }
+        if (opts.length && !selected && !d.review && q.type !== 'multiple_choice' && opts.length <= 4) {
+            // Slack shortens even valid 64-character button labels on desktop.
+            const letters = opts.map((_, i) => String.fromCharCode(65 + i));
+            const full = opts.map((label, i) => q.type === 'confirmation' ? label : letters[i] + '. ' + label);
+            const compact = full.some(v => v.length > 25);
+            if (compact)
+                blocks.push(section(full.join('\n')));
+            blocks.push({
+                type: 'actions',
+                elements: full.map((label, i) => ({
+                    ...action('pick:' + q.id + ':' + i, compact ? letters[i] : label),
+                    accessibility_label: label,
+                })),
             });
         }
         else if (opts.length && !selected) {
@@ -392348,7 +392775,7 @@ function card(p) {
         buttons.push(action('details', d.detail ? 'Hide evidence' : 'Evidence'));
     buttons.push(action('cancel', 'Stop'));
     if (d.detail && d.form.evidence?.trim())
-        blocks.push(section(d.form.evidence));
+        blocks.push(section(readable(d.form.evidence) || d.form.evidence));
     blocks.push({ type: 'actions', elements: buttons });
     const progress = remaining.length
         ? `${remaining.length} required · Reply in thread or open the form · Type stop to cancel`
@@ -392366,13 +392793,24 @@ function card(p) {
     });
     const text = [
         d.form.title,
-        p.context,
-        ...visible.map(q => q.label + ' ' + (d.answers[q.id] || (0, questions_1.choices)(q).join(' / '))),
+        summary,
+        ...visible.map(q => q.id +
+            ': ' +
+            q.label +
+            ' ' +
+            (d.answers[q.id] ||
+                (0, questions_1.choices)(q)
+                    .map((o, i) => String.fromCharCode(65 + i) + '. ' + o)
+                    .join(' / '))),
+        ...(d.detail && d.form.evidence ? [d.form.evidence] : []),
         progress,
     ]
         .join('\n')
         .replace(/[<>&]/g, ' ');
-    return { blocks, text: text.slice(0, 39500) };
+    if (blocks.length > 50)
+        throw Error('Interaction exceeds Slack capacity');
+    // Omit long top-level text so Slack builds accessible text from the full blocks.
+    return { blocks, text: text.length <= 3900 ? text : '' };
 }
 function modal(p) {
     const blocks = [];
@@ -392460,6 +392898,12 @@ function submitForm(p, values) {
                 else
                     value = lookup(key);
             }
+            // A modal submits all prefilled values. A dependent answer invalidated
+            // earlier in this submission must be re-entered, even if it was prefilled.
+            if (p.decision.answers[q.id] && !d.answers[q.id] && value === p.decision.answers[q.id]) {
+                // Drop stale defaults. Ask again using the new revision.
+                continue;
+            }
             (0, questions_1.setAnswer)(d, q.id, value);
             if (q.required !== false && !value.trim() && !errors['other:' + q.id])
                 errors[q.id] = 'Please answer this question.';
@@ -392469,7 +392913,7 @@ function submitForm(p, values) {
         }
     }
     if (!Object.keys(errors).length)
-        p.decision = { ...d, review: true };
+        p.decision = { ...d, review: !(0, questions_1.missing)(d).length };
     return errors;
 }
 
@@ -392483,6 +392927,7 @@ function submitForm(p, values) {
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.SlackInteractions = void 0;
+const artifacts_1 = __nccwpck_require__(66676);
 const store_1 = __nccwpck_require__(84038);
 const questions_1 = __nccwpck_require__(40094);
 const interaction_blocks_1 = __nccwpck_require__(55153);
@@ -392510,6 +392955,7 @@ class SlackInteractions {
     resume;
     hash;
     store;
+    drafts;
     constructor(tasks, client, allowed, resume, hash) {
         this.tasks = tasks;
         this.client = client;
@@ -392520,12 +392966,14 @@ class SlackInteractions {
         if (!sqlite.getDatabase)
             throw Error('Durable Slack interactions require SQLite task tracking');
         this.store = new store_1.QuestionStore(sqlite.getDatabase());
+        this.drafts = new artifacts_1.DraftStore(sqlite.getDatabase());
     }
     async open(run, owner, original, hash) {
         const waiting = run.waiting;
         const taskId = logger_1.logger.getCurrentTaskId();
         if (!taskId || !Object.values(owner).every(Boolean) || !this.allowed(owner.channel))
             throw Error('Missing interaction owner or task');
+        record('requested');
         const p = this.store.open(owner, {
             check: waiting.step,
             taskId,
@@ -392678,6 +393126,14 @@ class SlackInteractions {
             case 'walk':
                 d.walk = !d.walk;
                 break;
+            case 'suggest': {
+                const suggestion = d.suggestions?.[qid];
+                if (!suggestion || d.answers[qid] || typeof suggestion !== 'string')
+                    return;
+                (0, questions_1.setAnswer)(d, qid, suggestion);
+                d.review = !(0, questions_1.missing)(d).length;
+                break;
+            }
             case 'pick': {
                 const q = d.form.questions.find(q => q.id === qid);
                 if (!q || q.type === 'multiple_choice' || !/^[0-9]$/.test(index))
@@ -392745,10 +393201,17 @@ class SlackInteractions {
     }
     async maintain() {
         this.store.interrupted();
-        for (const { taskId } of this.store.expire()) {
+        this.drafts.sweep();
+        for (const { taskId, channel, message } of this.store.expire()) {
             record('expired');
             if (this.tasks.getTask(taskId)?.status.state === 'input_required')
                 this.tasks.updateTaskState(taskId, 'canceled');
+            if (message && this.allowed(channel)) {
+                const text = 'This request expired. Start a new request to continue.';
+                await this.client.chat
+                    .update({ channel, ts: message, text, blocks: [] })
+                    .catch(() => record('delivery_failed'));
+            }
         }
         for (const { id } of this.store.ready())
             await this.process(id);
@@ -393557,6 +394020,117 @@ class RateLimiter {
     }
 }
 exports.RateLimiter = RateLimiter;
+
+
+/***/ }),
+
+/***/ 70152:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ResultCards = void 0;
+exports.resultCard = resultCard;
+const interaction_blocks_1 = __nccwpck_require__(55153);
+const labels = {
+    progress: 'In progress',
+    result: 'Result',
+    findings: 'Findings',
+    evidence: 'Evidence',
+};
+const plain = (text) => ({ type: 'plain_text', text, emoji: false });
+const literal = (text) => text.replace(/[<>&@]/g, ' ');
+const fallback = () => ({
+    text: 'No verified summary is available for this step.',
+    blocks: [],
+});
+function field(data, name) {
+    if (!data || typeof data !== 'object' || !Object.hasOwn(data, name))
+        return;
+    return data[name];
+}
+// The producer can select a named layout, never send raw blocks, actions or destinations.
+function resultCard(cfg, result) {
+    const out = result?.output;
+    if (result?.issues?.length ||
+        field(out, 'success') === false ||
+        !cfg.view_from?.startsWith('output.'))
+        return fallback();
+    const view = cfg.view_from.split('.').slice(1).reduce(field, out);
+    if (typeof view !== 'string' ||
+        !Object.hasOwn(labels, view) ||
+        !cfg.allowed_views?.some(v => v === view))
+        return fallback();
+    const heading = labels[view];
+    const summary = field(out, 'summary') ?? field(out, 'text');
+    const details = field(out, view === 'findings' ? 'findings' : 'evidence');
+    if (typeof summary !== 'string' || summary.length > 2300 || !(0, interaction_blocks_1.readable)(summary))
+        return fallback();
+    const lines = [(0, interaction_blocks_1.readable)(summary)];
+    if (view === 'progress') {
+        const count = field(out, 'completed'), total = field(out, 'total');
+        if (count !== undefined || total !== undefined) {
+            if (typeof count !== 'number' ||
+                typeof total !== 'number' ||
+                !Number.isSafeInteger(count) ||
+                !Number.isSafeInteger(total) ||
+                count < 0 ||
+                count > total ||
+                total < 1)
+                return fallback();
+            lines.push(count + ' of ' + total + ' complete');
+        }
+    }
+    else if (details !== undefined) {
+        if (!Array.isArray(details) ||
+            details.length > 8 ||
+            details.some(d => typeof d !== 'string' || d.length > 300 || !d.trim()))
+            return fallback();
+        for (const item of details)
+            lines.push('• ' + (0, interaction_blocks_1.readable)(item));
+    }
+    const text = literal([heading, ...lines].join('\n'));
+    return {
+        text: text.length <= 3900 ? text : '',
+        blocks: [
+            { type: 'header', text: plain(heading) },
+            ...lines.map(line => ({ type: 'section', text: plain(line) })),
+        ],
+    };
+}
+// One instance per frontend. Serialize edits even when the event bus doesn't
+// await its handlers. Never create a duplicate after a failed edit.
+class ResultCards {
+    last;
+    tail = Promise.resolve();
+    publish(client, channel, thread, cfg, result) {
+        const card = resultCard(cfg, result);
+        const task = this.tail.then(async () => {
+            const body = JSON.stringify(card);
+            if (cfg.update === 'current' &&
+                this.last?.channel === channel &&
+                this.last.thread === thread) {
+                if (this.last.body === body)
+                    return;
+                const response = await client.chat.update({ channel, ts: this.last.ts, ...card });
+                if (!response.ok)
+                    throw Error('Could not update workflow card');
+                this.last.body = body;
+            }
+            else {
+                const response = await client.chat.postMessage({ channel, thread_ts: thread, ...card });
+                if (!response.ok || !response.ts)
+                    throw Error('Could not deliver workflow card');
+                if (cfg.update === 'current')
+                    this.last = { channel, thread, ts: response.ts, body };
+            }
+        });
+        this.tail = task.catch(() => { });
+        return task;
+    }
+}
+exports.ResultCards = ResultCards;
 
 
 /***/ }),
@@ -394663,6 +395237,26 @@ class SlackSocketRunner {
                 user: String(ev.user),
             };
             const host = this.interactionHost();
+            if (host && /^forget workspace$/i.test(String(ev.text || '').trim())) {
+                if (this.firstDelivery(owner.channel + ':' + ev.ts)) {
+                    let text = 'Workspace is busy. Retry after the current step finishes.';
+                    try {
+                        const n = host.drafts.forget(owner);
+                        text = n
+                            ? 'Forgot your saved draft files in this thread.'
+                            : 'No saved draft files in this thread.';
+                    }
+                    catch {
+                        /* do not expose database details */
+                    }
+                    await this.client?.chat.postMessage({
+                        channel: owner.channel,
+                        thread_ts: owner.thread,
+                        text,
+                    });
+                }
+                return;
+            }
             if (host?.store.find(owner)) {
                 if (this.firstDelivery(owner.channel + ':' + ev.ts))
                     await host.message(owner, String(ev.text || '')
@@ -394935,6 +395529,12 @@ class SlackSocketRunner {
                         : undefined;
                     const interaction = host ? new run_1.InteractionRun(resumed) : undefined;
                     const hash = interaction ? (0, run_1.interactionHash)(this.cfg) : '';
+                    if (interaction && host)
+                        interaction.drafts = {
+                            store: host.drafts,
+                            owner: { team, channel: channelId, thread: threadTs, user: userId },
+                            config: hash,
+                        };
                     if (this.taskStore) {
                         const { trackExecution } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(25838)));
                         const { isFrontendLiveUpdatesEnabled } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(48735)));
@@ -399937,6 +400537,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.StateMachineExecutionEngine = void 0;
 exports.resumeFromSnapshot = resumeFromSnapshot;
+const run_1 = __nccwpck_require__(96862);
 const runner_1 = __nccwpck_require__(18117);
 const snapshot_store_1 = __nccwpck_require__(57537);
 const claim_plan_1 = __nccwpck_require__(22486);
@@ -399967,6 +400568,22 @@ class StateMachineExecutionEngine {
      * Converts CheckExecutionOptions -> executeGroupedChecks() -> AnalysisResult
      */
     async executeChecks(options) {
+        // Only explicitly configured checks may yield without a frontend. A
+        // nested workflow inherits its caller's interaction, never a new one.
+        if (!(0, run_1.currentInteraction)() &&
+            Object.values(options.config?.checks || options.config?.steps || {}).some(c => c.interaction?.enabled && c.interaction.unattended === 'return_needs_input')) {
+            const run = new run_1.InteractionRun(undefined, true);
+            const result = await run.run(() => this.executeChecks(options));
+            if (run.waiting &&
+                !result.reviewSummary.issues?.some(i => i.severity === 'error' || i.severity === 'critical')) {
+                result.needs_input = {
+                    step: run.waiting.step,
+                    form: run.waiting.decision.form,
+                    summary: run.waiting.context,
+                };
+            }
+            return result;
+        }
         const startTime = Date.now();
         const timestamp = new Date().toISOString();
         // Extract conversation from options if provided (TUI/CLI mode)
@@ -404378,14 +404995,10 @@ async function loadRendererSchema(name) {
 
 "use strict";
 
-/**
- * Sandbox routing utility for check execution.
- *
- * Selects local, sandboxed child or remote provider-tool execution.
- */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.extractProjectMeta = extractProjectMeta;
 exports.executeWithSandboxRouting = executeWithSandboxRouting;
+const run_1 = __nccwpck_require__(96862);
 const logger_1 = __nccwpck_require__(62465);
 const remote_context_1 = __nccwpck_require__(17493);
 const required_sandbox_1 = __nccwpck_require__(67158);
@@ -404510,7 +405123,19 @@ async function executeWithSandboxRouting(checkId, checkConfig, context, prInfo, 
         if (source !== undefined) {
             await sandboxManager.checkouts.transfer(source, dependencyResults.get(source), await sandboxManager.getOrStart(sandboxName));
         }
-        return remote_context_1.remoteSandbox.run({ exec: options => sandboxManager.exec(sandboxName, options) }, executeProvider);
+        const target = {
+            exec: (options) => sandboxManager.exec(sandboxName, options),
+        };
+        const invoke = () => remote_context_1.remoteSandbox.run(target, executeProvider);
+        const policy = checkConfig.sandbox_checkpoint;
+        const drafts = (0, run_1.currentInteraction)()?.drafts;
+        if (!policy || !drafts)
+            return invoke();
+        const checkout = dependencyResults.get(policy.source);
+        const meta = checkout?.output;
+        if (!meta?.success || !meta.repository || !meta.commit || checkout?.issues?.length)
+            throw Error('Cannot restore without verified checkout');
+        return drafts.store.use(drafts.owner, policy, { repository: meta.repository, commit: meta.commit, config: drafts.config }, target, invoke);
     }
     // Start project services for all projects that define them, collect env vars
     // Services require Docker networking — warn if sandbox engine is not Docker
@@ -747543,7 +748168,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.215","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.216","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ })
 
