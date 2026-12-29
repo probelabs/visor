@@ -2090,7 +2090,12 @@ var init_run = __esm({
         if (this.root) return;
         this.root = ctx;
         if (!this.previous) return;
-        const saved = this.previous.outputs;
+        const saved = { ...this.previous.outputs };
+        if (this.previous.automation) {
+          for (const id of Object.keys(saved)) {
+            if (ctx.config.checks?.[id]?.type === "http_input") delete saved[id];
+          }
+        }
         for (const [checkId, output] of Object.entries(saved)) {
           ctx.journal.commitEntry({
             sessionId: ctx.sessionId,
@@ -2154,7 +2159,7 @@ var init_run = __esm({
           const render = (value) => liquid.parseAndRender(value, { outputs: deps, inputs: config.workflowInputs || {} });
           const title = await render(config.prompt || "Please provide input");
           const questions = cfg.questions ? await Promise.all(
-            cfg.questions.map(async ({ suggestion, ...q }) => ({
+            cfg.questions.map(async ({ suggestion: _suggestion, ...q }) => ({
               ...q,
               label: await render(q.label)
             }))
@@ -3256,7 +3261,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.218",
+      version: "0.1.219",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -44291,6 +44296,20 @@ var init_scheduler = __esm({
           logger.info(`[Scheduler] Loaded ${loadedCount} static cron job(s) from config`);
         }
       }
+      // node-cron 3 can deliver the same scheduled second again with a
+      // different millisecond when recovering missed ticks. Fence each timer,
+      // even when the first run has already finished. Manual runs stay explicit.
+      tickHandler(id, execute) {
+        let lastSecond;
+        return async (when) => {
+          if (when instanceof Date && this.visorConfig.scheduler?.recover_missed_ticks) {
+            const second = Math.floor(when.getTime() / 1e3);
+            if (second === lastSecond) return;
+            lastSecond = second;
+          }
+          await this.runTick(id, execute);
+        };
+      }
       // node-cron can dispatch several missed ticks synchronously after a
       // blocked event loop. Run one poll per job, never replay a backlog of writes.
       async runTick(id, execute) {
@@ -44326,10 +44345,10 @@ var init_scheduler = __esm({
         const internalId = `__static_cron__:${jobId}`;
         const cronJob = import_node_cron.default.schedule(
           job.schedule,
-          async () => {
+          this.tickHandler(internalId, async () => {
             logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-            await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
-          },
+            await this.executeStaticCronJob(jobId, job);
+          }),
           {
             scheduled: true,
             recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
@@ -44550,9 +44569,7 @@ var init_scheduler = __esm({
         }
         const job = import_node_cron.default.schedule(
           schedule.schedule,
-          async () => {
-            await this.runTick(schedule.id, () => this.executeSchedule(schedule));
-          },
+          this.tickHandler(schedule.id, () => this.executeSchedule(schedule)),
           {
             scheduled: true,
             recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
@@ -44829,7 +44846,7 @@ var init_scheduler = __esm({
             creator_id: schedule.creatorId,
             creator_context: schedule.creatorContext,
             channel: schedule.outputContext?.target,
-            timestamp: Date.now()
+            timestamp: delivery?.previous?.automation?.triggeredAt ?? Date.now()
           },
           schedule: {
             id: schedule.id,
@@ -44876,6 +44893,11 @@ var init_scheduler = __esm({
             if (failure2) throw Error(failure2);
             return result;
           }
+          if (delivery?.previous && result.executionStatistics?.checks?.some(
+            (row) => row.checkName === delivery.previous?.check && row.skipped
+          )) {
+            throw Error("Scheduled decision step skipped during resume");
+          }
           return this.checkScheduledResult(result, checksToRun);
         };
         if (this.taskStore) {
@@ -44890,7 +44912,8 @@ var init_scheduler = __esm({
                 if (!delivery || !interaction?.waiting) return false;
                 await this.delivery.askOwner(interaction, delivery.user, {
                   job: delivery.job,
-                  digest: delivery.digest
+                  digest: delivery.digest,
+                  triggeredAt: syntheticPayload.event.timestamp
                 });
                 return true;
               },
@@ -81313,7 +81336,8 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
           const holds = await evaluator.evaluateIfCondition(checkId, ex, {
             previousResults: dynamic?.kind === "generated" ? buildExactClaimResults(exactClaims) : dependencyResults,
             event: context2.event || "manual",
-            output: enrichedResult.output
+            // HTTP inputs expose data on the summary, just as in outputs[id].
+            output: checkConfig.type === "http_input" && enrichedResult.output === void 0 ? enrichedResult : enrichedResult.output
           });
           if (!holds) {
             const issue = {
@@ -86942,7 +86966,7 @@ var init_client = __esm({
        */
       async getUserInfo(userId) {
         try {
-          const resp = await this.api("users.info", { user: userId });
+          const resp = await this.apiForm("users.info", { user: userId });
           if (!resp || resp.ok !== true || !resp.user) {
             return { ok: false };
           }

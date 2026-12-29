@@ -14,7 +14,7 @@ import {
   renderMermaidToPng,
   replaceFileSections,
   replaceMermaidBlocks
-} from "./chunk-22BZIEVT.mjs";
+} from "./chunk-CJOR327M.mjs";
 import {
   executionFailureMessage,
   formatUserFacingExecutionMessage,
@@ -298,7 +298,7 @@ var init_client = __esm({
        */
       async getUserInfo(userId) {
         try {
-          const resp = await this.api("users.info", { user: userId });
+          const resp = await this.apiForm("users.info", { user: userId });
           if (!resp || resp.ok !== true || !resp.user) {
             return { ok: false };
           }
@@ -1266,4 +1266,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-3KF63XGJ.mjs.map
+//# sourceMappingURL=slack-frontend-YGGVNCTJ.mjs.map

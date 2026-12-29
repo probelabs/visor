@@ -109,7 +109,12 @@ var init_run = __esm({
         if (this.root) return;
         this.root = ctx;
         if (!this.previous) return;
-        const saved = this.previous.outputs;
+        const saved = { ...this.previous.outputs };
+        if (this.previous.automation) {
+          for (const id of Object.keys(saved)) {
+            if (ctx.config.checks?.[id]?.type === "http_input") delete saved[id];
+          }
+        }
         for (const [checkId, output] of Object.entries(saved)) {
           ctx.journal.commitEntry({
             sessionId: ctx.sessionId,
@@ -173,7 +178,7 @@ var init_run = __esm({
           const render = (value) => liquid.parseAndRender(value, { outputs: deps, inputs: config.workflowInputs || {} });
           const title = await render(config.prompt || "Please provide input");
           const questions = cfg.questions ? await Promise.all(
-            cfg.questions.map(async ({ suggestion, ...q }) => ({
+            cfg.questions.map(async ({ suggestion: _suggestion, ...q }) => ({
               ...q,
               label: await render(q.label)
             }))
@@ -570,4 +575,4 @@ export {
   chunkText,
   init_markdown
 };
-//# sourceMappingURL=chunk-22BZIEVT.mjs.map
+//# sourceMappingURL=chunk-CJOR327M.mjs.map
