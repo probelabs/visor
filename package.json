@@ -1,6 +1,6 @@
 {
   "name": "@probelabs/visor",
-  "version": "0.1.220",
+  "version": "0.1.221",
   "main": "dist/index.js",
   "bin": {
     "visor": "./dist/index.js"
@@ -147,6 +147,7 @@
     "jsonpath-plus": "^10.4.0",
     "liquidjs": "^10.21.1",
     "mailparser": "^3.9.3",
+    "marked": "^13.0.3",
     "minimatch": "^10.2.2",
     "node-cron": "^3.0.3",
     "nodemailer": "^8.0.1",

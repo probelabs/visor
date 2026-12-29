@@ -1,3 +1,4 @@
+import { decisionNotes } from './decision-notes';
 import type { Pending } from '../interactions/store';
 import { choices, missing, setAnswer } from '../interactions/questions';
 
@@ -58,7 +59,11 @@ function renderCard(p: Pending, compact: boolean): { blocks: unknown[]; text: st
   const fold = !approval && notes.length > 440;
   const lead = notes.match(/^[\s\S]{1,400}?(?:[.!?](?=\s)|\n)/)?.[0]?.trim();
   const summary = fold && !d.detail ? lead || 'Open details for the full background.' : notes;
-  blocks.push(...sections(summary));
+  const body = fold && !d.detail ? summary : p.context || '';
+  const notesBlocks = decisionNotes(body);
+  blocks.push(
+    ...(notesBlocks.length && notesBlocks.length <= 14 ? notesBlocks : sections(summary))
+  );
   const buttons = [];
   if (fold) {
     blocks.push({
@@ -66,8 +71,7 @@ function renderCard(p: Pending, compact: boolean): { blocks: unknown[]; text: st
       elements: [action('details', d.detail ? 'Hide details' : 'Show details')],
     });
   }
-  if (d.detail && d.form.evidence?.trim())
-    blocks.push(section(readable(d.form.evidence) || d.form.evidence));
+  if (d.detail && d.form.evidence?.trim()) blocks.push(...decisionNotes(d.form.evidence));
   const remaining = missing(d);
   const visible = d.walk && remaining.length && !d.review ? [remaining[0]] : d.form.questions;
   for (const q of visible) {
@@ -140,7 +144,10 @@ function renderCard(p: Pending, compact: boolean): { blocks: unknown[]; text: st
     buttons.push(action('walk', d.walk ? 'Show all' : 'Walk me through it'));
   if (!fold && d.form.evidence?.trim())
     buttons.push(action('details', d.detail ? 'Hide details' : 'Show details'));
-  buttons.push(action('cancel', 'Stop'));
+  const hasStopChoice = d.form.questions.some(q =>
+    q.options?.some(option => /^stop$/i.test(option))
+  );
+  buttons.push(action('cancel', hasStopChoice ? 'Cancel task' : 'Stop'));
   blocks.push({ type: 'actions', elements: buttons });
   const progress = d.conversational
     ? 'Reply in your own words, choose an option or use the form.'

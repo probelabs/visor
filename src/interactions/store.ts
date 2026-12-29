@@ -18,7 +18,13 @@ export interface ResumeData {
   taskId: string;
   openedAt?: number;
   replyAfter?: number;
-  automation?: { job: string; digest: string; triggeredAt?: number };
+  automation?: {
+    job: string;
+    digest: string;
+    triggeredAt?: number;
+    scheduleId?: string;
+    test?: boolean;
+  };
   teams?: import('../teams/adapter').TeamsMessageInfo;
   prior?: { title: string; replyText?: string; answers: Record<string, string> }[];
 }
