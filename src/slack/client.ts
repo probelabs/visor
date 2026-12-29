@@ -224,7 +224,8 @@ export class SlackClient {
     };
   }> {
     try {
-      const resp: any = await this.api('users.info', { user: userId });
+      // Slack returns user_not_found when this method gets a JSON POST body.
+      const resp: any = await this.apiForm('users.info', { user: userId });
       if (!resp || resp.ok !== true || !resp.user) {
         return { ok: false };
       }

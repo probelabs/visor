@@ -17,7 +17,7 @@ export interface ResumeData {
   route?: { intent: string; topic: string; skills: string[]; tags: string[] };
   taskId: string;
   openedAt?: number;
-  automation?: { job: string; digest: string };
+  automation?: { job: string; digest: string; triggeredAt?: number };
   teams?: import('../teams/adapter').TeamsMessageInfo;
   prior?: { title: string; answers: Record<string, string> }[];
 }
