@@ -62,7 +62,10 @@ test.each([
     },
   };
   function start() {
-    const scheduler = new Scheduler(cfg, { storagePath: join(dir, 'jobs.db') });
+    const scheduler = new Scheduler(cfg, {
+      storagePath: join(dir, 'legacy.json'),
+      storage: { driver: 'sqlite', connection: { filename: join(dir, 'jobs.db') } },
+    });
     scheduler.setTaskStore(db);
     scheduler.setEngine(new StateMachineExecutionEngine());
     const host = new SlackInteractions(
@@ -180,6 +183,7 @@ test.each([
     }
   } finally {
     await db.shutdown();
+    await store.shutdown();
     ScheduleStore.resetInstance();
     rmSync(dir, { recursive: true, force: true });
   }
