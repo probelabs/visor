@@ -7,6 +7,13 @@
  */
 import { createHash } from 'node:crypto';
 import cron from 'node-cron';
+import type { Pending } from '../interactions/store';
+import { InteractionRun } from '../interactions/run';
+type Delivery = Pick<
+  import('../slack/interactions').SlackInteractions,
+  'askOwner' | 'verifyOwner' | 'pendingJob'
+>;
+
 import { withVisorRun, getVisorRunAttributes } from '../telemetry/trace-helpers';
 import { ScheduleStore, Schedule, ScheduleLimits, ScheduleStoreConfig } from './schedule-store';
 import { getNextRunTime } from './schedule-parser';
@@ -106,6 +113,36 @@ export class Scheduler {
   private outputAdapters: Map<string, ScheduleOutputAdapter> = new Map();
   private executionContext: Record<string, unknown> = {};
   private contextEnricher?: ScheduleContextEnricher;
+  private currentDecisionConfig?: VisorConfig;
+  updateDecisionConfig(cfg: VisorConfig) {
+    this.currentDecisionConfig = cfg;
+  }
+  private delivery?: Delivery;
+  setInteractionDelivery(delivery: Delivery) {
+    this.delivery = delivery;
+  }
+  async resumeInteraction(p: Pending) {
+    const key = p.automation?.job;
+    const jobs = (this.currentDecisionConfig || this.visorConfig).scheduler?.cron;
+    const job = key && jobs && Object.hasOwn(jobs, key) ? jobs[key] : undefined;
+    if (
+      !key ||
+      !job ||
+      job.enabled === false ||
+      !job.workflow ||
+      !job.ask_slack_user ||
+      job.ask_slack_user !== p.user ||
+      !this.delivery ||
+      this.jobDigest(job) !== p.automation?.digest
+    )
+      throw Error('Scheduled decision no longer valid');
+    const owner = await this.delivery.verifyOwner(p.user, p.channel);
+    if (owner.team !== p.team) throw Error('Workspace changed');
+    await this.doExecuteStaticCronJob(key, job, p);
+  }
+  private jobDigest(job: StaticCronJob) {
+    return createHash('sha256').update(JSON.stringify(job)).digest('hex');
+  }
   private taskStore?: import('../agent-protocol/task-store').TaskStore;
   private configPath?: string;
 
@@ -384,7 +421,25 @@ export class Scheduler {
   /**
    * Internal: execute a static cron job (after lock is held in HA mode)
    */
-  private async doExecuteStaticCronJob(jobId: string, job: StaticCronJob): Promise<void> {
+  private async doExecuteStaticCronJob(
+    jobId: string,
+    job: StaticCronJob,
+    previous?: Pending
+  ): Promise<void> {
+    if (job.ask_slack_user && this.currentDecisionConfig) {
+      const current = this.currentDecisionConfig.scheduler?.cron?.[jobId];
+      if (
+        !current ||
+        this.jobDigest(current) !== this.jobDigest(job) ||
+        JSON.stringify(this.visorConfig.checks) !==
+          JSON.stringify(this.currentDecisionConfig.checks)
+      ) {
+        if (previous) throw Error('Configuration changed');
+        logger.warn('[Scheduler] Restart required for changed interactive job');
+        return;
+      }
+    }
+    if (!previous && job.ask_slack_user && this.delivery?.pendingJob(jobId)) return;
     const startTime = Date.now();
     let result: ScheduleExecutionResult;
 
@@ -414,7 +469,25 @@ export class Scheduler {
 
     try {
       // Execute the workflow
-      const output = await this.executeWorkflow(syntheticSchedule);
+      if (
+        job.ask_slack_user !== undefined &&
+        (!job.workflow ||
+          !this.delivery ||
+          !this.taskStore ||
+          !/^U[A-Z0-9]{5,}$/.test(job.ask_slack_user))
+      )
+        throw Error('A configured decision owner requires one named job, Slack and a task store');
+      const output = await this.executeWorkflow(
+        syntheticSchedule,
+        false,
+        job.ask_slack_user
+          ? { job: jobId, digest: this.jobDigest(job), user: job.ask_slack_user, previous }
+          : undefined
+      );
+      if ((output as any)?.waitingForInput) {
+        logger.info('[Scheduler] Waiting for a human decision');
+        return;
+      }
 
       result = {
         success: true,
@@ -439,6 +512,7 @@ export class Scheduler {
 
     // Send result to output adapter if configured
     await this.sendResult(syntheticSchedule, result);
+    if (previous && !result.success) throw Error('Scheduled continuation failed');
   }
 
   /**
@@ -870,7 +944,11 @@ export class Scheduler {
   /**
    * Execute the workflow for a schedule
    */
-  private async executeWorkflow(schedule: Schedule, test = false): Promise<unknown> {
+  private async executeWorkflow(
+    schedule: Schedule,
+    test = false,
+    delivery?: { job: string; digest: string; user: string; previous?: Pending }
+  ): Promise<unknown> {
     // Timers can inherit the context of the request that registered them.
     // Create the run BEFORE trackExecution persists its trace ID.
     const workflowId = schedule.workflow || 'default';
@@ -888,7 +966,7 @@ export class Scheduler {
           .slice(0, 16),
       },
       { source, workflowId, root: true },
-      () => this.runWorkflow(schedule, test)
+      () => this.runWorkflow(schedule, test, delivery)
     );
   }
 
@@ -929,7 +1007,11 @@ export class Scheduler {
     return result;
   }
 
-  private async runWorkflow(schedule: Schedule, test = false): Promise<unknown> {
+  private async runWorkflow(
+    schedule: Schedule,
+    test = false,
+    delivery?: { job: string; digest: string; user: string; previous?: Pending }
+  ): Promise<unknown> {
     // Handle simple reminders (no workflow set) - run through default chat workflow
     if (!schedule.workflow) {
       return this.executeSimpleReminder(schedule, test);
@@ -1002,6 +1084,7 @@ export class Scheduler {
         'If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted.';
     }
 
+    const interaction = delivery ? new InteractionRun(delivery.previous) : undefined;
     // Execute the workflow
     const schedExecFn = async () => {
       const result = await runEngine.executeChecks({
@@ -1013,6 +1096,11 @@ export class Scheduler {
         debug: process.env.VISOR_DEBUG === 'true',
         inputs,
       } as any);
+      if (interaction?.waiting) {
+        const failure = executionFailureMessage(result.reviewSummary?.issues);
+        if (failure) throw Error(failure);
+        return result;
+      }
       return this.checkScheduledResult(result, checksToRun);
     };
     if (this.taskStore) {
@@ -1022,12 +1110,22 @@ export class Scheduler {
           taskStore: this.taskStore,
           source: 'scheduler',
           workflowId: schedule.workflow,
+          resumeTaskId: delivery?.previous?.taskId,
+          onInputRequired: async () => {
+            if (!delivery || !interaction?.waiting) return false;
+            await this.delivery!.askOwner(interaction, delivery.user, {
+              job: delivery.job,
+              digest: delivery.digest,
+            });
+            return true;
+          },
           configPath: this.configPath,
           messageText: `Scheduled: ${schedule.workflow} (${schedule.id})`,
           metadata: { schedule_id: schedule.id, is_recurring: schedule.isRecurring },
         },
-        schedExecFn
+        interaction ? () => interaction.run(schedExecFn) : schedExecFn
       );
+      if (interaction?.waiting) return { waitingForInput: true };
     } else {
       await schedExecFn();
     }
