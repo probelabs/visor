@@ -49,18 +49,30 @@ export class SlackClient {
     },
   };
 
+  async openModal(trigger_id: string, view: unknown): Promise<void> {
+    const res = (await this.api('views.open', { trigger_id, view })) as { ok: boolean };
+    if (!res.ok) throw Error('Could not open Slack modal');
+  }
+
   public readonly chat = {
     postMessage: async ({
       channel,
       text,
       thread_ts,
+      blocks,
     }: {
       channel: string;
       text: string;
       thread_ts?: string;
+      blocks?: unknown[];
     }) => {
       try {
-        const resp: any = await this.api('chat.postMessage', { channel, text, thread_ts });
+        const resp: any = await this.api('chat.postMessage', {
+          channel,
+          text,
+          thread_ts,
+          ...(blocks ? { blocks, unfurl_links: false, unfurl_media: false } : {}),
+        });
         if (!resp || resp.ok !== true) {
           const err = (resp && resp.error) || 'unknown_error';
           const warnings = Array.isArray(resp?.response_metadata?.warnings)
@@ -102,9 +114,24 @@ export class SlackClient {
         };
       }
     },
-    update: async ({ channel, ts, text }: { channel: string; ts: string; text: string }) => {
+    update: async ({
+      channel,
+      ts,
+      text,
+      blocks,
+    }: {
+      channel: string;
+      ts: string;
+      text: string;
+      blocks?: unknown[];
+    }) => {
       try {
-        const resp: any = await this.api('chat.update', { channel, ts, text });
+        const resp: any = await this.api('chat.update', {
+          channel,
+          ts,
+          text,
+          ...(blocks ? { blocks } : {}),
+        });
         if (!resp || resp.ok !== true) {
           const err = (resp && resp.error) || 'unknown_error';
           const warnings = Array.isArray(resp?.response_metadata?.warnings)

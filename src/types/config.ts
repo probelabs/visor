@@ -600,9 +600,33 @@ export interface SubgraphConfig {
 }
 
 /**
- * Configuration for a single check
+ * One field in a human checkpoint
  */
+export interface InteractionQuestion {
+  id: string;
+  type: 'single_choice' | 'multiple_choice' | 'text' | 'confirmation';
+  label: string;
+  required?: boolean;
+  options?: string[];
+  allow_custom?: boolean;
+}
+
+export interface InteractionConfig {
+  enabled: boolean;
+  /** Idle time allowed for the checkpoint, in seconds. */
+  timeout?: number;
+  presentation?: 'summary' | 'walk';
+  questions?: InteractionQuestion[];
+  /** Additional instructions for AI-generated questions only. */
+  instructions?: string;
+  /** Optional mapping from a verified output field to a reaction on the initiating message. */
+  reactions?: { field: string; map: Record<string, string> };
+}
+
+/** Configuration for a single check */
 export interface CheckConfig {
+  /** Optional interactive checkpoint or result marker. */
+  interaction?: InteractionConfig;
   /** Type of check to perform (defaults to 'ai' if not specified) */
   type?: ConfigCheckType;
   /** AI prompt for the check - can be inline string or file path (auto-detected) - required for AI checks */
