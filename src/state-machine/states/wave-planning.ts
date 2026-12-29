@@ -1,3 +1,4 @@
+import { currentInteraction } from '../../interactions/run';
 /**
  * WavePlanning State Handler
  *
@@ -446,7 +447,12 @@ export async function handleWavePlanning(
       throw new Error('Dependency graph not available');
     }
 
-    state.levelQueue = [...context.dependencyGraph.executionOrder];
+    const restored = currentInteraction()?.plan(context);
+    state.levelQueue = restored
+      ? context.dependencyGraph.executionOrder
+          .map(level => ({ ...level, parallel: level.parallel.filter(id => !restored.has(id)) }))
+          .filter(level => level.parallel.length)
+      : [...context.dependencyGraph.executionOrder];
 
     if (context.debug) {
       logger.info(

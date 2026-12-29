@@ -1,3 +1,6 @@
+import { SlackInteractions } from './interactions';
+import { InteractionRun, interactionHash } from '../interactions/run';
+import type { Pending } from '../interactions/store';
 import WebSocket from 'ws';
 import { logger } from '../logger';
 import type { Runner } from '../runners/runner';
@@ -191,6 +194,16 @@ export class SlackSocketRunner implements Runner {
   }
 
   async start(): Promise<void> {
+    if (Object.values(this.cfg.checks || {}).some(c => c.interaction?.enabled))
+      await this.ensureClient();
+    const host = this.interactionHost();
+    if (host && !this.interactionSweep) {
+      const sweep = () =>
+        host.maintain().catch(() => logger.warn('[Interactions] Maintenance failed'));
+      void sweep();
+      this.interactionSweep = setInterval(sweep, 60000);
+      this.interactionSweep.unref();
+    }
     // Optional cache prewarming
     try {
       await this.ensureClient();
@@ -536,7 +549,45 @@ export class SlackSocketRunner implements Runner {
     return true;
   }
 
-  private async handleMessage(raw: string): Promise<void> {
+  private interactions?: SlackInteractions;
+  private interactionSweep?: ReturnType<typeof setInterval>;
+
+  private interactionHost() {
+    if (this.interactions) return this.interactions;
+    if (!Object.values(this.cfg.checks || {}).some(c => c.interaction?.enabled)) return;
+    if (!this.taskStore || !this.client)
+      throw Error('Slack interactions need a task store and Slack client');
+    this.interactions = new SlackInteractions(
+      this.taskStore,
+      this.client,
+      c => this.matchesAllowlist(c),
+      async p => {
+        // Re-enter the original authorized route. Never dispatch user-supplied
+        // answer text as a fresh Slack command or evaluate message triggers twice.
+        await this.handleMessage(
+          JSON.stringify({
+            type: 'events_api',
+            payload: {
+              team_id: p.team,
+              event: {
+                type: 'app_mention',
+                channel: p.channel,
+                user: p.user,
+                text: p.original,
+                thread_ts: p.thread,
+                ts: p.message,
+              },
+            },
+          }),
+          p
+        );
+      },
+      () => interactionHash(this.cfg)
+    );
+    return this.interactions;
+  }
+
+  private async handleMessage(raw: string, resumed?: Pending): Promise<void> {
     let env: any;
     try {
       env = JSON.parse(raw);
@@ -548,6 +599,22 @@ export class SlackSocketRunner implements Runner {
     }
     this.lastSlackEvent = Date.now();
     if (env.type === 'hello') return;
+    if (env.type === 'interactive' && env.payload && !this.draining) {
+      let acknowledged = false;
+      const ack = (payload?: unknown) => {
+        if (!acknowledged && env.envelope_id)
+          this.send({ envelope_id: env.envelope_id, ...(payload ? { payload } : {}) });
+        acknowledged = true;
+      };
+      try {
+        await this.interactionHost()?.interactive(env.payload, ack);
+      } catch {
+        logger.warn('[SlackSocket] Interaction failed');
+      } finally {
+        ack();
+      }
+      return;
+    }
     if (env.envelope_id) this.send({ envelope_id: env.envelope_id }); // ack ASAP
 
     // In drain mode, acknowledge messages but don't process new work
@@ -689,7 +756,7 @@ export class SlackSocketRunner implements Runner {
 
     // Evaluate message triggers (before mention gate so non-@mention messages can trigger workflows)
     let triggerMatched = false;
-    if (this.messageTriggerEvaluator) {
+    if (!resumed && this.messageTriggerEvaluator) {
       try {
         const matches = this.messageTriggerEvaluator.evaluate({
           channel: String(ev.channel || ''),
@@ -732,6 +799,36 @@ export class SlackSocketRunner implements Runner {
       return;
     }
 
+    const team = String(p.team_id || ev.team || '');
+    if (
+      !resumed &&
+      team &&
+      !ev.bot_id &&
+      !subtype &&
+      ev.user &&
+      ev.thread_ts &&
+      ev.ts &&
+      this.matchesAllowlist(ev.channel)
+    ) {
+      const owner = {
+        team,
+        channel: String(ev.channel),
+        thread: String(ev.thread_ts),
+        user: String(ev.user),
+      };
+      const host = this.interactionHost();
+      if (host?.store.find(owner)) {
+        if (this.firstDelivery(owner.channel + ':' + ev.ts))
+          await host.message(
+            owner,
+            String(ev.text || '')
+              .replace(/^<@[^>]+>\s*/, '')
+              .trim(),
+            ev.ts
+          );
+        return;
+      }
+    }
     // Gating: mentions / DM vs channel
     const channelId = String(ev.channel || '');
     // Only treat 1:1 DMs (D*) as DM-like; private channels/MPIMs (G*) require mentions.
@@ -780,7 +877,7 @@ export class SlackSocketRunner implements Runner {
 
     // A message and an app_mention can describe the same Slack post.
     const key = `${String(ev.channel || '-')}:${String(ev.ts || ev.event_ts || '-')}`;
-    if (!this.firstDelivery(key)) {
+    if (!resumed && !this.firstDelivery(key)) {
       if (process.env.VISOR_DEBUG === 'true') {
         logger.debug(`[SlackSocket] Dropping duplicate event key=${key}`);
       }
@@ -940,7 +1037,7 @@ export class SlackSocketRunner implements Runner {
       const channel = String(ev.channel || '');
       const threadTs = String(ev.thread_ts || ev.ts || ev.event_ts || '');
       const waiting = channel && threadTs ? mgr.getWaiting(channel, threadTs) : undefined;
-      const path = waiting?.snapshotPath;
+      const path = resumed ? undefined : waiting?.snapshotPath;
       const runEngine = new StateMachineExecutionEngine();
       // Ensure Slack client is initialized (lazy init for tests that don't call start())
       await this.ensureClient();
@@ -1008,6 +1105,12 @@ export class SlackSocketRunner implements Runner {
                 webhookContext: { webhookData: map, eventType: 'manual' },
                 debug: process.env.VISOR_DEBUG === 'true',
               } as any);
+            const host =
+              team && ev.user && !ev.bot_id && subtype !== 'bot_message'
+                ? this.interactionHost()
+                : undefined;
+            const interaction = host ? new InteractionRun(resumed) : undefined;
+            const hash = interaction ? interactionHash(this.cfg) : '';
             if (this.taskStore) {
               const { trackExecution } = await import('../agent-protocol/track-execution');
               const { isFrontendLiveUpdatesEnabled } = await import(
@@ -1026,6 +1129,17 @@ export class SlackSocketRunner implements Runner {
               await trackExecution(
                 {
                   taskStore: this.taskStore,
+                  resumeTaskId: resumed?.taskId,
+                  onInputRequired: async () => {
+                    if (!host || !interaction?.waiting) return false;
+                    await host.open(
+                      interaction,
+                      { team, channel: channelId, thread: threadTs, user: userId },
+                      String(ev.text || ''),
+                      hash
+                    );
+                    return true;
+                  },
                   source: 'slack',
                   workflowId: allChecks.join(','),
                   configPath: this.configPath,
@@ -1046,7 +1160,7 @@ export class SlackSocketRunner implements Runner {
                         : undefined,
                   },
                 },
-                execFn
+                interaction ? () => interaction.run(execFn) : execFn
               );
             } else {
               await execFn();
@@ -1672,6 +1786,8 @@ export class SlackSocketRunner implements Runner {
    * Stop the socket runner and clean up resources
    */
   async stop(): Promise<void> {
+    if (this.interactionSweep) clearInterval(this.interactionSweep);
+    this.interactionSweep = undefined;
     this.storageCleanupStop?.();
     this.storageCleanupStop = undefined;
     // Stop stale task sweep timer
