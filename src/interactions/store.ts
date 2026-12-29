@@ -17,6 +17,8 @@ export interface ResumeData {
   route?: { intent: string; topic: string; skills: string[]; tags: string[] };
   taskId: string;
   openedAt?: number;
+  automation?: { job: string; digest: string };
+  teams?: import('../teams/adapter').TeamsMessageInfo;
   prior?: { title: string; answers: Record<string, string> }[];
 }
 export interface Pending extends Owner, ResumeData {
@@ -67,17 +69,25 @@ export class QuestionStore {
       .run(row);
     return this.parse(row)!;
   }
-  attach(p: Pending, message: string) {
+  pendingJob(job: string) {
+    return !!this.db
+      .prepare(
+        "SELECT id FROM interaction_requests WHERE json_extract(payload,'$.automation.job')=? AND status IN ('waiting','ready','running') LIMIT 1"
+      )
+      .get(job);
+  }
+  attach(p: Pending, message: string, root = false) {
     if (
       !message ||
       !this.db
         .prepare(
-          "UPDATE interaction_requests SET message=? WHERE id=? AND message='' AND status='waiting'"
+          "UPDATE interaction_requests SET message=?,thread=CASE WHEN ?=1 THEN ? ELSE thread END WHERE id=? AND message='' AND status='waiting'"
         )
-        .run(message, p.id).changes
+        .run(message, Number(root), message, p.id).changes
     )
       throw Error('Cannot attach interaction card');
     p.message = message;
+    if (root) p.thread = message;
   }
   replaceCard(p: Pending, message: string) {
     this.db
@@ -129,22 +139,47 @@ export class QuestionStore {
     if (op === 'submit') p.status = 'ready';
     return true;
   }
-  ready() {
+  // A card without an acknowledged message ID cannot safely be replayed.
+  abandonUndelivered(teams = false) {
     return this.db
-      .prepare("SELECT id FROM interaction_requests WHERE status='ready' AND expires>? LIMIT 10")
-      .all(Date.now()) as { id: string }[];
+      .prepare(
+        `DELETE FROM interaction_requests WHERE status='waiting' AND message='' AND (team LIKE 'teams:%')=? AND json_extract(payload,'$.openedAt') < ? RETURNING json_extract(payload,'$.taskId') AS taskId`
+      )
+      .all(Number(teams), Date.now() - 120000) as { taskId: string }[];
+  }
+  ready(teams = false) {
+    return this.db
+      .prepare(
+        "SELECT id FROM interaction_requests WHERE status='ready' AND expires>? AND (team LIKE 'teams:%')=? LIMIT 10"
+      )
+      .all(Date.now(), Number(teams)) as { id: string }[];
   }
   claim(id: string) {
     return this.parse(
       this.db
         .prepare(
-          "UPDATE interaction_requests SET status='running' WHERE id=? AND status='ready' AND expires>? RETURNING *"
+          "UPDATE interaction_requests SET status='running',payload=json_set(payload,'$.claimedAt',?) WHERE id=? AND status='ready' AND expires>? RETURNING *"
         )
-        .get(id, Date.now())
+        .get(Date.now(), id, Date.now())
     );
   }
   finish(id: string) {
     this.db.prepare('DELETE FROM interaction_requests WHERE id=?').run(id);
+  }
+  abandonClaimed(teams = false) {
+    // Lost executor between claim and trackExecution. Never replay an
+    // uncertain action. A new question on the same task owns the wait.
+    return this.db
+      .prepare(
+        `DELETE FROM interaction_requests AS lost
+      WHERE status='running' AND (team LIKE 'teams:%')=?
+      AND json_extract(payload,'$.claimedAt')<?
+      AND json_extract(payload,'$.taskId') IN (SELECT id FROM agent_tasks WHERE state='input_required')
+      AND NOT EXISTS (SELECT 1 FROM interaction_requests AS live
+        WHERE live.id!=lost.id AND json_extract(live.payload,'$.taskId')=json_extract(lost.payload,'$.taskId'))
+      RETURNING json_extract(payload,'$.taskId') as taskId`
+      )
+      .all(Number(teams), Date.now() - 120000) as { taskId: string }[];
   }
   interrupted() {
     // A lost executor may have already performed effects. Never automatically
@@ -155,11 +190,11 @@ export class QuestionStore {
       )
       .run();
   }
-  expire() {
+  expire(teams = false) {
     return this.db
       .prepare(
-        "DELETE FROM interaction_requests WHERE expires<=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId,channel,message"
+        "DELETE FROM interaction_requests WHERE expires<=? AND (team LIKE 'teams:%')=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId,channel,message"
       )
-      .all(Date.now()) as { taskId: string; channel: string; message: string }[];
+      .all(Date.now(), Number(teams)) as { taskId: string; channel: string; message: string }[];
   }
 }

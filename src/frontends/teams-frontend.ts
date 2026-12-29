@@ -43,6 +43,7 @@ export class TeamsFrontend implements Frontend {
     this.subs.push(
       bus.on('CheckCompleted', async (env: any) => {
         const ev = (env && env.payload) || env;
+        if (ev.result?.awaitingHumanInput) return;
         await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});
       })
     );

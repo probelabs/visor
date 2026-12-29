@@ -23,6 +23,8 @@ import { toSlackMessageTrigger, type MessageTrigger } from '../scheduler/store/t
 
 type SlackSocketConfig = {
   appToken?: string; // xapp- token
+  /** Receive signed callbacks from the embedding HTTP server instead of connecting a socket. */
+  httpSigningSecret?: string;
   endpoint?: string; // reuse http_input endpoint for injection
   mentions?: 'direct' | 'all';
   threads?: 'required' | 'any';
@@ -52,6 +54,7 @@ function buildSlackMessageText(ev: any, payloadForContext: any): string {
 export class SlackSocketRunner implements Runner {
   readonly name = 'slack';
   private appToken: string;
+  private readonly httpSigningSecret?: string;
   private endpoint: string;
   private mentions: 'direct' | 'all' = 'direct';
   private threads: 'required' | 'any' = 'any';
@@ -92,7 +95,9 @@ export class SlackSocketRunner implements Runner {
 
   constructor(engine: StateMachineExecutionEngine, cfg: VisorConfig, opts: SlackSocketConfig) {
     const app = opts.appToken || process.env.SLACK_APP_TOKEN || '';
-    if (!app) throw new Error('SLACK_APP_TOKEN (xapp-…) is required for Socket Mode');
+    this.httpSigningSecret = opts.httpSigningSecret;
+    if (!app && !this.httpSigningSecret)
+      throw new Error('SLACK_APP_TOKEN (xapp-…) is required for Socket Mode');
     this.appToken = app;
     this.endpoint = opts.endpoint || '/bots/slack/support';
     this.mentions = opts.mentions || 'direct';
@@ -121,6 +126,7 @@ export class SlackSocketRunner implements Runner {
   /** Hot-swap the config used for future requests (does not affect in-flight ones). */
   updateConfig(cfg: VisorConfig): void {
     this.cfg = cfg;
+    this.genericScheduler?.updateDecisionConfig(cfg);
     this.initMessageTriggersAsync().catch(err => {
       logger.warn(
         `[SlackSocket] Failed to reload message triggers: ${err instanceof Error ? err.message : err}`
@@ -197,13 +203,6 @@ export class SlackSocketRunner implements Runner {
     if (Object.values(this.cfg.checks || {}).some(c => c.interaction?.enabled))
       await this.ensureClient();
     const host = this.interactionHost();
-    if (host && !this.interactionSweep) {
-      const sweep = () =>
-        host.maintain().catch(() => logger.warn('[Interactions] Maintenance failed'));
-      void sweep();
-      this.interactionSweep = setInterval(sweep, 60000);
-      this.interactionSweep.unref();
-    }
     // Optional cache prewarming
     try {
       await this.ensureClient();
@@ -257,6 +256,7 @@ export class SlackSocketRunner implements Runner {
         });
         setSchedulerInstance(this.genericScheduler);
         this.genericScheduler.setEngine(this.engine);
+        if (host) this.genericScheduler.setInteractionDelivery(host);
         if (this.taskStore) this.genericScheduler.setTaskStore(this.taskStore, this.configPath);
 
         // Pass Slack client to scheduler so it can inject into workflow executions
@@ -286,6 +286,13 @@ export class SlackSocketRunner implements Runner {
     } catch (e) {
       logger.warn(`[SlackSocket] Scheduler init failed: ${e instanceof Error ? e.message : e}`);
     }
+    if (host && !this.interactionSweep) {
+      const sweep = () =>
+        host.maintain().catch(() => logger.warn('[Interactions] Maintenance failed'));
+      void sweep();
+      this.interactionSweep = setInterval(sweep, 60000);
+      this.interactionSweep.unref();
+    }
 
     // Start background GitHub App token refresh timer (no-op if no App credentials)
     try {
@@ -293,8 +300,10 @@ export class SlackSocketRunner implements Runner {
       startTokenRefreshTimer();
     } catch {}
 
-    const url = await this.openConnection();
-    await this.connect(url);
+    if (!this.httpSigningSecret) {
+      const url = await this.openConnection();
+      await this.connect(url);
+    }
 
     this.storageCleanupStop?.();
     this.storageCleanupStop = startPeriodicStorageCleanup('SlackSocket');
@@ -562,6 +571,10 @@ export class SlackSocketRunner implements Runner {
       this.client,
       c => this.matchesAllowlist(c),
       async p => {
+        if (p.automation) {
+          if (!this.genericScheduler) throw Error('Scheduler unavailable');
+          return this.genericScheduler.resumeInteraction(p);
+        }
         // Re-enter the original authorized route. Never dispatch user-supplied
         // answer text as a fresh Slack command or evaluate message triggers twice.
         await this.handleMessage(
@@ -585,6 +598,48 @@ export class SlackSocketRunner implements Runner {
       () => interactionHash(this.cfg)
     );
     return this.interactions;
+  }
+
+  // Hosts supply the exact signed body. Do not pass parsed objects through
+  // the generic webhook runner or accept an unverified interactive payload.
+  async handleSignedRequest(
+    headers: Record<string, string | string[] | undefined>,
+    raw: string,
+    respond: (status: number, body?: unknown) => void
+  ) {
+    const { verifySlackSignature } = await import('./signature');
+    if (!this.httpSigningSecret || !verifySlackSignature(headers, raw, this.httpSigningSecret))
+      return respond(401);
+    if (this.draining) return respond(503);
+    let body: any;
+    try {
+      body = JSON.parse(
+        raw.startsWith('payload=') ? new URLSearchParams(raw).get('payload') || '' : raw
+      );
+    } catch {
+      return respond(400);
+    }
+    if (body?.type === 'url_verification' && typeof body.challenge === 'string')
+      return respond(200, { challenge: body.challenge });
+    if (body?.type === 'event_callback' && body.event) {
+      respond(200);
+      return this.handleMessage(JSON.stringify({ type: 'events_api', payload: body }));
+    }
+    if (!['block_actions', 'view_submission'].includes(body?.type)) return respond(400);
+    const host = this.interactionHost();
+    if (!host) return respond(503);
+    let sent = false;
+    const ack = (data?: unknown) => {
+      if (!sent) {
+        sent = true;
+        respond(200, data);
+      }
+    };
+    try {
+      await host.interactive(body, ack);
+    } finally {
+      ack();
+    }
   }
 
   private async handleMessage(raw: string, resumed?: Pending): Promise<void> {
@@ -822,6 +877,7 @@ export class SlackSocketRunner implements Runner {
           let text = 'Workspace is busy. Retry after the current step finishes.';
           try {
             const n = host.drafts.forget(owner);
+            if (n) (await import('../interactions/events')).recordInteraction('slack', 'forgotten');
             text = n
               ? 'Forgot your saved draft files in this thread.'
               : 'No saved draft files in this thread.';
@@ -915,6 +971,9 @@ export class SlackSocketRunner implements Runner {
         .replace(/<@[A-Z0-9]+>/g, '')
         .trim();
       if (adapter && channel && rootTs && ts) {
+        // The same thread may now contain submitted answers and edits to
+        // previous bot messages. Never classify a new step on a stale snapshot.
+        if (ev.thread_ts && this.interactions) adapter.invalidateCache?.(channel, rootTs);
         const conversation = await adapter.fetchConversation(channel, rootTs, {
           ts,
           user,

@@ -7,23 +7,8 @@ import type { TaskStore } from '../agent-protocol/task-store';
 import type { InteractionRun } from '../interactions/run';
 import { logger } from '../logger';
 
-import { trace } from '../telemetry/lazy-otel';
-
-function record(outcome: string, p?: Pending) {
-  try {
-    const span = trace.getTracer('visor.interactions').startSpan('visor.interaction', {
-      attributes: {
-        'interaction.surface': 'slack',
-        'interaction.outcome': outcome,
-        ...(p?.openedAt ? { 'interaction.elapsed_ms': Math.max(0, Date.now() - p.openedAt) } : {}),
-      },
-    });
-    span.end();
-  } catch {
-    /* telemetry must not interrupt the workflow */
-  }
-}
-
+import { recordInteraction } from '../interactions/events';
+const record = recordInteraction.bind(null, 'slack');
 export class SlackInteractions {
   readonly store: QuestionStore;
   readonly drafts: DraftStore;
@@ -39,16 +24,66 @@ export class SlackInteractions {
     this.store = new QuestionStore(sqlite.getDatabase());
     this.drafts = new DraftStore(sqlite.getDatabase());
   }
-  async open(run: InteractionRun, owner: Owner, original: string, hash: string) {
+  pendingJob(job: string) {
+    return this.store.pendingJob(job);
+  }
+  async verifyOwner(user: string, channel?: string) {
+    if (!/^U[A-Z0-9]{5,}$/.test(user)) throw Error('Expected one Slack user ID');
+    const team = this.client.workspaceId;
+    const info = await this.client.getUserInfo(user);
+    const u = info.user;
+    if (
+      !team ||
+      !info.ok ||
+      !u ||
+      u.id !== user ||
+      u.team_id !== team ||
+      u.deleted ||
+      u.is_bot ||
+      u.is_app_user
+    )
+      throw Error('Slack decision owner unavailable');
+    const dm = await this.client.openDM(user);
+    if (
+      !dm.ok ||
+      !dm.channel?.startsWith('D') ||
+      (channel && dm.channel !== channel) ||
+      !this.allowed(dm.channel)
+    )
+      throw Error('Cannot deliver private question');
+    return { team, user, channel: dm.channel };
+  }
+  async askOwner(
+    run: InteractionRun,
+    user: string,
+    automation: NonNullable<Pending['automation']>
+  ) {
+    const owner = await this.verifyOwner(user, run.previous?.channel);
+    await this.open(
+      run,
+      { ...owner, thread: run.previous?.thread || 'pending:' + automation.job },
+      '',
+      this.hash(),
+      automation
+    );
+  }
+  async open(
+    run: InteractionRun,
+    owner: Owner,
+    original: string,
+    hash: string,
+    automation?: Pending['automation']
+  ) {
     const waiting = run.waiting!;
     const taskId = logger.getCurrentTaskId();
     if (!taskId || !Object.values(owner).every(Boolean) || !this.allowed(owner.channel))
       throw Error('Missing interaction owner or task');
-    record('requested');
+    const start = Date.now();
     const p = this.store.open(
       owner,
       {
         check: waiting.step,
+        automation,
         taskId,
         configHash: hash,
         original,
@@ -67,15 +102,16 @@ export class SlackInteractions {
       waiting.cfg.timeout
     );
     try {
+      record('requested', p);
       this.tasks.updateTaskState(taskId, 'input_required');
       const posted = await this.client.chat.postMessage({
         channel: p.channel,
-        thread_ts: p.thread,
+        thread_ts: automation && !run.previous ? undefined : p.thread,
         ...card(p),
       });
       if (!posted.ok || !posted.ts) throw Error('Could not deliver interaction');
-      this.store.attach(p, posted.ts);
-      record('delivered', p);
+      this.store.attach(p, posted.ts, !!automation && !run.previous);
+      record('delivered', p, start);
     } catch (e) {
       record('delivery_failed', p);
       this.store.finish(p.id);
@@ -83,6 +119,7 @@ export class SlackInteractions {
     }
   }
   private async redraw(p: Pending, closed?: string) {
+    const start = Date.now();
     const result = await this.client.chat.update({
       channel: p.channel,
       ts: p.message,
@@ -98,7 +135,10 @@ export class SlackInteractions {
           }
         : card(p)),
     });
+    if (result.ok && p.status === 'running' && closed === 'Answers confirmed. Continuing…')
+      record('updated', p, start);
     if (!result.ok && !closed) {
+      record('fallback', p);
       // An old message is already fenced by revision. Restore controls on a new card.
       const replacement = await this.client.chat.postMessage({
         channel: p.channel,
@@ -127,6 +167,7 @@ export class SlackInteractions {
     if (command === 'stop') {
       if (this.store.change(p, 'cancel')) {
         this.tasks.updateTaskState(p.taskId, 'canceled');
+        record('canceled', p);
         await this.redraw(p, 'Stopped. No answers submitted.');
       }
     } else if (command === confirmText(p) && p.decision.review && !missing(p.decision).length) {
@@ -148,6 +189,12 @@ export class SlackInteractions {
   // Only process authenticated Socket Mode envelopes. The actor, workspace and
   // message must all match. A modal carries just an opaque ID and revision.
   async interactive(payload: any, ack: (body?: unknown) => void) {
+    const started = Date.now();
+    const acknowledge = ack;
+    ack = body => {
+      acknowledge(body);
+      record('ack', undefined, started);
+    };
     const submit =
       payload.type === 'view_submission' && payload.view?.callback_id === 'visor:questions';
     const action = payload.type === 'block_actions' ? payload.actions?.[0] : undefined;
@@ -221,6 +268,7 @@ export class SlackInteractions {
       case 'cancel':
         if (!this.store.change(p, 'cancel')) return;
         this.tasks.updateTaskState(p.taskId, 'canceled');
+        record('canceled', p);
         await this.redraw(p, 'Stopped. No answers submitted.');
         return;
       default:
@@ -229,13 +277,16 @@ export class SlackInteractions {
     if (this.store.change(p, 'edit')) await this.redraw(p);
   }
   async process(id: string) {
+    const start = Date.now();
     const p = this.store.claim(id);
     if (!p) return;
     try {
       if (!this.allowed(p.channel) || p.configHash !== this.hash())
         throw Error('Invalid continuation');
-      await this.redraw(p, 'Answers confirmed. Continuing…').catch(() => {});
       record('accepted', p);
+      await this.redraw(p, 'Answers confirmed. Continuing…').catch(() =>
+        record('delivery_failed', p)
+      );
       await this.resume(p);
       const state = this.tasks.getTask(p.taskId)?.status.state;
       if (state === 'input_required' && this.store.find(p)?.id !== undefined) {
@@ -243,7 +294,7 @@ export class SlackInteractions {
       } else if (state === 'completed')
         await this.redraw(p, 'Answers recorded. Workflow complete.');
       else throw Error('Continuation did not finish');
-      record('resumed', p);
+      record('resumed', p, start);
     } catch {
       const state = this.tasks.getTask(p.taskId)?.status.state;
       if (state === 'working' || state === 'input_required')
@@ -251,7 +302,7 @@ export class SlackInteractions {
       await this.redraw(p, 'Unable to continue safely. The workflow was not restarted.').catch(
         () => {}
       );
-      record('resume_failed', p);
+      record('resume_failed', p, start);
       logger.warn('[Interactions] Continuation failed');
     } finally {
       this.store.finish(p.id);
@@ -259,6 +310,15 @@ export class SlackInteractions {
   }
   async maintain() {
     this.store.interrupted();
+    for (const row of this.store.abandonClaimed()) {
+      if (this.tasks.getTask(row.taskId)?.status.state === 'input_required')
+        this.tasks.updateTaskState(row.taskId, 'failed');
+    }
+    for (const { taskId } of this.store.abandonUndelivered()) {
+      if (this.tasks.getTask(taskId)?.status.state === 'input_required')
+        this.tasks.updateTaskState(taskId, 'failed');
+      record('delivery_failed');
+    }
     this.drafts.sweep();
     for (const { taskId, channel, message } of this.store.expire()) {
       record('expired');
