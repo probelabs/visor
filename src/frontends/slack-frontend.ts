@@ -1,3 +1,4 @@
+import { ResultCards } from '../slack/result-card';
 import { currentInteraction } from '../interactions/run';
 /**
  * Slack Frontend for Visor workflows.
@@ -117,6 +118,7 @@ export class SlackFrontend implements Frontend {
       }
     } catch {}
 
+    const cards = new ResultCards();
     // Listen to check lifecycle; we only post on completion/error (no queued placeholders)
     this.subs.push(
       bus.on('CheckCompleted', async (env: any) => {
@@ -168,6 +170,22 @@ export class SlackFrontend implements Frontend {
         if ((ctx.config as any)?.checks?.[ev.checkId]?.type === 'workflow') {
           if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
           else this.incompleteWorkflows.delete(ev.checkId);
+        }
+        if (mapping?.enabled && mapping.view_from) {
+          const origin = this.getInboundSlackPayload(ctx)?.event;
+          const client = this.getSlack(ctx);
+          if (client && origin?.channel && origin.ts) {
+            const pending = cards
+              .publish(client, origin.channel, origin.thread_ts || origin.ts, mapping, ev.result)
+              .catch(() => {
+                ctx.logger.warn('[slack-frontend] Could not deliver workflow summary');
+              });
+            this.pendingReplies.add(pending);
+            await pending;
+            this.pendingReplies.delete(pending);
+            await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {});
+            return;
+          }
         }
         // For chat-style AI checks, post direct replies into the Slack thread
         const reply = this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});

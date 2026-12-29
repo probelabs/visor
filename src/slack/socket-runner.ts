@@ -817,6 +817,25 @@ export class SlackSocketRunner implements Runner {
         user: String(ev.user),
       };
       const host = this.interactionHost();
+      if (host && /^forget workspace$/i.test(String(ev.text || '').trim())) {
+        if (this.firstDelivery(owner.channel + ':' + ev.ts)) {
+          let text = 'Workspace is busy. Retry after the current step finishes.';
+          try {
+            const n = host.drafts.forget(owner);
+            text = n
+              ? 'Forgot your saved draft files in this thread.'
+              : 'No saved draft files in this thread.';
+          } catch {
+            /* do not expose database details */
+          }
+          await this.client?.chat.postMessage({
+            channel: owner.channel,
+            thread_ts: owner.thread,
+            text,
+          });
+        }
+        return;
+      }
       if (host?.store.find(owner)) {
         if (this.firstDelivery(owner.channel + ':' + ev.ts))
           await host.message(
@@ -1111,6 +1130,12 @@ export class SlackSocketRunner implements Runner {
                 : undefined;
             const interaction = host ? new InteractionRun(resumed) : undefined;
             const hash = interaction ? interactionHash(this.cfg) : '';
+            if (interaction && host)
+              interaction.drafts = {
+                store: host.drafts,
+                owner: { team, channel: channelId, thread: threadTs, user: userId },
+                config: hash,
+              };
             if (this.taskStore) {
               const { trackExecution } = await import('../agent-protocol/track-execution');
               const { isFrontendLiveUpdatesEnabled } = await import(

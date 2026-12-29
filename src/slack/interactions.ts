@@ -1,3 +1,4 @@
+import { DraftStore } from '../interactions/artifacts';
 import type { SlackClient } from './client';
 import { QuestionStore, type Pending, type Owner } from '../interactions/store';
 import { choices, missing, reply, setAnswer } from '../interactions/questions';
@@ -25,6 +26,7 @@ function record(outcome: string, p?: Pending) {
 
 export class SlackInteractions {
   readonly store: QuestionStore;
+  readonly drafts: DraftStore;
   constructor(
     private tasks: TaskStore,
     private client: SlackClient,
@@ -35,12 +37,14 @@ export class SlackInteractions {
     const sqlite = tasks as TaskStore & { getDatabase: () => import('better-sqlite3').Database };
     if (!sqlite.getDatabase) throw Error('Durable Slack interactions require SQLite task tracking');
     this.store = new QuestionStore(sqlite.getDatabase());
+    this.drafts = new DraftStore(sqlite.getDatabase());
   }
   async open(run: InteractionRun, owner: Owner, original: string, hash: string) {
     const waiting = run.waiting!;
     const taskId = logger.getCurrentTaskId();
     if (!taskId || !Object.values(owner).every(Boolean) || !this.allowed(owner.channel))
       throw Error('Missing interaction owner or task');
+    record('requested');
     const p = this.store.open(
       owner,
       {
@@ -190,6 +194,13 @@ export class SlackInteractions {
       case 'walk':
         d.walk = !d.walk;
         break;
+      case 'suggest': {
+        const suggestion = d.suggestions?.[qid];
+        if (!suggestion || d.answers[qid] || typeof suggestion !== 'string') return;
+        setAnswer(d, qid, suggestion);
+        d.review = !missing(d).length;
+        break;
+      }
       case 'pick': {
         const q = d.form.questions.find(q => q.id === qid);
         if (!q || q.type === 'multiple_choice' || !/^[0-9]$/.test(index)) return;
@@ -248,10 +259,17 @@ export class SlackInteractions {
   }
   async maintain() {
     this.store.interrupted();
-    for (const { taskId } of this.store.expire()) {
+    this.drafts.sweep();
+    for (const { taskId, channel, message } of this.store.expire()) {
       record('expired');
       if (this.tasks.getTask(taskId)?.status.state === 'input_required')
         this.tasks.updateTaskState(taskId, 'canceled');
+      if (message && this.allowed(channel)) {
+        const text = 'This request expired. Start a new request to continue.';
+        await this.client.chat
+          .update({ channel, ts: message, text, blocks: [] })
+          .catch(() => record('delivery_failed'));
+      }
     }
     for (const { id } of this.store.ready()) await this.process(id);
   }
