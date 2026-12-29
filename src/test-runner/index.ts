@@ -1100,6 +1100,33 @@ export class VisorTestRunner {
         caseResults.push({ name: _case.name, passed: false, errors: [beforeRes.error!] });
         return { name: _case.name, failed: 1 };
       }
+      if (_case.slack_scenario) {
+        try {
+          for (const key of [
+            'event',
+            'flow',
+            'conversation',
+            'expect',
+            'mocks',
+            'fixture',
+            'workflow_input',
+            'env',
+            'routing',
+          ]) {
+            if (key in _case) throw Error('slack_scenario cannot be combined with ' + key);
+          }
+          const { runSlackScenario } = await import('./slack-scenario');
+          await runSlackScenario(cfg, _case.slack_scenario);
+          caseResults.push({ name: _case.name, passed: true });
+          return { name: _case.name, failed: 0 };
+        } catch (e) {
+          caseResults.push({ name: _case.name, passed: false, errors: [String(e)] });
+          return { name: _case.name, failed: 1 };
+        } finally {
+          await this.runHook(caseHooks.after, 'after (' + _case.name + ')', suiteCwd);
+          await this.runHook(suiteHooks.after_each, 'after_each', suiteCwd);
+        }
+      }
       if (Array.isArray((_case as any).flow) && (_case as any).flow.length > 0) {
         try {
           const flowRes = await this.runFlowCase(

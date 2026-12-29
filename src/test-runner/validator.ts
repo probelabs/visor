@@ -221,6 +221,50 @@ const schema: any = {
         workflow_input: { type: 'object' },
         hooks: { $ref: '#/$defs/caseHooks' },
         expect: { $ref: '#/$defs/expectBlock' },
+        slack_scenario: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['expect'],
+            oneOf: ['mention', 'click', 'reply', 'submit', 'restart'].map(key => ({
+              required: [key],
+            })),
+            properties: {
+              mention: { type: 'string', minLength: 1 },
+              click: { type: 'string', minLength: 1 },
+              reply: { type: 'string', minLength: 1 },
+              restart: { const: true },
+              submit: {
+                type: 'object',
+                additionalProperties: {
+                  oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+                },
+              },
+              expect: {
+                type: 'object',
+                minProperties: 1,
+                additionalProperties: false,
+                properties: {
+                  state: { type: 'string' },
+                  text: { type: 'string', minLength: 1 },
+                  result: { type: 'string', minLength: 1 },
+                  ...Object.fromEntries(
+                    ['buttons', 'fields', 'added', 'removed'].map(k => [
+                      k,
+                      {
+                        type: 'array',
+                        items: { type: 'string' },
+                        minItems: k === 'buttons' ? 1 : 0,
+                      },
+                    ])
+                  ),
+                },
+              },
+            },
+          },
+        },
         // Flow cases
         flow: {
           type: 'array',
@@ -244,7 +288,12 @@ const schema: any = {
         },
       },
       required: ['name'],
-      anyOf: [{ required: ['event'] }, { required: ['flow'] }, { required: ['conversation'] }],
+      anyOf: [
+        { required: ['slack_scenario'] },
+        { required: ['event'] },
+        { required: ['flow'] },
+        { required: ['conversation'] },
+      ],
     },
     flowStage: {
       type: 'object',

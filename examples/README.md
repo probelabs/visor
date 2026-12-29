@@ -604,3 +604,7 @@ Notes:
   Run `git clean -fdx` or delete the files manually to reset.
 - The `routing` block supports `max_loops` and default retry policies; step-level settings override defaults.
 - See `docs/failure-routing-rfc.md` for full semantics.
+
+### Slack decisions and emoji reactions
+
+Run `visor test --config examples/interactions/rollout.tests.yaml` with Visor 0.1.218 or newer. The [rollout example](interactions/rollout.tests.yaml) tests a restart between answers, form submission, cancellation and the emoji chosen from a workflow result. It uses a local recording client.
