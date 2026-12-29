@@ -1630,6 +1630,10 @@ var init_config_schema = __esm({
         CheckConfig: {
           type: "object",
           properties: {
+            interaction: {
+              $ref: "#/definitions/InteractionConfig",
+              description: "Optional interactive checkpoint or result marker."
+            },
             type: {
               $ref: "#/definitions/ConfigCheckType",
               description: "Type of check to perform (defaults to 'ai' if not specified)"
@@ -2198,7 +2202,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2214,7 +2218,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2312,6 +2316,87 @@ var init_config_schema = __esm({
           },
           additionalProperties: false,
           description: "Configuration for a single check",
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        InteractionConfig: {
+          type: "object",
+          properties: {
+            enabled: {
+              type: "boolean"
+            },
+            timeout: {
+              type: "number",
+              description: "Idle time allowed for the checkpoint, in seconds."
+            },
+            presentation: {
+              type: "string",
+              enum: ["summary", "walk"]
+            },
+            questions: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/InteractionQuestion"
+              }
+            },
+            instructions: {
+              type: "string",
+              description: "Additional instructions for AI-generated questions only."
+            },
+            reactions: {
+              type: "object",
+              properties: {
+                field: {
+                  type: "string"
+                },
+                map: {
+                  $ref: "#/definitions/Record%3Cstring%2Cstring%3E"
+                }
+              },
+              required: ["field", "map"],
+              additionalProperties: false,
+              description: "Optional mapping from a verified output field to a reaction on the initiating message.",
+              patternProperties: {
+                "^x-": {}
+              }
+            }
+          },
+          required: ["enabled"],
+          additionalProperties: false,
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        InteractionQuestion: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string"
+            },
+            type: {
+              type: "string",
+              enum: ["single_choice", "multiple_choice", "text", "confirmation"]
+            },
+            label: {
+              type: "string"
+            },
+            required: {
+              type: "boolean"
+            },
+            options: {
+              type: "array",
+              items: {
+                type: "string"
+              }
+            },
+            allow_custom: {
+              type: "boolean"
+            }
+          },
+          required: ["id", "type", "label"],
+          additionalProperties: false,
+          description: "One field in a human checkpoint",
           patternProperties: {
             "^x-": {}
           }
@@ -3171,7 +3256,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3186,13 +3271,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>": {
+        "Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>": {
+        "Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>": {
           type: "object",
           additionalProperties: false
         },
@@ -7140,4 +7225,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-FXRRLB67.mjs.map
+//# sourceMappingURL=chunk-DN2AQM3R.mjs.map

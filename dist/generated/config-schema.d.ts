@@ -667,6 +667,10 @@ export declare const configSchema: {
         readonly CheckConfig: {
             readonly type: "object";
             readonly properties: {
+                readonly interaction: {
+                    readonly $ref: "#/definitions/InteractionConfig";
+                    readonly description: "Optional interactive checkpoint or result marker.";
+                };
                 readonly type: {
                     readonly $ref: "#/definitions/ConfigCheckType";
                     readonly description: "Type of check to perform (defaults to 'ai' if not specified)";
@@ -1211,7 +1215,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1227,7 +1231,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1322,6 +1326,87 @@ export declare const configSchema: {
             };
             readonly additionalProperties: false;
             readonly description: "Configuration for a single check";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly InteractionConfig: {
+            readonly type: "object";
+            readonly properties: {
+                readonly enabled: {
+                    readonly type: "boolean";
+                };
+                readonly timeout: {
+                    readonly type: "number";
+                    readonly description: "Idle time allowed for the checkpoint, in seconds.";
+                };
+                readonly presentation: {
+                    readonly type: "string";
+                    readonly enum: readonly ["summary", "walk"];
+                };
+                readonly questions: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly $ref: "#/definitions/InteractionQuestion";
+                    };
+                };
+                readonly instructions: {
+                    readonly type: "string";
+                    readonly description: "Additional instructions for AI-generated questions only.";
+                };
+                readonly reactions: {
+                    readonly type: "object";
+                    readonly properties: {
+                        readonly field: {
+                            readonly type: "string";
+                        };
+                        readonly map: {
+                            readonly $ref: "#/definitions/Record%3Cstring%2Cstring%3E";
+                        };
+                    };
+                    readonly required: readonly ["field", "map"];
+                    readonly additionalProperties: false;
+                    readonly description: "Optional mapping from a verified output field to a reaction on the initiating message.";
+                    readonly patternProperties: {
+                        readonly '^x-': {};
+                    };
+                };
+            };
+            readonly required: readonly ["enabled"];
+            readonly additionalProperties: false;
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly InteractionQuestion: {
+            readonly type: "object";
+            readonly properties: {
+                readonly id: {
+                    readonly type: "string";
+                };
+                readonly type: {
+                    readonly type: "string";
+                    readonly enum: readonly ["single_choice", "multiple_choice", "text", "confirmation"];
+                };
+                readonly label: {
+                    readonly type: "string";
+                };
+                readonly required: {
+                    readonly type: "boolean";
+                };
+                readonly options: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                    };
+                };
+                readonly allow_custom: {
+                    readonly type: "boolean";
+                };
+            };
+            readonly required: readonly ["id", "type", "label"];
+            readonly additionalProperties: false;
+            readonly description: "One field in a human checkpoint";
             readonly patternProperties: {
                 readonly '^x-': {};
             };
@@ -2129,7 +2214,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2144,13 +2229,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>': {
+        readonly 'Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

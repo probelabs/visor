@@ -2,6 +2,65 @@ import {
   __esm
 } from "./chunk-J7LXIPZS.mjs";
 
+// src/interactions/questions.ts
+import Ajv from "ajv";
+var questionSchema, valid;
+var init_questions = __esm({
+  "src/interactions/questions.ts"() {
+    "use strict";
+    questionSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "questions"],
+      properties: {
+        title: { type: "string", minLength: 1, maxLength: 150 },
+        evidence: { type: "string", maxLength: 2400 },
+        questions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id", "label", "type"],
+            properties: {
+              id: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
+              label: { type: "string", minLength: 1, maxLength: 150 },
+              type: {
+                type: "string",
+                enum: ["text", "single_choice", "multiple_choice", "confirmation"]
+              },
+              required: { type: "boolean" },
+              allow_custom: { type: "boolean" },
+              options: {
+                type: "array",
+                minItems: 1,
+                maxItems: 10,
+                uniqueItems: true,
+                items: { type: "string", minLength: 1, maxLength: 64 }
+              }
+            }
+          }
+        }
+      }
+    };
+    valid = new Ajv().compile(questionSchema);
+  }
+});
+
+// src/interactions/run.ts
+import { AsyncLocalStorage } from "async_hooks";
+var active, currentInteraction, assistant;
+var init_run = __esm({
+  "src/interactions/run.ts"() {
+    "use strict";
+    init_questions();
+    active = new AsyncLocalStorage();
+    currentInteraction = () => active.getStore();
+    assistant = new AsyncLocalStorage();
+  }
+});
+
 // src/slack/markdown.ts
 import { spawn } from "child_process";
 import * as fs from "fs";
@@ -313,6 +372,8 @@ var init_markdown = __esm({
 });
 
 export {
+  currentInteraction,
+  init_run,
   renderMermaidToPng,
   replaceMermaidBlocks,
   extractFileSections,
@@ -321,4 +382,4 @@ export {
   chunkText,
   init_markdown
 };
-//# sourceMappingURL=chunk-SJHBRMHX.mjs.map
+//# sourceMappingURL=chunk-DVO3UVFS.mjs.map

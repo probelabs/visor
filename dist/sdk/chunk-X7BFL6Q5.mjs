@@ -160,7 +160,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "@probelabs/visor",
-      version: "0.1.214",
+      version: "0.1.215",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -390,4 +390,4 @@ export {
   init_instance_id,
   require_package
 };
-//# sourceMappingURL=chunk-OT4YXRU5.mjs.map
+//# sourceMappingURL=chunk-X7BFL6Q5.mjs.map

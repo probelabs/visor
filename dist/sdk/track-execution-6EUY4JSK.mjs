@@ -18,7 +18,7 @@ import {
   getInstanceId,
   init_instance_id,
   require_package
-} from "./chunk-OT4YXRU5.mjs";
+} from "./chunk-X7BFL6Q5.mjs";
 import {
   init_logger,
   logger
@@ -136,7 +136,7 @@ async function trackExecution(opts, executor) {
     parts: [{ text: messageText }]
   };
   const traceFile = source === "scheduler" ? void 0 : process.env.VISOR_FALLBACK_TRACE_FILE || void 0;
-  const task = taskStore.createTask({
+  const task = opts.resumeTaskId ? taskStore.getTask(opts.resumeTaskId) : taskStore.createTask({
     contextId: crypto.randomUUID(),
     requestMessage,
     workflowId,
@@ -150,6 +150,8 @@ async function trackExecution(opts, executor) {
       ...metadata
     }
   });
+  if (!task || opts.resumeTaskId && task.status.state !== "input_required")
+    throw Error("Task is not waiting for input");
   const instanceId = getInstanceId();
   return await logger.withTaskContext(task.id, async () => {
     taskStore.updateTaskState(task.id, "working");
@@ -252,6 +254,10 @@ async function trackExecution(opts, executor) {
         await liveUpdateManager?.fail(`:warning: ${failure}`);
         return { task, result };
       }
+      if (await opts.onInputRequired?.()) {
+        await liveUpdateManager?.complete("Waiting for your response in this thread.");
+        return { task, result };
+      }
       let responseText = "Execution completed";
       try {
         const history = result?.reviewSummary?.history;
@@ -338,4 +344,4 @@ init_track_execution();
 export {
   trackExecution
 };
-//# sourceMappingURL=track-execution-UDTA7F7H.mjs.map
+//# sourceMappingURL=track-execution-6EUY4JSK.mjs.map

@@ -1773,7 +1773,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.214",
+      version: "0.1.215",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -3077,6 +3077,65 @@ var init_plan_ready = __esm({
   }
 });
 
+// src/interactions/questions.ts
+var import_ajv, questionSchema, valid;
+var init_questions = __esm({
+  "src/interactions/questions.ts"() {
+    "use strict";
+    import_ajv = __toESM(require("ajv"));
+    questionSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "questions"],
+      properties: {
+        title: { type: "string", minLength: 1, maxLength: 150 },
+        evidence: { type: "string", maxLength: 2400 },
+        questions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id", "label", "type"],
+            properties: {
+              id: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
+              label: { type: "string", minLength: 1, maxLength: 150 },
+              type: {
+                type: "string",
+                enum: ["text", "single_choice", "multiple_choice", "confirmation"]
+              },
+              required: { type: "boolean" },
+              allow_custom: { type: "boolean" },
+              options: {
+                type: "array",
+                minItems: 1,
+                maxItems: 10,
+                uniqueItems: true,
+                items: { type: "string", minLength: 1, maxLength: 64 }
+              }
+            }
+          }
+        }
+      }
+    };
+    valid = new import_ajv.default().compile(questionSchema);
+  }
+});
+
+// src/interactions/run.ts
+var import_async_hooks, active, currentInteraction, assistant;
+var init_run = __esm({
+  "src/interactions/run.ts"() {
+    "use strict";
+    import_async_hooks = require("async_hooks");
+    init_questions();
+    active = new import_async_hooks.AsyncLocalStorage();
+    currentInteraction = () => active.getStore();
+    assistant = new import_async_hooks.AsyncLocalStorage();
+  }
+});
+
 // src/state-machine/states/wave-planning.ts
 async function handleWavePlanning(context2, state, transition) {
   if (context2.debug) {
@@ -3343,7 +3402,8 @@ async function handleWavePlanning(context2, state, transition) {
     if (!context2.dependencyGraph) {
       throw new Error("Dependency graph not available");
     }
-    state.levelQueue = [...context2.dependencyGraph.executionOrder];
+    const restored = currentInteraction()?.plan(context2);
+    state.levelQueue = restored ? context2.dependencyGraph.executionOrder.map((level) => ({ ...level, parallel: level.parallel.filter((id) => !restored.has(id)) })).filter((level) => level.parallel.length) : [...context2.dependencyGraph.executionOrder];
     if (context2.debug) {
       logger.info(
         `[WavePlanning] Queued ${state.levelQueue.length} levels for execution (initial wave)`
@@ -3477,6 +3537,7 @@ function findTransitiveDependents(target, context2, gotoEvent) {
 var init_wave_planning = __esm({
   "src/state-machine/states/wave-planning.ts"() {
     "use strict";
+    init_run();
     init_logger();
     init_dependency_resolver();
   }
@@ -3770,8 +3831,8 @@ function exactScheduledParentIds(plan, projection, event) {
       `Attempt ${event.attemptId} was not scheduled before terminal processing`
     );
   }
-  const active = exactActiveClaimIds(plan, projection, event.checkId);
-  if (!sameIds(scheduled.claimIds, active)) {
+  const active2 = exactActiveClaimIds(plan, projection, event.checkId);
+  if (!sameIds(scheduled.claimIds, active2)) {
     throw new ClaimKernelError(
       "INACTIVE_PARENT_CLAIM",
       `Attempt ${event.attemptId} no longer has its exact active parent claims`
@@ -3945,7 +4006,7 @@ function formatValidationErrors(validate) {
   }).join("; ");
 }
 function compileClaimSchema(schema) {
-  const ajv = new import_ajv.default({
+  const ajv = new import_ajv2.default({
     allErrors: true,
     allowUnionTypes: true,
     strict: true,
@@ -4018,12 +4079,12 @@ function buildClaimPublishedEvent(input) {
     parentClaimIds
   };
 }
-var import_crypto, import_ajv, import_ajv_formats, ClaimKernelError;
+var import_crypto, import_ajv2, import_ajv_formats, ClaimKernelError;
 var init_claim_kernel = __esm({
   "src/state-machine/graph/claim-kernel.ts"() {
     "use strict";
     import_crypto = require("crypto");
-    import_ajv = __toESM(require("ajv"));
+    import_ajv2 = __toESM(require("ajv"));
     import_ajv_formats = __toESM(require("ajv-formats"));
     ClaimKernelError = class extends Error {
       code;
@@ -4081,28 +4142,28 @@ function validUnicode(value) {
   return true;
 }
 function proofCanonicalJson(value) {
-  const active = /* @__PURE__ */ new Set();
+  const active2 = /* @__PURE__ */ new Set();
   const encode = (current) => {
     if (current === null || typeof current === "boolean" || typeof current === "number" || typeof current === "string") return proofJSON(current);
     if (Array.isArray(current)) {
-      if (active.has(current)) throw new Error("value is cyclic");
+      if (active2.has(current)) throw new Error("value is cyclic");
       if (Reflect.ownKeys(current).some((key) => typeof key !== "string" || key !== "length" && !/^(0|[1-9][0-9]*)$/.test(key)) || Array.from({ length: current.length }, (_, index) => index).some((index) => !Object.prototype.hasOwnProperty.call(current, String(index)))) throw new Error("array is not a dense JSON array");
-      active.add(current);
+      active2.add(current);
       try {
         return `[${current.map((item) => encode(item)).join(",")}]`;
       } finally {
-        active.delete(current);
+        active2.delete(current);
       }
     }
     if (!current || typeof current !== "object" || Object.getPrototypeOf(current) !== Object.prototype && Object.getPrototypeOf(current) !== null || Reflect.ownKeys(current).some((key) => typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(current, key))) throw new Error("value is not a JSON object");
-    if (active.has(current)) throw new Error("value is cyclic");
-    active.add(current);
+    if (active2.has(current)) throw new Error("value is cyclic");
+    active2.add(current);
     try {
       const record = current;
       const keys = Object.keys(record).sort((left, right) => Buffer.from(left, "utf8").compare(Buffer.from(right, "utf8")));
       return `{${keys.map((key) => `${proofJSON(key)}:${encode(record[key])}`).join(",")}}`;
     } finally {
-      active.delete(current);
+      active2.delete(current);
     }
   };
   return encode(value);
@@ -5461,24 +5522,24 @@ function proofV1AdmissionReceiptID(receipt) {
 }
 function acceptedAdmissionDecisionWire(value, decoded) {
   if (!plain(value)) return false;
-  const decision = value;
-  const receipt = decision.receipt;
-  const version = decision.status === "ADMITTED" && plain(receipt) ? receipt.Version : RECEIPT_VERSION_V1;
+  const decision2 = value;
+  const receipt = decision2.receipt;
+  const version = decision2.status === "ADMITTED" && plain(receipt) ? receipt.Version : RECEIPT_VERSION_V1;
   if (version === RECEIPT_VERSION_V2) return proofCanonicalJson(value) === decoded;
   if (version !== RECEIPT_VERSION_V1) return false;
-  return proofCanonicalJson(value) === decoded || proofV1DecisionJson(decision) === decoded;
+  return proofCanonicalJson(value) === decoded || proofV1DecisionJson(decision2) === decoded;
 }
-function validateReceipt(decision, candidate, rawCandidate, wireMode) {
-  if (!exactUnordered(decision, ["version", "status", "receipt", "reject_code"]) || decision.version !== DECISION_VERSION) fail("decision envelope is invalid");
+function validateReceipt(decision2, candidate, rawCandidate, wireMode) {
+  if (!exactUnordered(decision2, ["version", "status", "receipt", "reject_code"]) || decision2.version !== DECISION_VERSION) fail("decision envelope is invalid");
   const publication = candidate.Publication;
   const binding = candidate.Binding;
   const termination = candidate.Termination;
-  if (decision.status === "REJECTED") {
-    if (decision.receipt !== null || decision.reject_code !== "CANDIDATE_INVALID") fail("rejection decision is invalid");
+  if (decision2.status === "REJECTED") {
+    if (decision2.receipt !== null || decision2.reject_code !== "CANDIDATE_INVALID") fail("rejection decision is invalid");
     return;
   }
-  if (decision.status !== "ADMITTED" || decision.reject_code !== null || !plain(decision.receipt)) fail("admission decision is invalid");
-  const receipt = decision.receipt;
+  if (decision2.status !== "ADMITTED" || decision2.reject_code !== null || !plain(decision2.receipt)) fail("admission decision is invalid");
+  const receipt = decision2.receipt;
   const expectedVersion = candidate.Subject.kind === "project" ? RECEIPT_VERSION_V2 : RECEIPT_VERSION_V1;
   const receiptKeys = expectedVersion === RECEIPT_VERSION_V2 ? RECEIPT_V2_KEYS : RECEIPT_COMMON_KEYS;
   if (!exactUnordered(receipt, receiptKeys) || receipt.Version !== expectedVersion) fail("admission version or fields are invalid");
@@ -5541,18 +5602,18 @@ function validateProofComponentAdmissionOutcome(candidateWire, admissionWire) {
   if (!plain(subject) || subject.kind !== "component" || typeof subject.id !== "string" || subject.id.length === 0 || typeof subject.fingerprint !== "string" || subject.fingerprint.length === 0) {
     fail("component candidate subject is invalid");
   }
-  let decision;
+  let decision2;
   try {
-    decision = JSON.parse(admissionText);
+    decision2 = JSON.parse(admissionText);
   } catch {
     fail("admission is not JSON");
   }
-  if (!acceptedAdmissionDecisionWire(decision, admissionText)) fail("admission decision wire is not canonical");
-  validateReceipt(decision, parsed.candidate, parsed.candidateRaw, parsed.wireMode);
-  if (!plain(decision) || decision.status !== "ADMITTED" || !plain(decision.receipt) || decision.receipt.Version !== RECEIPT_VERSION_V1) {
+  if (!acceptedAdmissionDecisionWire(decision2, admissionText)) fail("admission decision wire is not canonical");
+  validateReceipt(decision2, parsed.candidate, parsed.candidateRaw, parsed.wireMode);
+  if (!plain(decision2) || decision2.status !== "ADMITTED" || !plain(decision2.receipt) || decision2.receipt.Version !== RECEIPT_VERSION_V1) {
     fail("component admission is not an admitted v1 receipt");
   }
-  const receipt = decision.receipt;
+  const receipt = decision2.receipt;
   const binding = receipt.Binding;
   if (!plain(binding) || !Array.isArray(binding.Scope) || binding.Scope.length === 0) fail("component admission binding scope is invalid");
   const terminal = binding.Scope[binding.Scope.length - 1];
@@ -6220,9 +6281,9 @@ function startProofAdmissionCliChild(request2, executablePath) {
     outputCanonical: true,
     projectOutput: (value, raw) => {
       validateReceipt(value, parsed.candidate, parsed.candidateRaw, parsed.wireMode);
-      const decision = value;
-      if (decision.status !== "ADMITTED" || !plain(decision.receipt)) fail("candidate was not admitted");
-      return { ...decision.receipt, [PROOF_ADMISSION_WIRE_FIELD]: raw };
+      const decision2 = value;
+      if (decision2.status !== "ADMITTED" || !plain(decision2.receipt)) fail("candidate was not admitted");
+      return { ...decision2.receipt, [PROOF_ADMISSION_WIRE_FIELD]: raw };
     }
   }, executablePath);
 }
@@ -8221,14 +8282,14 @@ function admissionTransport(value) {
     invalid("admission does not carry the complete Proof decision wire");
   }
   const wire2 = value[PROOF_ADMISSION_WIRE_FIELD];
-  let decision;
+  let decision2;
   try {
-    decision = JSON.parse(wire2);
+    decision2 = JSON.parse(wire2);
   } catch {
     invalid("admission decision wire is not JSON");
   }
-  const receipt = plain2(decision) && plain2(decision.receipt) ? decision.receipt : void 0;
-  if (!exact2(decision, ADMISSION_DECISION_KEYS) || decision.version !== "proof.role-result-candidate-cli-decision/v1" || decision.status !== "ADMITTED" || decision.reject_code !== null || !receipt || proofCanonicalJson(decision) !== wire2 || !exact2(receipt, ADMISSION_RECEIPT_KEYS) || receipt.Version !== "proof.role-result-candidate-admission/v2" || receipt.Status !== "ADMITTED" || !fingerprint(receipt.CandidateID) || !fingerprint(receipt.ProbeResultDigest) || !Number.isSafeInteger(receipt.ProbeCanonicalBytes) || receipt.ProbeCanonicalBytes <= 0 || typeof receipt.ClaimID !== "string" || !/^[0-9a-f]{64}$/.test(receipt.ClaimID) || receipt.Claim !== PROOF_CANDIDATE_CLAIM || typeof receipt.PayloadFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(receipt.PayloadFingerprint) || !fingerprint(receipt.InvocationDigest) || receipt.RoleID !== "onboard" || receipt.Stance !== "owner" || !plain2(receipt.Subject) || !exact2(receipt.Subject, ["kind", "id", "fingerprint"]) || receipt.Subject.kind !== "project" || typeof receipt.Subject.id !== "string" || receipt.Subject.id.length === 0 || !fingerprint(receipt.Subject.fingerprint) || receipt.ProducerCheckID !== "inspect" || !Array.isArray(receipt.ParentClaimIDs) || receipt.ParentClaimIDs.some((parent) => typeof parent !== "string" || !/^[0-9a-f]{64}$/.test(parent)) || !admissionBinding(receipt.Binding) || !plain2(receipt.Termination) || !exact2(receipt.Termination, ["Version", "Type", "SessionID", "Scope", "Binding", "CleanupStatus", "ControllerDecision", "FailureCode"]) || receipt.Termination.Version !== 1 || receipt.Termination.Type !== "ManagedRunTerminated" || receipt.Termination.SessionID !== receipt.Binding.SessionID || !admissionScope(receipt.Termination.Scope) || !admissionBinding(receipt.Termination.Binding) || canonicalJson(receipt.Termination.Binding) !== canonicalJson(receipt.Binding) || receipt.Termination.CleanupStatus !== "clean" || receipt.Termination.ControllerDecision !== "completed" || receipt.Termination.FailureCode !== null || !fingerprint(receipt.receipt_id) || !admissionLineage(receipt.ProjectLineage) || receipt.receipt_id !== admissionReceiptID(receipt) || proofCanonicalJson(receipt) !== proofCanonicalJson(Object.fromEntries(Object.entries(value).filter(([key]) => key !== PROOF_ADMISSION_WIRE_FIELD)))) {
+  const receipt = plain2(decision2) && plain2(decision2.receipt) ? decision2.receipt : void 0;
+  if (!exact2(decision2, ADMISSION_DECISION_KEYS) || decision2.version !== "proof.role-result-candidate-cli-decision/v1" || decision2.status !== "ADMITTED" || decision2.reject_code !== null || !receipt || proofCanonicalJson(decision2) !== wire2 || !exact2(receipt, ADMISSION_RECEIPT_KEYS) || receipt.Version !== "proof.role-result-candidate-admission/v2" || receipt.Status !== "ADMITTED" || !fingerprint(receipt.CandidateID) || !fingerprint(receipt.ProbeResultDigest) || !Number.isSafeInteger(receipt.ProbeCanonicalBytes) || receipt.ProbeCanonicalBytes <= 0 || typeof receipt.ClaimID !== "string" || !/^[0-9a-f]{64}$/.test(receipt.ClaimID) || receipt.Claim !== PROOF_CANDIDATE_CLAIM || typeof receipt.PayloadFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(receipt.PayloadFingerprint) || !fingerprint(receipt.InvocationDigest) || receipt.RoleID !== "onboard" || receipt.Stance !== "owner" || !plain2(receipt.Subject) || !exact2(receipt.Subject, ["kind", "id", "fingerprint"]) || receipt.Subject.kind !== "project" || typeof receipt.Subject.id !== "string" || receipt.Subject.id.length === 0 || !fingerprint(receipt.Subject.fingerprint) || receipt.ProducerCheckID !== "inspect" || !Array.isArray(receipt.ParentClaimIDs) || receipt.ParentClaimIDs.some((parent) => typeof parent !== "string" || !/^[0-9a-f]{64}$/.test(parent)) || !admissionBinding(receipt.Binding) || !plain2(receipt.Termination) || !exact2(receipt.Termination, ["Version", "Type", "SessionID", "Scope", "Binding", "CleanupStatus", "ControllerDecision", "FailureCode"]) || receipt.Termination.Version !== 1 || receipt.Termination.Type !== "ManagedRunTerminated" || receipt.Termination.SessionID !== receipt.Binding.SessionID || !admissionScope(receipt.Termination.Scope) || !admissionBinding(receipt.Termination.Binding) || canonicalJson(receipt.Termination.Binding) !== canonicalJson(receipt.Binding) || receipt.Termination.CleanupStatus !== "clean" || receipt.Termination.ControllerDecision !== "completed" || receipt.Termination.FailureCode !== null || !fingerprint(receipt.receipt_id) || !admissionLineage(receipt.ProjectLineage) || receipt.receipt_id !== admissionReceiptID(receipt) || proofCanonicalJson(receipt) !== proofCanonicalJson(Object.fromEntries(Object.entries(value).filter(([key]) => key !== PROOF_ADMISSION_WIRE_FIELD)))) {
     invalid("admission decision wire is incomplete or detached");
   }
   return { receipt, wire: wire2 };
@@ -8238,14 +8299,14 @@ function componentAdmissionTransport(value) {
     invalid("component admission does not carry the complete Proof decision wire");
   }
   const wire2 = value[PROOF_ADMISSION_WIRE_FIELD];
-  let decision;
+  let decision2;
   try {
-    decision = JSON.parse(wire2);
+    decision2 = JSON.parse(wire2);
   } catch {
     invalid("component admission decision wire is not JSON");
   }
-  const receipt = plain2(decision) && plain2(decision.receipt) ? decision.receipt : void 0;
-  if (!exact2(decision, ADMISSION_DECISION_KEYS) || decision.version !== "proof.role-result-candidate-cli-decision/v1" || decision.status !== "ADMITTED" || decision.reject_code !== null || !receipt || proofCanonicalJson(decision) !== wire2 && proofV1DecisionJson(decision) !== wire2 || !exact2(receipt, ADMISSION_RECEIPT_COMMON_KEYS) || receipt.Version !== "proof.role-result-candidate-admission/v1" || receipt.Status !== "ADMITTED" || !fingerprint(receipt.CandidateID) || !fingerprint(receipt.ProbeResultDigest) || !Number.isSafeInteger(receipt.ProbeCanonicalBytes) || receipt.ProbeCanonicalBytes <= 0 || typeof receipt.ClaimID !== "string" || !/^[0-9a-f]{64}$/.test(receipt.ClaimID) || receipt.Claim !== PROOF_CANDIDATE_CLAIM || typeof receipt.PayloadFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(receipt.PayloadFingerprint) || !fingerprint(receipt.InvocationDigest) || receipt.RoleID !== "onboard" || receipt.Stance !== "owner" || !plain2(receipt.Subject) || !exact2(receipt.Subject, ["kind", "id", "fingerprint"]) || receipt.Subject.kind !== "component" || typeof receipt.Subject.id !== "string" || receipt.Subject.id.length === 0 || !fingerprint(receipt.Subject.fingerprint) || receipt.ProducerCheckID !== "inspect" || !Array.isArray(receipt.ParentClaimIDs) || receipt.ParentClaimIDs.some((parent) => typeof parent !== "string" || !/^[0-9a-f]{64}$/.test(parent)) || !admissionBinding(receipt.Binding) || !plain2(receipt.Termination) || !exact2(receipt.Termination, ["Version", "Type", "SessionID", "Scope", "Binding", "CleanupStatus", "ControllerDecision", "FailureCode"]) || receipt.Termination.Version !== 1 || receipt.Termination.Type !== "ManagedRunTerminated" || receipt.Termination.SessionID !== receipt.Binding.SessionID || !admissionScope(receipt.Termination.Scope) || !admissionBinding(receipt.Termination.Binding) || canonicalJson(receipt.Termination.Binding) !== canonicalJson(receipt.Binding) || receipt.Termination.CleanupStatus !== "clean" || receipt.Termination.ControllerDecision !== "completed" || receipt.Termination.FailureCode !== null || !fingerprint(receipt.receipt_id) || receipt.receipt_id !== proofV1AdmissionReceiptID(receipt) || proofCanonicalJson(receipt) !== proofCanonicalJson(Object.fromEntries(Object.entries(value).filter(([key]) => key !== PROOF_ADMISSION_WIRE_FIELD)))) {
+  const receipt = plain2(decision2) && plain2(decision2.receipt) ? decision2.receipt : void 0;
+  if (!exact2(decision2, ADMISSION_DECISION_KEYS) || decision2.version !== "proof.role-result-candidate-cli-decision/v1" || decision2.status !== "ADMITTED" || decision2.reject_code !== null || !receipt || proofCanonicalJson(decision2) !== wire2 && proofV1DecisionJson(decision2) !== wire2 || !exact2(receipt, ADMISSION_RECEIPT_COMMON_KEYS) || receipt.Version !== "proof.role-result-candidate-admission/v1" || receipt.Status !== "ADMITTED" || !fingerprint(receipt.CandidateID) || !fingerprint(receipt.ProbeResultDigest) || !Number.isSafeInteger(receipt.ProbeCanonicalBytes) || receipt.ProbeCanonicalBytes <= 0 || typeof receipt.ClaimID !== "string" || !/^[0-9a-f]{64}$/.test(receipt.ClaimID) || receipt.Claim !== PROOF_CANDIDATE_CLAIM || typeof receipt.PayloadFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(receipt.PayloadFingerprint) || !fingerprint(receipt.InvocationDigest) || receipt.RoleID !== "onboard" || receipt.Stance !== "owner" || !plain2(receipt.Subject) || !exact2(receipt.Subject, ["kind", "id", "fingerprint"]) || receipt.Subject.kind !== "component" || typeof receipt.Subject.id !== "string" || receipt.Subject.id.length === 0 || !fingerprint(receipt.Subject.fingerprint) || receipt.ProducerCheckID !== "inspect" || !Array.isArray(receipt.ParentClaimIDs) || receipt.ParentClaimIDs.some((parent) => typeof parent !== "string" || !/^[0-9a-f]{64}$/.test(parent)) || !admissionBinding(receipt.Binding) || !plain2(receipt.Termination) || !exact2(receipt.Termination, ["Version", "Type", "SessionID", "Scope", "Binding", "CleanupStatus", "ControllerDecision", "FailureCode"]) || receipt.Termination.Version !== 1 || receipt.Termination.Type !== "ManagedRunTerminated" || receipt.Termination.SessionID !== receipt.Binding.SessionID || !admissionScope(receipt.Termination.Scope) || !admissionBinding(receipt.Termination.Binding) || canonicalJson(receipt.Termination.Binding) !== canonicalJson(receipt.Binding) || receipt.Termination.CleanupStatus !== "clean" || receipt.Termination.ControllerDecision !== "completed" || receipt.Termination.FailureCode !== null || !fingerprint(receipt.receipt_id) || receipt.receipt_id !== proofV1AdmissionReceiptID(receipt) || proofCanonicalJson(receipt) !== proofCanonicalJson(Object.fromEntries(Object.entries(value).filter(([key]) => key !== PROOF_ADMISSION_WIRE_FIELD)))) {
     invalid("component admission decision wire is incomplete or detached");
   }
   return { receipt, wire: wire2 };
@@ -11535,12 +11596,12 @@ function createExtendedLiquid(options = {}) {
   configureLiquidWithExtensions(liquid);
   return liquid;
 }
-var import_liquidjs, import_async_hooks, import_path2, ReadFileTag, permissionsALS;
+var import_liquidjs, import_async_hooks2, import_path2, ReadFileTag, permissionsALS;
 var init_liquid_extensions = __esm({
   "src/liquid-extensions.ts"() {
     "use strict";
     import_liquidjs = require("liquidjs");
-    import_async_hooks = require("async_hooks");
+    import_async_hooks2 = require("async_hooks");
     import_path2 = __toESM(require("path"));
     init_author_permissions();
     init_memory_store();
@@ -11600,7 +11661,7 @@ var init_liquid_extensions = __esm({
         }
       }
     };
-    permissionsALS = new import_async_hooks.AsyncLocalStorage();
+    permissionsALS = new import_async_hooks2.AsyncLocalStorage();
   }
 });
 
@@ -14911,7 +14972,7 @@ function checkpointBody(value) {
   };
 }
 function canonicalGraphCheckpointJson(value) {
-  const active = /* @__PURE__ */ new Set();
+  const active2 = /* @__PURE__ */ new Set();
   const encode = (current, proofApplicationClaimIds = /* @__PURE__ */ new Set()) => {
     if (current === null || typeof current === "boolean" || typeof current === "string") return JSON.stringify(current);
     if (typeof current === "number") {
@@ -14919,8 +14980,8 @@ function canonicalGraphCheckpointJson(value) {
       return JSON.stringify(current);
     }
     if (current === void 0 || typeof current === "function" || typeof current === "symbol" || typeof current === "bigint") throw new Error("unsupported checkpoint JSON value");
-    if (active.has(current)) throw new Error("checkpoint value is cyclic");
-    active.add(current);
+    if (active2.has(current)) throw new Error("checkpoint value is cyclic");
+    active2.add(current);
     try {
       if (Array.isArray(current)) {
         const suffixClaimIds = new Set(proofApplicationClaimIds);
@@ -14949,7 +15010,7 @@ function canonicalGraphCheckpointJson(value) {
         return `${JSON.stringify(key)}:${encoded}`;
       }).join(",")}}`;
     } finally {
-      active.delete(current);
+      active2.delete(current);
     }
   };
   return encode(value);
@@ -17147,7 +17208,7 @@ var init_snapshot_store = __esm({
             (instance) => instance.expansionOwnerCheck === expansion.expansionOwnerCheck && (instance.parentSubgraphInstanceId || null) === input.parentSubgraphInstanceId && (!nested || instance.expansionOwnerNodeInstanceId === input.expansionOwnerNodeInstanceId)
           ).map((instance) => [instance.itemKey, instance])
         );
-        const active = [...allByKey.values()].filter((instance) => instance.status === "active");
+        const active2 = [...allByKey.values()].filter((instance) => instance.status === "active");
         const sortedItems = [...items.entries()].sort(([left], [right]) => left.localeCompare(right));
         for (const [key] of sortedItems) {
           if (!nested && allByKey.get(key)?.status === "tombstoned") {
@@ -17275,7 +17336,7 @@ var init_snapshot_store = __esm({
             tombstoneTree(descendant.subgraphInstanceId, descendant.catalogClaimId);
           }
         };
-        for (const instance of active.filter((candidate) => !items.has(candidate.itemKey)).sort((left, right) => left.itemKey.localeCompare(right.itemKey))) {
+        for (const instance of active2.filter((candidate) => !items.has(candidate.itemKey)).sort((left, right) => left.itemKey.localeCompare(right.itemKey))) {
           tombstoneTree(instance.subgraphInstanceId, input.catalogClaimId);
         }
         for (const [key, item] of changed) {
@@ -17715,7 +17776,7 @@ function getHistoryLimit() {
 }
 async function evaluateManagedRouting(context2, state, routingContext) {
   const { checkId, result, checkConfig } = routingContext;
-  const decision = await evaluateFailIf(
+  const decision2 = await evaluateFailIf(
     checkId,
     result,
     checkConfig,
@@ -17723,32 +17784,32 @@ async function evaluateManagedRouting(context2, state, routingContext) {
     state,
     routingContext.exactPreviousResults
   );
-  if (decision.haltExecution) {
+  if (decision2.haltExecution) {
     const haltIssue = {
       file: "system",
       line: 0,
       ruleId: `${checkId}_halt_execution`,
-      message: `Execution halted: ${decision.haltMessage || "Critical failure condition met"}`,
+      message: `Execution halted: ${decision2.haltMessage || "Critical failure condition met"}`,
       severity: "error",
       category: "logic"
     };
     result.issues = [...result.issues || [], haltIssue];
   }
   return Object.freeze({
-    failed: decision.failed,
-    haltExecution: decision.haltExecution,
-    ...decision.haltMessage ? { haltMessage: decision.haltMessage } : {}
+    failed: decision2.failed,
+    haltExecution: decision2.haltExecution,
+    ...decision2.haltMessage ? { haltMessage: decision2.haltMessage } : {}
   });
 }
-function applyManagedRoutingEffects(checkId, decision, transition, emitEvent) {
-  if (!decision.haltExecution) return false;
+function applyManagedRoutingEffects(checkId, decision2, transition, emitEvent) {
+  if (!decision2.haltExecution) return false;
   logger.error(
-    `[Routing] HALTING EXECUTION due to critical failure in ${checkId}: ${decision.haltMessage}`
+    `[Routing] HALTING EXECUTION due to critical failure in ${checkId}: ${decision2.haltMessage}`
   );
   emitEvent({
     type: "Shutdown",
     error: {
-      message: decision.haltMessage || `Execution halted by check ${checkId}`,
+      message: decision2.haltMessage || `Execution halted by check ${checkId}`,
       name: "HaltExecution"
     }
   });
@@ -20430,17 +20491,17 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
     queue_timeout_ms: waitMs = 12e4,
     target_limits: limits = {}
   } = options;
-  const valid = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
-  if (!valid(capacity, 1, 128) || !valid(maxQueue, 0, 1024) || !valid(waitMs, 1, 9e5) || !limits || typeof limits !== "object" || Array.isArray(limits))
+  const valid2 = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+  if (!valid2(capacity, 1, 128) || !valid2(maxQueue, 0, 1024) || !valid2(waitMs, 1, 9e5) || !limits || typeof limits !== "object" || Array.isArray(limits))
     throw Error("Invalid sandbox server limits");
   const perTarget = new Map(Object.entries(limits));
   for (const [name, limit] of perTarget)
-    if (!targets.has(name) || !valid(limit, 1, capacity))
+    if (!targets.has(name) || !valid2(limit, 1, capacity))
       throw Error("Invalid sandbox target limit");
   for (const { transport } of targets.values())
     if (capacity > 1 && transport?.type === "ssh" && transport.exclusive)
       throw Error("Concurrent sandbox server requires non-exclusive SSH targets");
-  const active = /* @__PURE__ */ new Map();
+  const active2 = /* @__PURE__ */ new Map();
   const waiting = /* @__PURE__ */ new Map();
   let accepting = false;
   const enabled = process.env.VISOR_TELEMETRY_ENABLED === "true";
@@ -20456,7 +20517,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
   }
   function occupancy() {
     record("sample", "ok", void 0, {
-      "sandbox.active": active.size,
+      "sandbox.active": active2.size,
       "sandbox.queued": waiting.size,
       "sandbox.capacity": capacity
     });
@@ -20468,7 +20529,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
     sampling = true;
     try {
       const seen = /* @__PURE__ */ new Set();
-      for (const { sandbox, cleanup } of active.values()) {
+      for (const { sandbox, cleanup } of active2.values()) {
         const t = sandbox.config.transport;
         if (cleanup || t?.type !== "ssh" || !t.resource_slice) continue;
         const key = JSON.stringify([t.host, t.port, t.user, t.resource_slice]);
@@ -20495,9 +20556,9 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
     }
   }
   function available(name) {
-    if (active.size >= capacity) return false;
+    if (active2.size >= capacity) return false;
     let free = perTarget.get(name) ?? capacity;
-    for (const job of active.values()) if (job.target === name) free--;
+    for (const job of active2.values()) if (job.target === name) free--;
     return free > 0;
   }
   function dequeue(socket) {
@@ -20515,7 +20576,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
       imported: /* @__PURE__ */ new Set(),
       started: false
     };
-    active.set(socket, job);
+    active2.set(socket, job);
     record("admitted", "ok", name, { "sandbox.wait_ms": Math.round(job.admitted - since) });
     occupancy();
     const life = setTimeout(() => socket.destroy(), 2 * 60 * 6e4).unref();
@@ -20528,7 +20589,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
   }
   function drain() {
     for (const [socket, entry] of waiting) {
-      if (!accepting || active.size >= capacity) break;
+      if (!accepting || active2.size >= capacity) break;
       if (!available(entry.name)) continue;
       dequeue(socket);
       start(socket, entry.name, entry.res, entry.since);
@@ -20550,7 +20611,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
           "sandbox.duration_ms": Math.round(performance.now() - job.admitted)
         });
       }
-      active.delete(job.socket);
+      active2.delete(job.socket);
       occupancy();
       drain();
     })();
@@ -20596,7 +20657,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
           occupancy();
         };
         var abandon = abandon2;
-        if (active.has(socket) || waiting.has(socket)) return reject(409);
+        if (active2.has(socket) || waiting.has(socket)) return reject(409);
         const name = req.url.slice("/open/".length);
         if (!targets.has(name)) return reject(403);
         if (available(name)) return start(socket, name, res);
@@ -20614,7 +20675,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
         socket.once("close", () => abandon2("cancelled"));
         return;
       }
-      const job = active.get(socket);
+      const job = active2.get(socket);
       if (!job || job.cleanup || job.pending) return reject(409);
       if (req.url === "/stop") {
         await release(job, true);
@@ -20660,7 +20721,7 @@ async function serveSandboxes(path34, sandboxes, options = {}) {
       server.close();
       server.closeAllConnections();
       for (const socket of waiting.keys()) dequeue(socket);
-      const results = await Promise.allSettled([...active.values()].map((job) => release(job)));
+      const results = await Promise.allSettled([...active2.values()].map((job) => release(job)));
       if (results.some((r) => r.status === "rejected")) throw Error("Sandbox cleanup failed");
     }
   };
@@ -22019,31 +22080,31 @@ var init_sandbox_routing = __esm({
 
 // src/state-machine/dispatch/policy-gate.ts
 async function applyPolicyGate(checkId, checkConfig, policyEngine) {
-  let decision;
+  let decision2;
   try {
-    decision = await policyEngine.evaluateCheckExecution(checkId, checkConfig);
+    decision2 = await policyEngine.evaluateCheckExecution(checkId, checkConfig);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     logger.warn(`[PolicyEngine] Evaluation failed for check '${checkId}': ${msg}`);
-    decision = { allowed: false, reason: "policy evaluation error" };
+    decision2 = { allowed: false, reason: "policy evaluation error" };
   }
-  const auditReason = decision.reason || "policy violation";
-  if (decision.warn) {
+  const auditReason = decision2.reason || "policy violation";
+  if (decision2.warn) {
     logger.warn(`[PolicyEngine] Audit: check '${checkId}' would be denied: ${auditReason}`);
   }
-  if (!decision.allowed) {
-    logger.info(`\u26D4 Skipped (policy: ${decision.reason || "denied"})`);
+  if (!decision2.allowed) {
+    logger.info(`\u26D4 Skipped (policy: ${decision2.reason || "denied"})`);
     return {
       skip: true,
-      reason: decision.reason || "policy denied",
-      warn: !!decision.warn,
-      auditReason: decision.warn ? auditReason : void 0
+      reason: decision2.reason || "policy denied",
+      warn: !!decision2.warn,
+      auditReason: decision2.warn ? auditReason : void 0
     };
   }
   return {
     skip: false,
-    warn: !!decision.warn,
-    auditReason: decision.warn ? auditReason : void 0
+    warn: !!decision2.warn,
+    auditReason: decision2.warn ? auditReason : void 0
   };
 }
 var init_policy_gate = __esm({
@@ -23342,7 +23403,7 @@ var init_skill_policy = __esm({
 // src/utils/recover-review.ts
 async function recoverReview(agent, request2, response, schema, cleanup, signal) {
   const contract = JSON.parse(schema);
-  const validate = new import_ajv2.default({ strict: false, allowUnionTypes: true }).compile(contract);
+  const validate = new import_ajv3.default({ strict: false, allowUnionTypes: true }).compile(contract);
   const raw = response.match(/\n<<<RAW_OUTPUT>>>\n[\s\S]*?\n<<<END_RAW_OUTPUT>>>/g) ?? [];
   const parse3 = (text2) => {
     try {
@@ -23429,11 +23490,11 @@ async function recoverReview(agent, request2, response, schema, cleanup, signal)
     await cleanup(retry);
   }
 }
-var import_ajv2;
+var import_ajv3;
 var init_recover_review = __esm({
   "src/utils/recover-review.ts"() {
     "use strict";
-    import_ajv2 = __toESM(require("ajv"));
+    import_ajv3 = __toESM(require("ajv"));
     init_logger();
   }
 });
@@ -29180,7 +29241,7 @@ var init_api_tool_executor = __esm({
 function isInlineWorkflowTool(tool) {
   return Boolean(tool && tool.type === "workflow");
 }
-var import_ajv3, CustomToolExecutor;
+var import_ajv4, CustomToolExecutor;
 var init_custom_tool_executor = __esm({
   "src/providers/custom-tool-executor.ts"() {
     "use strict";
@@ -29188,7 +29249,7 @@ var init_custom_tool_executor = __esm({
     init_sandbox();
     init_logger();
     init_command_executor();
-    import_ajv3 = __toESM(require("ajv"));
+    import_ajv4 = __toESM(require("ajv"));
     init_api_tool_executor();
     CustomToolExecutor = class {
       liquid;
@@ -29203,7 +29264,7 @@ var init_custom_tool_executor = __esm({
           strictVariables: false
         });
         this.tools = new Map(Object.entries(tools2 || {}));
-        this.ajv = new import_ajv3.default({ allErrors: true, verbose: true, strict: false });
+        this.ajv = new import_ajv4.default({ allErrors: true, verbose: true, strict: false });
         this.apiToolRegistry = new ApiToolRegistry();
       }
       /**
@@ -29259,8 +29320,8 @@ var init_custom_tool_executor = __esm({
           return;
         }
         const validate = this.ajv.compile(tool.inputSchema);
-        const valid = validate(input);
-        if (!valid) {
+        const valid2 = validate(input);
+        if (!valid2) {
           const errors = validate.errors?.map((err) => {
             if (err.instancePath) {
               return `${err.instancePath}: ${err.message}`;
@@ -29278,8 +29339,8 @@ var init_custom_tool_executor = __esm({
           return;
         }
         const validate = this.ajv.compile(schema);
-        const valid = validate(input);
-        if (!valid) {
+        const valid2 = validate(input);
+        if (!valid2) {
           const errors = validate.errors?.map((err) => {
             if (err.instancePath) {
               return `${err.instancePath}: ${err.message}`;
@@ -29473,7 +29534,7 @@ var workflow_registry_exports = {};
 __export(workflow_registry_exports, {
   WorkflowRegistry: () => WorkflowRegistry
 });
-var import_fs10, path14, yaml2, import_ajv4, import_ajv_formats2, WorkflowRegistry;
+var import_fs10, path14, yaml2, import_ajv5, import_ajv_formats2, WorkflowRegistry;
 var init_workflow_registry = __esm({
   "src/workflow-registry.ts"() {
     "use strict";
@@ -29482,14 +29543,14 @@ var init_workflow_registry = __esm({
     yaml2 = __toESM(require("js-yaml"));
     init_logger();
     init_dependency_resolver();
-    import_ajv4 = __toESM(require("ajv"));
+    import_ajv5 = __toESM(require("ajv"));
     import_ajv_formats2 = __toESM(require("ajv-formats"));
     WorkflowRegistry = class _WorkflowRegistry {
       static instance;
       workflows = /* @__PURE__ */ new Map();
       ajv;
       constructor() {
-        this.ajv = new import_ajv4.default({ allErrors: true, strict: false });
+        this.ajv = new import_ajv5.default({ allErrors: true, strict: false });
         (0, import_ajv_formats2.default)(this.ajv);
       }
       /**
@@ -29808,11 +29869,11 @@ var init_workflow_registry = __esm({
         for (const param of workflow.inputs) {
           if (param.name in inputs && param.schema) {
             const value = inputs[param.name];
-            const valid = this.validateAgainstSchema(value, param.schema);
-            if (!valid.valid) {
+            const valid2 = this.validateAgainstSchema(value, param.schema);
+            if (!valid2.valid) {
               errors.push({
                 path: `inputs.${param.name}`,
-                message: valid.error || "Invalid input value",
+                message: valid2.error || "Invalid input value",
                 value
               });
             }
@@ -29918,8 +29979,8 @@ var init_workflow_registry = __esm({
       validateAgainstSchema(value, schema) {
         try {
           const validate = this.ajv.compile(schema);
-          const valid = validate(value);
-          if (!valid) {
+          const valid2 = validate(value);
+          if (!valid2) {
             const errors = validate.errors?.map((e) => `${e.instancePath || "/"}: ${e.message}`).join(", ");
             return { valid: false, error: errors };
           }
@@ -31268,11 +31329,11 @@ function compileClaimPlan(config) {
       );
     }
   }
-  const active = Object.keys(claimTypes).length > 0;
-  if (!active && hasClaimDeclarations) {
+  const active2 = Object.keys(claimTypes).length > 0;
+  if (!active2 && hasClaimDeclarations) {
     throw new ClaimPlanError("Claim declarations require a non-empty top-level claim_types map");
   }
-  if (!active) {
+  if (!active2) {
     const effective = {};
     for (const [checkId, check] of Object.entries(checks)) {
       effective[checkId] = Object.freeze(dependencyTokens2(check));
@@ -32143,6 +32204,10 @@ var init_config_schema = __esm({
         CheckConfig: {
           type: "object",
           properties: {
+            interaction: {
+              $ref: "#/definitions/InteractionConfig",
+              description: "Optional interactive checkpoint or result marker."
+            },
             type: {
               $ref: "#/definitions/ConfigCheckType",
               description: "Type of check to perform (defaults to 'ai' if not specified)"
@@ -32711,7 +32776,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -32727,7 +32792,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -32825,6 +32890,87 @@ var init_config_schema = __esm({
           },
           additionalProperties: false,
           description: "Configuration for a single check",
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        InteractionConfig: {
+          type: "object",
+          properties: {
+            enabled: {
+              type: "boolean"
+            },
+            timeout: {
+              type: "number",
+              description: "Idle time allowed for the checkpoint, in seconds."
+            },
+            presentation: {
+              type: "string",
+              enum: ["summary", "walk"]
+            },
+            questions: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/InteractionQuestion"
+              }
+            },
+            instructions: {
+              type: "string",
+              description: "Additional instructions for AI-generated questions only."
+            },
+            reactions: {
+              type: "object",
+              properties: {
+                field: {
+                  type: "string"
+                },
+                map: {
+                  $ref: "#/definitions/Record%3Cstring%2Cstring%3E"
+                }
+              },
+              required: ["field", "map"],
+              additionalProperties: false,
+              description: "Optional mapping from a verified output field to a reaction on the initiating message.",
+              patternProperties: {
+                "^x-": {}
+              }
+            }
+          },
+          required: ["enabled"],
+          additionalProperties: false,
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        InteractionQuestion: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string"
+            },
+            type: {
+              type: "string",
+              enum: ["single_choice", "multiple_choice", "text", "confirmation"]
+            },
+            label: {
+              type: "string"
+            },
+            required: {
+              type: "boolean"
+            },
+            options: {
+              type: "array",
+              items: {
+                type: "string"
+              }
+            },
+            allow_custom: {
+              type: "boolean"
+            }
+          },
+          required: ["id", "type", "label"],
+          additionalProperties: false,
+          description: "One field in a human checkpoint",
           patternProperties: {
             "^x-": {}
           }
@@ -33684,7 +33830,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -33699,13 +33845,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>>": {
+        "Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-19512-36497-src_types_config.ts-0-69586>": {
+        "Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>": {
           type: "object",
           additionalProperties: false
         },
@@ -35902,7 +36048,7 @@ __export(config_exports, {
   ConfigManager: () => ConfigManager,
   VALID_EVENT_TRIGGERS: () => VALID_EVENT_TRIGGERS
 });
-var yaml4, fs14, path16, import_simple_git, import_ajv5, import_ajv_formats3, VALID_EVENT_TRIGGERS, ConfigManager, __ajvValidate, __ajvErrors;
+var yaml4, fs14, path16, import_simple_git, import_ajv6, import_ajv_formats3, VALID_EVENT_TRIGGERS, ConfigManager, __ajvValidate, __ajvErrors;
 var init_config = __esm({
   "src/config.ts"() {
     "use strict";
@@ -35914,7 +36060,7 @@ var init_config = __esm({
     init_config_loader();
     init_config_merger();
     init_required_sandbox();
-    import_ajv5 = __toESM(require("ajv"));
+    import_ajv6 = __toESM(require("ajv"));
     import_ajv_formats3 = __toESM(require("ajv-formats"));
     init_ssh_config();
     init_sandbox();
@@ -37362,7 +37508,7 @@ ${errors}`);
               const jsonPath = path16.resolve(__dirname, "generated", "config-schema.json");
               const jsonSchema = require(jsonPath);
               if (jsonSchema) {
-                const ajv = new import_ajv5.default({ allErrors: true, allowUnionTypes: true, strict: false });
+                const ajv = new import_ajv6.default({ allErrors: true, allowUnionTypes: true, strict: false });
                 (0, import_ajv_formats3.default)(ajv);
                 const validate = ajv.compile(jsonSchema);
                 __ajvValidate = (data) => validate(data);
@@ -37375,7 +37521,7 @@ ${errors}`);
                 const mod = (init_config_schema(), __toCommonJS(config_schema_exports));
                 const schema = mod?.configSchema || mod?.default || mod;
                 if (schema) {
-                  const ajv = new import_ajv5.default({ allErrors: true, allowUnionTypes: true, strict: false });
+                  const ajv = new import_ajv6.default({ allErrors: true, allowUnionTypes: true, strict: false });
                   (0, import_ajv_formats3.default)(ajv);
                   const validate = ajv.compile(schema);
                   __ajvValidate = (data) => validate(data);
@@ -43410,7 +43556,7 @@ async function trackExecution(opts, executor) {
     parts: [{ text: messageText }]
   };
   const traceFile = source === "scheduler" ? void 0 : process.env.VISOR_FALLBACK_TRACE_FILE || void 0;
-  const task = taskStore.createTask({
+  const task = opts.resumeTaskId ? taskStore.getTask(opts.resumeTaskId) : taskStore.createTask({
     contextId: import_crypto13.default.randomUUID(),
     requestMessage,
     workflowId,
@@ -43424,6 +43570,8 @@ async function trackExecution(opts, executor) {
       ...metadata
     }
   });
+  if (!task || opts.resumeTaskId && task.status.state !== "input_required")
+    throw Error("Task is not waiting for input");
   const instanceId = getInstanceId();
   return await logger.withTaskContext(task.id, async () => {
     taskStore.updateTaskState(task.id, "working");
@@ -43524,6 +43672,10 @@ async function trackExecution(opts, executor) {
         }
         logger.info(`[TaskTracking] Task ${task.id} failed`);
         await liveUpdateManager?.fail(`:warning: ${failure2}`);
+        return { task, result };
+      }
+      if (await opts.onInputRequired?.()) {
+        await liveUpdateManager?.complete("Waiting for your response in this thread.");
         return { task, result };
       }
       let responseText = "Execution completed";
@@ -45132,8 +45284,8 @@ ID: \`${trigger.id.substring(0, 8)}\``
 }
 async function handleListTriggers(context2, store) {
   const triggers = await store.getTriggersByCreatorAsync(context2.userId);
-  const active = triggers.filter((t) => t.status !== "deleted");
-  if (active.length === 0) {
+  const active2 = triggers.filter((t) => t.status !== "deleted");
+  if (active2.length === 0) {
     return {
       success: true,
       message: `You don't have any message triggers.
@@ -45141,7 +45293,7 @@ async function handleListTriggers(context2, store) {
 To create one: "watch #channel for messages containing 'error' and run %my-workflow"`
     };
   }
-  const lines = active.map((t, i) => `${i + 1}. ${formatTrigger(t)}`);
+  const lines = active2.map((t, i) => `${i + 1}. ${formatTrigger(t)}`);
   return {
     success: true,
     message: `**Your message triggers:**
@@ -49072,7 +49224,7 @@ ${preview}`);
         if (policyEngine) {
           try {
             const checkName = config.checkName || "unknown";
-            const decision = await policyEngine.evaluateCapabilities(checkName, {
+            const decision2 = await policyEngine.evaluateCapabilities(checkName, {
               ...skillGrant ? {
                 skill: {
                   name: skillGrant.name,
@@ -49087,21 +49239,21 @@ ${preview}`);
               allowBash: aiConfig.allowBash,
               allowedTools: aiConfig.allowedTools
             });
-            if ((skillGrant || remote) && decision.allowed !== true) {
+            if ((skillGrant || remote) && decision2.allowed !== true) {
               throw new Error(
                 remote ? "SSH AI check denied by capability policy" : "Skill denied by capability policy"
               );
             }
-            if (decision.capabilities) {
-              if (decision.capabilities.allowEdit === false) aiConfig.allowEdit = false;
-              if (decision.capabilities.allowBash === false) {
+            if (decision2.capabilities) {
+              if (decision2.capabilities.allowEdit === false) aiConfig.allowEdit = false;
+              if (decision2.capabilities.allowBash === false) {
                 aiConfig.allowBash = false;
                 if (skillGrant) skillTools = skillTools.filter((name) => name !== "bash");
               }
-              if (decision.capabilities.allowedTools) {
-                aiConfig.allowedTools = skillGrant ? narrowSkillTools(skillTools, decision.capabilities.allowedTools) : _AICheckProvider.intersectAllowedTools(
+              if (decision2.capabilities.allowedTools) {
+                aiConfig.allowedTools = skillGrant ? narrowSkillTools(skillTools, decision2.capabilities.allowedTools) : _AICheckProvider.intersectAllowedTools(
                   aiConfig.allowedTools,
-                  decision.capabilities.allowedTools
+                  decision2.capabilities.allowedTools
                 );
               }
             }
@@ -50602,12 +50754,12 @@ var init_http_check_provider = __esm({
         };
       }
       validateSeverity(severity) {
-        const valid = ["info", "warning", "error", "critical"];
-        return valid.includes(severity) ? severity : "info";
+        const valid2 = ["info", "warning", "error", "critical"];
+        return valid2.includes(severity) ? severity : "info";
       }
       validateCategory(category) {
-        const valid = ["security", "performance", "style", "logic", "documentation"];
-        return valid.includes(category) ? category : "logic";
+        const valid2 = ["security", "performance", "style", "logic", "documentation"];
+        return valid2.includes(category) ? category : "logic";
       }
       getSupportedConfigKeys() {
         return [
@@ -52390,12 +52542,12 @@ var init_claude_code_check_provider = __esm({
               const allowed = {};
               for (const [name, serverCfg] of Object.entries(claudeCodeConfig.mcpServers)) {
                 try {
-                  const decision = await policyEngine.evaluateToolInvocation(
+                  const decision2 = await policyEngine.evaluateToolInvocation(
                     name,
                     "*",
                     serverCfg.transport
                   );
-                  if (decision.allowed) {
+                  if (decision2.allowed) {
                     allowed[name] = serverCfg;
                   }
                 } catch (err) {
@@ -71239,19 +71391,19 @@ var init_mcp_check_provider = __esm({
         if (policyEngine && cfg.method) {
           try {
             const serverName = config.checkName || cfg.server || "unknown";
-            const decision = await policyEngine.evaluateToolInvocation(
+            const decision2 = await policyEngine.evaluateToolInvocation(
               serverName,
               cfg.method,
               cfg.transport
             );
-            if (!decision.allowed) {
+            if (!decision2.allowed) {
               return {
                 issues: [
                   {
                     file: "mcp",
                     line: 0,
                     ruleId: "policy/tool_denied",
-                    message: `MCP method '${cfg.method}' blocked by policy: ${decision.reason || "denied"}`,
+                    message: `MCP method '${cfg.method}' blocked by policy: ${decision2.reason || "denied"}`,
                     severity: "error",
                     category: "security"
                   }
@@ -78609,13 +78761,13 @@ async function handleClaimReadyDispatch(context2, state, transition, emitEvent) 
         const readySnapshot = Object.freeze([...context2.journal.queryReadyWork()]);
         const decisions = /* @__PURE__ */ new Map();
         for (const generation of readySnapshot) {
-          const decision = await context2.generatedDispatchGate(generation);
-          if (decision !== void 0 && decision !== "dispatch" && decision !== "defer") {
+          const decision2 = await context2.generatedDispatchGate(generation);
+          if (decision2 !== void 0 && decision2 !== "dispatch" && decision2 !== "defer") {
             const error = new Error("Generated dispatch gate returned an invalid decision");
             error.code = "INVALID_GENERATED_DISPATCH_GATE_DECISION";
             throw error;
           }
-          decisions.set(generation.nodeGenerationId, decision === "defer" ? "defer" : "dispatch");
+          decisions.set(generation.nodeGenerationId, decision2 === "defer" ? "defer" : "dispatch");
         }
         const freshReady = context2.journal.queryReadyWork();
         const freshReadyById = new Map(
@@ -79326,11 +79478,11 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
         }
         const itemOutput = output;
         if (schemaObj && itemOutput !== void 0) {
-          const Ajv6 = require("ajv");
-          const ajv = new Ajv6({ allErrors: true, allowUnionTypes: true, strict: false });
+          const Ajv7 = require("ajv");
+          const ajv = new Ajv7({ allErrors: true, allowUnionTypes: true, strict: false });
           const validate = ajv.compile(schemaObj);
-          const valid = validate(itemOutput);
-          if (!valid) {
+          const valid2 = validate(itemOutput);
+          if (!valid2) {
             const errs = (validate.errors || []).slice(0, 3).map((e) => e.message).join("; ");
             const issue = {
               file: "contract",
@@ -80659,15 +80811,17 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
               }
               return debounceResult.result;
             }
-            const res = await executeWithSandboxRouting(
+            const invoke = (cfg) => executeWithSandboxRouting(
               checkId,
               checkConfig,
               context2,
               prInfo,
               providerDependencyResults,
               effectiveTimeout,
-              () => provider.execute(prInfo, providerConfig, providerDependencyResults, executionContext)
+              () => provider.execute(prInfo, cfg, providerDependencyResults, executionContext)
             );
+            const interaction2 = !dynamic && currentInteraction();
+            const res = interaction2 ? await interaction2.invoke(context2, checkId, providerConfig, depResultsObj, invoke) : await invoke(providerConfig);
             try {
               captureCheckOutput(span, res.output);
             } catch {
@@ -80702,6 +80856,10 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
       } finally {
         stopCheckProgressTelemetry(progressTimer);
       }
+    }
+    const interaction = currentInteraction();
+    if (interaction?.root === context2 && interaction.waiting?.step === checkId) {
+      Object.assign(result, { awaitingHumanInput: true });
     }
     try {
       const awaitingHumanInput = result?.awaitingHumanInput === true || result?.output && result.output.awaitingHumanInput === true;
@@ -80738,11 +80896,11 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
         }
       }
       if (schemaObj && enrichedResult?.output !== void 0) {
-        const Ajv6 = require("ajv");
-        const ajv = new Ajv6({ allErrors: true, allowUnionTypes: true, strict: false });
+        const Ajv7 = require("ajv");
+        const ajv = new Ajv7({ allErrors: true, allowUnionTypes: true, strict: false });
         const validate = ajv.compile(schemaObj);
-        const valid = validate(enrichedResult.output);
-        if (!valid) {
+        const valid2 = validate(enrichedResult.output);
+        if (!valid2) {
           const errs = (validate.errors || []).slice(0, 3).map((e) => e.message).join("; ");
           const issue = {
             file: "contract",
@@ -80964,7 +81122,7 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
     let wasHalted = false;
     if (managedBinding) {
       managedRoutingDecision = await evaluateManagedRouting(context2, state, routingContext);
-    } else {
+    } else if (!(interaction?.root === context2 && interaction.waiting?.step === checkId)) {
       wasHalted = await handleRouting(context2, state, transition, emitEvent, routingContext);
     }
     if (claimAttempt) {
@@ -81568,6 +81726,7 @@ var import_fs15, import_path17, RESOURCE_GROUP_PATTERN2, ManagedControllerPromis
 var init_level_dispatch = __esm({
   "src/state-machine/states/level-dispatch.ts"() {
     "use strict";
+    init_run();
     init_logger();
     init_required_sandbox();
     import_fs15 = require("fs");
@@ -84271,12 +84430,12 @@ var init_fair_concurrency_limiter = __esm({
       release(sessionId, _debug) {
         const sid = sessionId || "__anonymous__";
         this.globalActive = Math.max(0, this.globalActive - 1);
-        const active = this.sessionActive.get(sid);
-        if (active !== void 0) {
-          if (active <= 1) {
+        const active2 = this.sessionActive.get(sid);
+        if (active2 !== void 0) {
+          if (active2 <= 1) {
             this.sessionActive.delete(sid);
           } else {
-            this.sessionActive.set(sid, active - 1);
+            this.sessionActive.set(sid, active2 - 1);
           }
         }
         this._processQueue();
@@ -86175,14 +86334,24 @@ var init_client = __esm({
           return { ok: true };
         }
       };
+      async openModal(trigger_id, view) {
+        const res = await this.api("views.open", { trigger_id, view });
+        if (!res.ok) throw Error("Could not open Slack modal");
+      }
       chat = {
         postMessage: async ({
           channel,
           text: text2,
-          thread_ts
+          thread_ts,
+          blocks
         }) => {
           try {
-            const resp = await this.api("chat.postMessage", { channel, text: text2, thread_ts });
+            const resp = await this.api("chat.postMessage", {
+              channel,
+              text: text2,
+              thread_ts,
+              ...blocks ? { blocks, unfurl_links: false, unfurl_media: false } : {}
+            });
             if (!resp || resp.ok !== true) {
               const err = resp && resp.error || "unknown_error";
               const warnings = Array.isArray(resp?.response_metadata?.warnings) ? resp.response_metadata.warnings.join(",") : "";
@@ -86217,9 +86386,19 @@ var init_client = __esm({
             };
           }
         },
-        update: async ({ channel, ts, text: text2 }) => {
+        update: async ({
+          channel,
+          ts,
+          text: text2,
+          blocks
+        }) => {
           try {
-            const resp = await this.api("chat.update", { channel, ts, text: text2 });
+            const resp = await this.api("chat.update", {
+              channel,
+              ts,
+              text: text2,
+              ...blocks ? { blocks } : {}
+            });
             if (!resp || resp.ok !== true) {
               const err = resp && resp.error || "unknown_error";
               const warnings = Array.isArray(resp?.response_metadata?.warnings) ? resp.response_metadata.warnings.join(",") : "";
@@ -86509,6 +86688,7 @@ var SlackFrontend;
 var init_slack_frontend = __esm({
   "src/frontends/slack-frontend.ts"() {
     "use strict";
+    init_run();
     init_client();
     init_markdown();
     init_lazy_otel();
@@ -86526,6 +86706,8 @@ var init_slack_frontend = __esm({
       doneName = "thumbsup";
       errorNotified = false;
       executionFailed = false;
+      awaitingInput = false;
+      mappedOutcome = false;
       pendingReplies = /* @__PURE__ */ new Set();
       incompleteWorkflows = /* @__PURE__ */ new Set();
       cachedTraceInfo = null;
@@ -86566,6 +86748,30 @@ var init_slack_frontend = __esm({
         this.subs.push(
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
+            if (currentInteraction()?.waiting?.step === ev.checkId && ev.result?.awaitingHumanInput) {
+              this.awaitingInput = true;
+              return;
+            }
+            const mapping = ctx.config?.checks?.[ev.checkId]?.interaction;
+            if (mapping?.enabled && mapping.reactions && ctx.config?.slack?.reactions?.enabled !== false) {
+              this.mappedOutcome = true;
+              const { field, map } = mapping.reactions;
+              const outcome = ev.result?.output?.[field];
+              const origin = this.getInboundSlackPayload(ctx)?.event;
+              if (typeof outcome === "string" && Object.hasOwn(map, outcome) && /^[a-z0-9_+-]{1,64}$/.test(map[outcome]) && !ev.result?.issues?.length && ev.result?.output?.success !== false && origin?.channel && origin.ts) {
+                const request2 = this.getSlack(ctx)?.reactions?.add?.({
+                  channel: origin.channel,
+                  timestamp: origin.thread_ts || origin.ts,
+                  name: map[outcome]
+                });
+                if (request2) {
+                  const pending = Promise.resolve(request2).then(() => {
+                  }).catch(() => ctx.logger.warn("[slack-frontend] outcome reaction failed"));
+                  this.pendingReplies.add(pending);
+                  void pending.finally(() => this.pendingReplies.delete(pending));
+                }
+              }
+            }
             if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
             if (ctx.config?.checks?.[ev.checkId]?.type === "workflow") {
               if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
@@ -86894,7 +87100,8 @@ ${suffix}`;
             });
           } catch {
           }
-          if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size) return;
+          if (this.mappedOutcome || this.awaitingInput || this.executionFailed || this.errorNotified || this.incompleteWorkflows.size)
+            return;
           await slack.reactions.add({
             channel: this.ackRef.channel,
             timestamp: this.ackRef.ts,
@@ -92544,16 +92751,16 @@ var init_state_machine_execution_engine = __esm({
        */
       static validateCheckTypes(checks) {
         const availableTypes = _StateMachineExecutionEngine.getAvailableCheckTypes();
-        const valid = [];
+        const valid2 = [];
         const invalid4 = [];
         for (const check of checks) {
           if (availableTypes.includes(check)) {
-            valid.push(check);
+            valid2.push(check);
           } else {
             invalid4.push(check);
           }
         }
-        return { valid, invalid: invalid4 };
+        return { valid: valid2, invalid: invalid4 };
       }
       /**
        * Format the status column for execution statistics

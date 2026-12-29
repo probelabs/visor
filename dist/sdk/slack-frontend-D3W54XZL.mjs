@@ -5,13 +5,15 @@ import {
 import "./chunk-BVEATT5V.mjs";
 import {
   chunkText,
+  currentInteraction,
   extractFileSections,
   formatSlackText,
   init_markdown,
+  init_run,
   renderMermaidToPng,
   replaceFileSections,
   replaceMermaidBlocks
-} from "./chunk-SJHBRMHX.mjs";
+} from "./chunk-DVO3UVFS.mjs";
 import {
   executionFailureMessage,
   formatUserFacingExecutionMessage,
@@ -72,14 +74,24 @@ var init_client = __esm({
           return { ok: true };
         }
       };
+      async openModal(trigger_id, view) {
+        const res = await this.api("views.open", { trigger_id, view });
+        if (!res.ok) throw Error("Could not open Slack modal");
+      }
       chat = {
         postMessage: async ({
           channel,
           text,
-          thread_ts
+          thread_ts,
+          blocks
         }) => {
           try {
-            const resp = await this.api("chat.postMessage", { channel, text, thread_ts });
+            const resp = await this.api("chat.postMessage", {
+              channel,
+              text,
+              thread_ts,
+              ...blocks ? { blocks, unfurl_links: false, unfurl_media: false } : {}
+            });
             if (!resp || resp.ok !== true) {
               const err = resp && resp.error || "unknown_error";
               const warnings = Array.isArray(resp?.response_metadata?.warnings) ? resp.response_metadata.warnings.join(",") : "";
@@ -114,9 +126,19 @@ var init_client = __esm({
             };
           }
         },
-        update: async ({ channel, ts, text }) => {
+        update: async ({
+          channel,
+          ts,
+          text,
+          blocks
+        }) => {
           try {
-            const resp = await this.api("chat.update", { channel, ts, text });
+            const resp = await this.api("chat.update", {
+              channel,
+              ts,
+              text,
+              ...blocks ? { blocks } : {}
+            });
             if (!resp || resp.ok !== true) {
               const err = resp && resp.error || "unknown_error";
               const warnings = Array.isArray(resp?.response_metadata?.warnings) ? resp.response_metadata.warnings.join(",") : "";
@@ -401,6 +423,7 @@ var init_client = __esm({
 var SlackFrontend;
 var init_slack_frontend = __esm({
   "src/frontends/slack-frontend.ts"() {
+    init_run();
     init_client();
     init_markdown();
     init_lazy_otel();
@@ -418,6 +441,8 @@ var init_slack_frontend = __esm({
       doneName = "thumbsup";
       errorNotified = false;
       executionFailed = false;
+      awaitingInput = false;
+      mappedOutcome = false;
       pendingReplies = /* @__PURE__ */ new Set();
       incompleteWorkflows = /* @__PURE__ */ new Set();
       cachedTraceInfo = null;
@@ -458,6 +483,30 @@ var init_slack_frontend = __esm({
         this.subs.push(
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
+            if (currentInteraction()?.waiting?.step === ev.checkId && ev.result?.awaitingHumanInput) {
+              this.awaitingInput = true;
+              return;
+            }
+            const mapping = ctx.config?.checks?.[ev.checkId]?.interaction;
+            if (mapping?.enabled && mapping.reactions && ctx.config?.slack?.reactions?.enabled !== false) {
+              this.mappedOutcome = true;
+              const { field, map } = mapping.reactions;
+              const outcome = ev.result?.output?.[field];
+              const origin = this.getInboundSlackPayload(ctx)?.event;
+              if (typeof outcome === "string" && Object.hasOwn(map, outcome) && /^[a-z0-9_+-]{1,64}$/.test(map[outcome]) && !ev.result?.issues?.length && ev.result?.output?.success !== false && origin?.channel && origin.ts) {
+                const request = this.getSlack(ctx)?.reactions?.add?.({
+                  channel: origin.channel,
+                  timestamp: origin.thread_ts || origin.ts,
+                  name: map[outcome]
+                });
+                if (request) {
+                  const pending = Promise.resolve(request).then(() => {
+                  }).catch(() => ctx.logger.warn("[slack-frontend] outcome reaction failed"));
+                  this.pendingReplies.add(pending);
+                  void pending.finally(() => this.pendingReplies.delete(pending));
+                }
+              }
+            }
             if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
             if (ctx.config?.checks?.[ev.checkId]?.type === "workflow") {
               if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
@@ -786,7 +835,8 @@ ${suffix}`;
             });
           } catch {
           }
-          if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size) return;
+          if (this.mappedOutcome || this.awaitingInput || this.executionFailed || this.errorNotified || this.incompleteWorkflows.size)
+            return;
           await slack.reactions.add({
             channel: this.ackRef.channel,
             timestamp: this.ackRef.ts,
@@ -1101,4 +1151,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-TW6CRRJJ.mjs.map
+//# sourceMappingURL=slack-frontend-D3W54XZL.mjs.map
