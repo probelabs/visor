@@ -33,7 +33,7 @@ import {
 } from "./chunk-6E625R3C.mjs";
 import {
   init_trace_helpers
-} from "./chunk-A5Q3P6BB.mjs";
+} from "./chunk-VYNVHYSZ.mjs";
 import {
   __esm,
   __export,
@@ -2234,7 +2234,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2250,7 +2250,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -3361,7 +3361,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3376,13 +3376,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>": {
+        "Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>": {
+        "Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>": {
           type: "object",
           additionalProperties: false
         },
@@ -4904,6 +4904,10 @@ var init_config_schema = __esm({
         StaticCronJob: {
           type: "object",
           properties: {
+            ask_slack_user: {
+              type: "string",
+              description: "Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode."
+            },
             schedule: {
               type: "string",
               description: 'Cron expression (e.g., "0 9 * * 1" for every Monday at 9am)'
@@ -7330,4 +7334,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-L5OQQM7P.mjs.map
+//# sourceMappingURL=chunk-OVN35CQD.mjs.map

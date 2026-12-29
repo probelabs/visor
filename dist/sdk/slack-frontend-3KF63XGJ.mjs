@@ -285,11 +285,13 @@ var init_client = __esm({
           console.warn("Slack auth.test failed (non-fatal); bot user id unavailable");
           return "UNKNOWN_BOT";
         }
+        this.workspaceId = resp.team_id;
         if (resp.bot_id) this._botId = String(resp.bot_id);
         return String(resp.user_id);
       }
       /** The bot's bot_id (from auth.test), used to detect own bot_message events */
       _botId;
+      workspaceId;
       /**
        * Fetch user info from Slack API.
        * Returns user profile including guest status flags, email, display name, and timezone.
@@ -304,6 +306,7 @@ var init_client = __esm({
             ok: true,
             user: {
               id: resp.user.id,
+              team_id: resp.user.team_id,
               name: resp.user.name,
               real_name: resp.user.real_name || resp.user.profile?.real_name,
               email: resp.user.profile?.email,
@@ -1263,4 +1266,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-ESRUSWZR.mjs.map
+//# sourceMappingURL=slack-frontend-3KF63XGJ.mjs.map

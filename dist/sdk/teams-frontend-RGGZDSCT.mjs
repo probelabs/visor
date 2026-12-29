@@ -105,6 +105,10 @@ var init_client = __esm({
               opts.conversationReference,
               async (turnContext) => {
                 const activity = MessageFactory.text(chunk);
+                if (opts.card)
+                  activity.attachments = [
+                    { contentType: "application/vnd.microsoft.card.adaptive", content: opts.card }
+                  ];
                 if (opts.replyToActivityId) {
                   activity.replyToId = opts.replyToActivityId;
                 }
@@ -136,6 +140,10 @@ var init_client = __esm({
             opts.conversationReference,
             async (turnContext) => {
               const activity = MessageFactory.text(chunks[0] || "");
+              if (opts.card)
+                activity.attachments = [
+                  { contentType: "application/vnd.microsoft.card.adaptive", content: opts.card }
+                ];
               activity.id = opts.activityId;
               await turnContext.updateActivity(activity);
             }
@@ -194,6 +202,7 @@ var init_teams_frontend = __esm({
         this.subs.push(
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
+            if (ev.result?.awaitingHumanInput) return;
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
           })
@@ -352,4 +361,4 @@ init_teams_frontend();
 export {
   TeamsFrontend
 };
-//# sourceMappingURL=teams-frontend-CEYOIMJV.mjs.map
+//# sourceMappingURL=teams-frontend-RGGZDSCT.mjs.map

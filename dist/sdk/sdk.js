@@ -3256,7 +3256,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.216",
+      version: "0.1.217",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -33007,7 +33007,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -33023,7 +33023,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -34134,7 +34134,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -34149,13 +34149,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>": {
+        "Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>": {
+        "Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>": {
           type: "object",
           additionalProperties: false
         },
@@ -35677,6 +35677,10 @@ var init_config_schema = __esm({
         StaticCronJob: {
           type: "object",
           properties: {
+            ask_slack_user: {
+              type: "string",
+              description: "Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode."
+            },
             schedule: {
               type: "string",
               description: 'Cron expression (e.g., "0 9 * * 1" for every Monday at 9am)'
@@ -44102,6 +44106,7 @@ var init_scheduler = __esm({
     "use strict";
     import_node_crypto4 = require("crypto");
     import_node_cron = __toESM(require("node-cron"));
+    init_run();
     init_trace_helpers();
     init_schedule_store();
     init_schedule_parser();
@@ -44122,6 +44127,27 @@ var init_scheduler = __esm({
       outputAdapters = /* @__PURE__ */ new Map();
       executionContext = {};
       contextEnricher;
+      currentDecisionConfig;
+      updateDecisionConfig(cfg) {
+        this.currentDecisionConfig = cfg;
+      }
+      delivery;
+      setInteractionDelivery(delivery) {
+        this.delivery = delivery;
+      }
+      async resumeInteraction(p) {
+        const key = p.automation?.job;
+        const jobs = (this.currentDecisionConfig || this.visorConfig).scheduler?.cron;
+        const job = key && jobs && Object.hasOwn(jobs, key) ? jobs[key] : void 0;
+        if (!key || !job || job.enabled === false || !job.workflow || !job.ask_slack_user || job.ask_slack_user !== p.user || !this.delivery || this.jobDigest(job) !== p.automation?.digest)
+          throw Error("Scheduled decision no longer valid");
+        const owner = await this.delivery.verifyOwner(p.user, p.channel);
+        if (owner.team !== p.team) throw Error("Workspace changed");
+        await this.doExecuteStaticCronJob(key, job, p);
+      }
+      jobDigest(job) {
+        return (0, import_node_crypto4.createHash)("sha256").update(JSON.stringify(job)).digest("hex");
+      }
       taskStore;
       configPath;
       // HA fields
@@ -44347,7 +44373,16 @@ var init_scheduler = __esm({
       /**
        * Internal: execute a static cron job (after lock is held in HA mode)
        */
-      async doExecuteStaticCronJob(jobId, job) {
+      async doExecuteStaticCronJob(jobId, job, previous) {
+        if (job.ask_slack_user && this.currentDecisionConfig) {
+          const current = this.currentDecisionConfig.scheduler?.cron?.[jobId];
+          if (!current || this.jobDigest(current) !== this.jobDigest(job) || JSON.stringify(this.visorConfig.checks) !== JSON.stringify(this.currentDecisionConfig.checks)) {
+            if (previous) throw Error("Configuration changed");
+            logger.warn("[Scheduler] Restart required for changed interactive job");
+            return;
+          }
+        }
+        if (!previous && job.ask_slack_user && this.delivery?.pendingJob(jobId)) return;
         const startTime = Date.now();
         let result;
         const syntheticSchedule = {
@@ -44371,7 +44406,17 @@ var init_scheduler = __esm({
           failureCount: 0
         };
         try {
-          const output = await this.executeWorkflow(syntheticSchedule);
+          if (job.ask_slack_user !== void 0 && (!job.workflow || !this.delivery || !this.taskStore || !/^U[A-Z0-9]{5,}$/.test(job.ask_slack_user)))
+            throw Error("A configured decision owner requires one named job, Slack and a task store");
+          const output = await this.executeWorkflow(
+            syntheticSchedule,
+            false,
+            job.ask_slack_user ? { job: jobId, digest: this.jobDigest(job), user: job.ask_slack_user, previous } : void 0
+          );
+          if (output?.waitingForInput) {
+            logger.info("[Scheduler] Waiting for a human decision");
+            return;
+          }
           result = {
             success: true,
             output,
@@ -44390,6 +44435,7 @@ var init_scheduler = __esm({
           logger.error(`[Scheduler] Static cron job '${jobId}' failed: ${errorMsg}`);
         }
         await this.sendResult(syntheticSchedule, result);
+        if (previous && !result.success) throw Error("Scheduled continuation failed");
       }
       /**
        * Stop the scheduler
@@ -44714,7 +44760,7 @@ var init_scheduler = __esm({
       /**
        * Execute the workflow for a schedule
        */
-      async executeWorkflow(schedule, test = false) {
+      async executeWorkflow(schedule, test = false, delivery) {
         const workflowId = schedule.workflow || "default";
         const source = test ? "scheduler_test" : "scheduler";
         return withVisorRun(
@@ -44727,7 +44773,7 @@ var init_scheduler = __esm({
             "visor.scheduler.job_hash": (0, import_node_crypto4.createHash)("sha256").update(schedule.id).digest("hex").slice(0, 16)
           },
           { source, workflowId, root: true },
-          () => this.runWorkflow(schedule, test)
+          () => this.runWorkflow(schedule, test, delivery)
         );
       }
       // The engine can resolve with terminal failures. Throw inside trackExecution
@@ -44758,7 +44804,7 @@ var init_scheduler = __esm({
         }
         return result;
       }
-      async runWorkflow(schedule, test = false) {
+      async runWorkflow(schedule, test = false, delivery) {
         if (!schedule.workflow) {
           return this.executeSimpleReminder(schedule, test);
         }
@@ -44814,6 +44860,7 @@ var init_scheduler = __esm({
         if (!schedule.requireOutput) {
           inputs._silentHint = "If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else \u2014 no message will be posted.";
         }
+        const interaction = delivery ? new InteractionRun(delivery.previous) : void 0;
         const schedExecFn = async () => {
           const result = await runEngine.executeChecks({
             checks: checksToRun,
@@ -44824,6 +44871,11 @@ var init_scheduler = __esm({
             debug: process.env.VISOR_DEBUG === "true",
             inputs
           });
+          if (interaction?.waiting) {
+            const failure2 = executionFailureMessage(result.reviewSummary?.issues);
+            if (failure2) throw Error(failure2);
+            return result;
+          }
           return this.checkScheduledResult(result, checksToRun);
         };
         if (this.taskStore) {
@@ -44833,12 +44885,22 @@ var init_scheduler = __esm({
               taskStore: this.taskStore,
               source: "scheduler",
               workflowId: schedule.workflow,
+              resumeTaskId: delivery?.previous?.taskId,
+              onInputRequired: async () => {
+                if (!delivery || !interaction?.waiting) return false;
+                await this.delivery.askOwner(interaction, delivery.user, {
+                  job: delivery.job,
+                  digest: delivery.digest
+                });
+                return true;
+              },
               configPath: this.configPath,
               messageText: `Scheduled: ${schedule.workflow} (${schedule.id})`,
               metadata: { schedule_id: schedule.id, is_recurring: schedule.isRecurring }
             },
-            schedExecFn
+            interaction ? () => interaction.run(schedExecFn) : schedExecFn
           );
+          if (interaction?.waiting) return { waitingForInput: true };
         } else {
           await schedExecFn();
         }
@@ -86867,11 +86929,13 @@ var init_client = __esm({
           console.warn("Slack auth.test failed (non-fatal); bot user id unavailable");
           return "UNKNOWN_BOT";
         }
+        this.workspaceId = resp.team_id;
         if (resp.bot_id) this._botId = String(resp.bot_id);
         return String(resp.user_id);
       }
       /** The bot's bot_id (from auth.test), used to detect own bot_message events */
       _botId;
+      workspaceId;
       /**
        * Fetch user info from Slack API.
        * Returns user profile including guest status flags, email, display name, and timezone.
@@ -86886,6 +86950,7 @@ var init_client = __esm({
             ok: true,
             user: {
               id: resp.user.id,
+              team_id: resp.user.team_id,
               name: resp.user.name,
               real_name: resp.user.real_name || resp.user.profile?.real_name,
               email: resp.user.profile?.email,
@@ -89952,6 +90017,10 @@ var init_client5 = __esm({
               opts.conversationReference,
               async (turnContext) => {
                 const activity = import_botbuilder.MessageFactory.text(chunk);
+                if (opts.card)
+                  activity.attachments = [
+                    { contentType: "application/vnd.microsoft.card.adaptive", content: opts.card }
+                  ];
                 if (opts.replyToActivityId) {
                   activity.replyToId = opts.replyToActivityId;
                 }
@@ -89983,6 +90052,10 @@ var init_client5 = __esm({
             opts.conversationReference,
             async (turnContext) => {
               const activity = import_botbuilder.MessageFactory.text(chunks[0] || "");
+              if (opts.card)
+                activity.attachments = [
+                  { contentType: "application/vnd.microsoft.card.adaptive", content: opts.card }
+                ];
               activity.id = opts.activityId;
               await turnContext.updateActivity(activity);
             }
@@ -90046,6 +90119,7 @@ var init_teams_frontend = __esm({
         this.subs.push(
           bus.on("CheckCompleted", async (env) => {
             const ev = env && env.payload || env;
+            if (ev.result?.awaitingHumanInput) return;
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {
             });
           })

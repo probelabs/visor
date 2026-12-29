@@ -1215,7 +1215,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1231,7 +1231,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -2287,7 +2287,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2302,13 +2302,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>': {
+        readonly 'Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };
@@ -3811,6 +3811,10 @@ export declare const configSchema: {
         readonly StaticCronJob: {
             readonly type: "object";
             readonly properties: {
+                readonly ask_slack_user: {
+                    readonly type: "string";
+                    readonly description: "Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode.";
+                };
                 readonly schedule: {
                     readonly type: "string";
                     readonly description: "Cron expression (e.g., \"0 9 * * 1\" for every Monday at 9am)";

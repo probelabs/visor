@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.216';
+process.env.VISOR_VERSION = '0.1.217';
 process.env.PROBE_VERSION = '0.6.0-rc356';
 process.env.VISOR_COMMIT_SHA = 'unknown';
 process.env.VISOR_COMMIT_SHORT = 'unknown';
@@ -346962,6 +346962,8 @@ class TeamsFrontend {
         // CheckCompleted: post AI replies
         this.subs.push(bus.on('CheckCompleted', async (env) => {
             const ev = (env && env.payload) || env;
+            if (ev.result?.awaitingHumanInput)
+                return;
             await this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => { });
         }));
         // CheckErrored: post error notice
@@ -348891,7 +348893,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -348907,7 +348909,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -350018,7 +350020,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -350033,13 +350035,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>>': {
+        'Record<string,Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71314>': {
+        'Partial<interface-src_types_config.ts-20987-38225-src_types_config.ts-0-71441>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -351561,6 +351563,10 @@ exports.configSchema = {
         StaticCronJob: {
             type: 'object',
             properties: {
+                ask_slack_user: {
+                    type: 'string',
+                    description: 'Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode.',
+                },
                 schedule: {
                     type: 'string',
                     description: 'Cron expression (e.g., "0 9 * * 1" for every Monday at 9am)',
@@ -356896,6 +356902,50 @@ exports.DraftStore = DraftStore;
 
 /***/ }),
 
+/***/ 60962:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.recordInteraction = recordInteraction;
+const lazy_otel_1 = __nccwpck_require__(754);
+function recordInteraction(surface, outcome, p, start) {
+    try {
+        const now = Date.now();
+        const span = lazy_otel_1.trace.getTracer('visor.interactions').startSpan('visor.interaction', {
+            attributes: {
+                'interaction.surface': surface,
+                'interaction.outcome': outcome,
+                ...(p ? { 'interaction.source': p.automation ? 'scheduler' : 'chat' } : {}),
+                ...(p?.openedAt ? { 'interaction.elapsed_ms': Math.max(0, now - p.openedAt) } : {}),
+                ...(outcome === 'accepted' && p?.openedAt
+                    ? { 'interaction.wait_ms': Math.max(0, now - p.openedAt) }
+                    : {}),
+                ...(start !== undefined ? { 'interaction.duration_ms': Math.max(0, now - start) } : {}),
+            },
+        });
+        span.end();
+        const meter = lazy_otel_1.metrics.getMeter('visor.interactions');
+        const labels = { surface, outcome };
+        meter.createCounter('visor.interaction.total').add(1, labels);
+        if (outcome === 'accepted' && p?.openedAt)
+            meter
+                .createHistogram('visor.interaction.wait_ms')
+                .record(Math.max(0, now - p.openedAt), labels);
+        if (start !== undefined)
+            meter
+                .createHistogram('visor.interaction.duration_ms')
+                .record(Math.max(0, now - start), labels);
+    }
+    catch {
+        /* Telemetry cannot block delivery */
+    }
+}
+
+
+/***/ }),
+
 /***/ 40094:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -357374,13 +357424,20 @@ class QuestionStore {
             .run(row);
         return this.parse(row);
     }
-    attach(p, message) {
+    pendingJob(job) {
+        return !!this.db
+            .prepare("SELECT id FROM interaction_requests WHERE json_extract(payload,'$.automation.job')=? AND status IN ('waiting','ready','running') LIMIT 1")
+            .get(job);
+    }
+    attach(p, message, root = false) {
         if (!message ||
             !this.db
-                .prepare("UPDATE interaction_requests SET message=? WHERE id=? AND message='' AND status='waiting'")
-                .run(message, p.id).changes)
+                .prepare("UPDATE interaction_requests SET message=?,thread=CASE WHEN ?=1 THEN ? ELSE thread END WHERE id=? AND message='' AND status='waiting'")
+                .run(message, Number(root), message, p.id).changes)
             throw Error('Cannot attach interaction card');
         p.message = message;
+        if (root)
+            p.thread = message;
     }
     replaceCard(p, message) {
         this.db
@@ -357413,18 +357470,37 @@ class QuestionStore {
             p.status = 'ready';
         return true;
     }
-    ready() {
+    // A card without an acknowledged message ID cannot safely be replayed.
+    abandonUndelivered(teams = false) {
         return this.db
-            .prepare("SELECT id FROM interaction_requests WHERE status='ready' AND expires>? LIMIT 10")
-            .all(Date.now());
+            .prepare(`DELETE FROM interaction_requests WHERE status='waiting' AND message='' AND (team LIKE 'teams:%')=? AND json_extract(payload,'$.openedAt') < ? RETURNING json_extract(payload,'$.taskId') AS taskId`)
+            .all(Number(teams), Date.now() - 120000);
+    }
+    ready(teams = false) {
+        return this.db
+            .prepare("SELECT id FROM interaction_requests WHERE status='ready' AND expires>? AND (team LIKE 'teams:%')=? LIMIT 10")
+            .all(Date.now(), Number(teams));
     }
     claim(id) {
         return this.parse(this.db
-            .prepare("UPDATE interaction_requests SET status='running' WHERE id=? AND status='ready' AND expires>? RETURNING *")
-            .get(id, Date.now()));
+            .prepare("UPDATE interaction_requests SET status='running',payload=json_set(payload,'$.claimedAt',?) WHERE id=? AND status='ready' AND expires>? RETURNING *")
+            .get(Date.now(), id, Date.now()));
     }
     finish(id) {
         this.db.prepare('DELETE FROM interaction_requests WHERE id=?').run(id);
+    }
+    abandonClaimed(teams = false) {
+        // Lost executor between claim and trackExecution. Never replay an
+        // uncertain action. A new question on the same task owns the wait.
+        return this.db
+            .prepare(`DELETE FROM interaction_requests AS lost
+      WHERE status='running' AND (team LIKE 'teams:%')=?
+      AND json_extract(payload,'$.claimedAt')<?
+      AND json_extract(payload,'$.taskId') IN (SELECT id FROM agent_tasks WHERE state='input_required')
+      AND NOT EXISTS (SELECT 1 FROM interaction_requests AS live
+        WHERE live.id!=lost.id AND json_extract(live.payload,'$.taskId')=json_extract(lost.payload,'$.taskId'))
+      RETURNING json_extract(payload,'$.taskId') as taskId`)
+            .all(Number(teams), Date.now() - 120000);
     }
     interrupted() {
         // A lost executor may have already performed effects. Never automatically
@@ -357433,10 +357509,10 @@ class QuestionStore {
             .prepare("DELETE FROM interaction_requests WHERE status='running' AND json_extract(payload,'$.taskId') IN (SELECT id FROM agent_tasks WHERE state IN ('failed','completed','canceled'))")
             .run();
     }
-    expire() {
+    expire(teams = false) {
         return this.db
-            .prepare("DELETE FROM interaction_requests WHERE expires<=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId,channel,message")
-            .all(Date.now());
+            .prepare("DELETE FROM interaction_requests WHERE expires<=? AND (team LIKE 'teams:%')=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId,channel,message")
+            .all(Date.now(), Number(teams));
     }
 }
 exports.QuestionStore = QuestionStore;
@@ -389889,6 +389965,7 @@ exports.resetScheduler = resetScheduler;
  */
 const node_crypto_1 = __nccwpck_require__(77598);
 const node_cron_1 = __importDefault(__nccwpck_require__(33775));
+const run_1 = __nccwpck_require__(96862);
 const trace_helpers_1 = __nccwpck_require__(14072);
 const schedule_store_1 = __nccwpck_require__(91694);
 const schedule_parser_1 = __nccwpck_require__(2392);
@@ -389912,6 +389989,35 @@ class Scheduler {
     outputAdapters = new Map();
     executionContext = {};
     contextEnricher;
+    currentDecisionConfig;
+    updateDecisionConfig(cfg) {
+        this.currentDecisionConfig = cfg;
+    }
+    delivery;
+    setInteractionDelivery(delivery) {
+        this.delivery = delivery;
+    }
+    async resumeInteraction(p) {
+        const key = p.automation?.job;
+        const jobs = (this.currentDecisionConfig || this.visorConfig).scheduler?.cron;
+        const job = key && jobs && Object.hasOwn(jobs, key) ? jobs[key] : undefined;
+        if (!key ||
+            !job ||
+            job.enabled === false ||
+            !job.workflow ||
+            !job.ask_slack_user ||
+            job.ask_slack_user !== p.user ||
+            !this.delivery ||
+            this.jobDigest(job) !== p.automation?.digest)
+            throw Error('Scheduled decision no longer valid');
+        const owner = await this.delivery.verifyOwner(p.user, p.channel);
+        if (owner.team !== p.team)
+            throw Error('Workspace changed');
+        await this.doExecuteStaticCronJob(key, job, p);
+    }
+    jobDigest(job) {
+        return (0, node_crypto_1.createHash)('sha256').update(JSON.stringify(job)).digest('hex');
+    }
     taskStore;
     configPath;
     // HA fields
@@ -390149,7 +390255,21 @@ class Scheduler {
     /**
      * Internal: execute a static cron job (after lock is held in HA mode)
      */
-    async doExecuteStaticCronJob(jobId, job) {
+    async doExecuteStaticCronJob(jobId, job, previous) {
+        if (job.ask_slack_user && this.currentDecisionConfig) {
+            const current = this.currentDecisionConfig.scheduler?.cron?.[jobId];
+            if (!current ||
+                this.jobDigest(current) !== this.jobDigest(job) ||
+                JSON.stringify(this.visorConfig.checks) !==
+                    JSON.stringify(this.currentDecisionConfig.checks)) {
+                if (previous)
+                    throw Error('Configuration changed');
+                logger_1.logger.warn('[Scheduler] Restart required for changed interactive job');
+                return;
+            }
+        }
+        if (!previous && job.ask_slack_user && this.delivery?.pendingJob(jobId))
+            return;
         const startTime = Date.now();
         let result;
         // Build a synthetic schedule object for output adapters
@@ -390177,7 +390297,19 @@ class Scheduler {
         };
         try {
             // Execute the workflow
-            const output = await this.executeWorkflow(syntheticSchedule);
+            if (job.ask_slack_user !== undefined &&
+                (!job.workflow ||
+                    !this.delivery ||
+                    !this.taskStore ||
+                    !/^U[A-Z0-9]{5,}$/.test(job.ask_slack_user)))
+                throw Error('A configured decision owner requires one named job, Slack and a task store');
+            const output = await this.executeWorkflow(syntheticSchedule, false, job.ask_slack_user
+                ? { job: jobId, digest: this.jobDigest(job), user: job.ask_slack_user, previous }
+                : undefined);
+            if (output?.waitingForInput) {
+                logger_1.logger.info('[Scheduler] Waiting for a human decision');
+                return;
+            }
             result = {
                 success: true,
                 output,
@@ -390196,6 +390328,8 @@ class Scheduler {
         }
         // Send result to output adapter if configured
         await this.sendResult(syntheticSchedule, result);
+        if (previous && !result.success)
+            throw Error('Scheduled continuation failed');
     }
     /**
      * Stop the scheduler
@@ -390549,7 +390683,7 @@ class Scheduler {
     /**
      * Execute the workflow for a schedule
      */
-    async executeWorkflow(schedule, test = false) {
+    async executeWorkflow(schedule, test = false, delivery) {
         // Timers can inherit the context of the request that registered them.
         // Create the run BEFORE trackExecution persists its trace ID.
         const workflowId = schedule.workflow || 'default';
@@ -390564,7 +390698,7 @@ class Scheduler {
                 .update(schedule.id)
                 .digest('hex')
                 .slice(0, 16),
-        }, { source, workflowId, root: true }, () => this.runWorkflow(schedule, test));
+        }, { source, workflowId, root: true }, () => this.runWorkflow(schedule, test, delivery));
     }
     // The engine can resolve with terminal failures. Throw inside trackExecution
     // so the task and the schedule agree. A recovered attempt is not a failure.
@@ -390593,7 +390727,7 @@ class Scheduler {
         }
         return result;
     }
-    async runWorkflow(schedule, test = false) {
+    async runWorkflow(schedule, test = false, delivery) {
         // Handle simple reminders (no workflow set) - run through default chat workflow
         if (!schedule.workflow) {
             return this.executeSimpleReminder(schedule, test);
@@ -390654,6 +390788,7 @@ class Scheduler {
             inputs._silentHint =
                 'If this task yields no results or nothing to report, respond with exactly [SILENT] and nothing else — no message will be posted.';
         }
+        const interaction = delivery ? new run_1.InteractionRun(delivery.previous) : undefined;
         // Execute the workflow
         const schedExecFn = async () => {
             const result = await runEngine.executeChecks({
@@ -390665,6 +390800,12 @@ class Scheduler {
                 debug: process.env.VISOR_DEBUG === 'true',
                 inputs,
             });
+            if (interaction?.waiting) {
+                const failure = (0, user_facing_error_1.executionFailureMessage)(result.reviewSummary?.issues);
+                if (failure)
+                    throw Error(failure);
+                return result;
+            }
             return this.checkScheduledResult(result, checksToRun);
         };
         if (this.taskStore) {
@@ -390673,10 +390814,22 @@ class Scheduler {
                 taskStore: this.taskStore,
                 source: 'scheduler',
                 workflowId: schedule.workflow,
+                resumeTaskId: delivery?.previous?.taskId,
+                onInputRequired: async () => {
+                    if (!delivery || !interaction?.waiting)
+                        return false;
+                    await this.delivery.askOwner(interaction, delivery.user, {
+                        job: delivery.job,
+                        digest: delivery.digest,
+                    });
+                    return true;
+                },
                 configPath: this.configPath,
                 messageText: `Scheduled: ${schedule.workflow} (${schedule.id})`,
                 metadata: { schedule_id: schedule.id, is_recurring: schedule.isRecurring },
-            }, schedExecFn);
+            }, interaction ? () => interaction.run(schedExecFn) : schedExecFn);
+            if (interaction?.waiting)
+                return { waitingForInput: true };
         }
         else {
             await schedExecFn();
@@ -392443,12 +392596,14 @@ class SlackClient {
             return 'UNKNOWN_BOT';
         }
         // Cache bot_id (different from user_id) for self-message detection on bot_message events
+        this.workspaceId = resp.team_id;
         if (resp.bot_id)
             this._botId = String(resp.bot_id);
         return String(resp.user_id);
     }
     /** The bot's bot_id (from auth.test), used to detect own bot_message events */
     _botId;
+    workspaceId;
     /**
      * Fetch user info from Slack API.
      * Returns user profile including guest status flags, email, display name, and timezone.
@@ -392463,6 +392618,7 @@ class SlackClient {
                 ok: true,
                 user: {
                     id: resp.user.id,
+                    team_id: resp.user.team_id,
                     name: resp.user.name,
                     real_name: resp.user.real_name || resp.user.profile?.real_name,
                     email: resp.user.profile?.email,
@@ -392932,22 +393088,8 @@ const store_1 = __nccwpck_require__(84038);
 const questions_1 = __nccwpck_require__(40094);
 const interaction_blocks_1 = __nccwpck_require__(55153);
 const logger_1 = __nccwpck_require__(62465);
-const lazy_otel_1 = __nccwpck_require__(754);
-function record(outcome, p) {
-    try {
-        const span = lazy_otel_1.trace.getTracer('visor.interactions').startSpan('visor.interaction', {
-            attributes: {
-                'interaction.surface': 'slack',
-                'interaction.outcome': outcome,
-                ...(p?.openedAt ? { 'interaction.elapsed_ms': Math.max(0, Date.now() - p.openedAt) } : {}),
-            },
-        });
-        span.end();
-    }
-    catch {
-        /* telemetry must not interrupt the workflow */
-    }
-}
+const events_1 = __nccwpck_require__(60962);
+const record = events_1.recordInteraction.bind(null, 'slack');
 class SlackInteractions {
     tasks;
     client;
@@ -392968,14 +393110,45 @@ class SlackInteractions {
         this.store = new store_1.QuestionStore(sqlite.getDatabase());
         this.drafts = new artifacts_1.DraftStore(sqlite.getDatabase());
     }
-    async open(run, owner, original, hash) {
+    pendingJob(job) {
+        return this.store.pendingJob(job);
+    }
+    async verifyOwner(user, channel) {
+        if (!/^U[A-Z0-9]{5,}$/.test(user))
+            throw Error('Expected one Slack user ID');
+        const team = this.client.workspaceId;
+        const info = await this.client.getUserInfo(user);
+        const u = info.user;
+        if (!team ||
+            !info.ok ||
+            !u ||
+            u.id !== user ||
+            u.team_id !== team ||
+            u.deleted ||
+            u.is_bot ||
+            u.is_app_user)
+            throw Error('Slack decision owner unavailable');
+        const dm = await this.client.openDM(user);
+        if (!dm.ok ||
+            !dm.channel?.startsWith('D') ||
+            (channel && dm.channel !== channel) ||
+            !this.allowed(dm.channel))
+            throw Error('Cannot deliver private question');
+        return { team, user, channel: dm.channel };
+    }
+    async askOwner(run, user, automation) {
+        const owner = await this.verifyOwner(user, run.previous?.channel);
+        await this.open(run, { ...owner, thread: run.previous?.thread || 'pending:' + automation.job }, '', this.hash(), automation);
+    }
+    async open(run, owner, original, hash, automation) {
         const waiting = run.waiting;
         const taskId = logger_1.logger.getCurrentTaskId();
         if (!taskId || !Object.values(owner).every(Boolean) || !this.allowed(owner.channel))
             throw Error('Missing interaction owner or task');
-        record('requested');
+        const start = Date.now();
         const p = this.store.open(owner, {
             check: waiting.step,
+            automation,
             taskId,
             configHash: hash,
             original,
@@ -392990,16 +393163,17 @@ class SlackInteractions {
                 : [],
         }, waiting.decision, waiting.cfg.timeout);
         try {
+            record('requested', p);
             this.tasks.updateTaskState(taskId, 'input_required');
             const posted = await this.client.chat.postMessage({
                 channel: p.channel,
-                thread_ts: p.thread,
+                thread_ts: automation && !run.previous ? undefined : p.thread,
                 ...(0, interaction_blocks_1.card)(p),
             });
             if (!posted.ok || !posted.ts)
                 throw Error('Could not deliver interaction');
-            this.store.attach(p, posted.ts);
-            record('delivered', p);
+            this.store.attach(p, posted.ts, !!automation && !run.previous);
+            record('delivered', p, start);
         }
         catch (e) {
             record('delivery_failed', p);
@@ -393008,6 +393182,7 @@ class SlackInteractions {
         }
     }
     async redraw(p, closed) {
+        const start = Date.now();
         const result = await this.client.chat.update({
             channel: p.channel,
             ts: p.message,
@@ -393023,7 +393198,10 @@ class SlackInteractions {
                 }
                 : (0, interaction_blocks_1.card)(p)),
         });
+        if (result.ok && p.status === 'running' && closed === 'Answers confirmed. Continuing…')
+            record('updated', p, start);
         if (!result.ok && !closed) {
+            record('fallback', p);
             // An old message is already fenced by revision. Restore controls on a new card.
             const replacement = await this.client.chat.postMessage({
                 channel: p.channel,
@@ -393053,6 +393231,7 @@ class SlackInteractions {
         if (command === 'stop') {
             if (this.store.change(p, 'cancel')) {
                 this.tasks.updateTaskState(p.taskId, 'canceled');
+                record('canceled', p);
                 await this.redraw(p, 'Stopped. No answers submitted.');
             }
         }
@@ -393081,6 +393260,12 @@ class SlackInteractions {
     // Only process authenticated Socket Mode envelopes. The actor, workspace and
     // message must all match. A modal carries just an opaque ID and revision.
     async interactive(payload, ack) {
+        const started = Date.now();
+        const acknowledge = ack;
+        ack = body => {
+            acknowledge(body);
+            record('ack', undefined, started);
+        };
         const submit = payload.type === 'view_submission' && payload.view?.callback_id === 'visor:questions';
         const action = payload.type === 'block_actions' ? payload.actions?.[0] : undefined;
         const parts = submit
@@ -393159,6 +393344,7 @@ class SlackInteractions {
                 if (!this.store.change(p, 'cancel'))
                     return;
                 this.tasks.updateTaskState(p.taskId, 'canceled');
+                record('canceled', p);
                 await this.redraw(p, 'Stopped. No answers submitted.');
                 return;
             default:
@@ -393168,14 +393354,15 @@ class SlackInteractions {
             await this.redraw(p);
     }
     async process(id) {
+        const start = Date.now();
         const p = this.store.claim(id);
         if (!p)
             return;
         try {
             if (!this.allowed(p.channel) || p.configHash !== this.hash())
                 throw Error('Invalid continuation');
-            await this.redraw(p, 'Answers confirmed. Continuing…').catch(() => { });
             record('accepted', p);
+            await this.redraw(p, 'Answers confirmed. Continuing…').catch(() => record('delivery_failed', p));
             await this.resume(p);
             const state = this.tasks.getTask(p.taskId)?.status.state;
             if (state === 'input_required' && this.store.find(p)?.id !== undefined) {
@@ -393185,14 +393372,14 @@ class SlackInteractions {
                 await this.redraw(p, 'Answers recorded. Workflow complete.');
             else
                 throw Error('Continuation did not finish');
-            record('resumed', p);
+            record('resumed', p, start);
         }
         catch {
             const state = this.tasks.getTask(p.taskId)?.status.state;
             if (state === 'working' || state === 'input_required')
                 this.tasks.updateTaskState(p.taskId, 'failed');
             await this.redraw(p, 'Unable to continue safely. The workflow was not restarted.').catch(() => { });
-            record('resume_failed', p);
+            record('resume_failed', p, start);
             logger_1.logger.warn('[Interactions] Continuation failed');
         }
         finally {
@@ -393201,6 +393388,15 @@ class SlackInteractions {
     }
     async maintain() {
         this.store.interrupted();
+        for (const row of this.store.abandonClaimed()) {
+            if (this.tasks.getTask(row.taskId)?.status.state === 'input_required')
+                this.tasks.updateTaskState(row.taskId, 'failed');
+        }
+        for (const { taskId } of this.store.abandonUndelivered()) {
+            if (this.tasks.getTask(taskId)?.status.state === 'input_required')
+                this.tasks.updateTaskState(taskId, 'failed');
+            record('delivery_failed');
+        }
         this.drafts.sweep();
         for (const { taskId, channel, message } of this.store.expire()) {
             record('expired');
@@ -394301,6 +394497,86 @@ exports.ensureReminderStoreInitialized = ensureScheduleStoreInitialized;
 
 /***/ }),
 
+/***/ 66432:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.verifySlackSignature = verifySlackSignature;
+const crypto = __importStar(__nccwpck_require__(76982));
+function verifySlackSignature(headers, rawBody, signingSecret, toleranceSeconds = 300) {
+    try {
+        const sig = String(headers['x-slack-signature'] || headers['X-Slack-Signature'] || '');
+        const tsRaw = String(headers['x-slack-request-timestamp'] || headers['X-Slack-Request-Timestamp'] || '');
+        if (!sig || !tsRaw)
+            return false;
+        const ts = parseInt(tsRaw, 10);
+        if (!Number.isFinite(ts))
+            return false;
+        // Optional replay protection
+        const now = Math.floor(Date.now() / 1000);
+        if (Math.abs(now - ts) > Math.max(60, toleranceSeconds))
+            return false;
+        const base = `v0:${ts}:${rawBody}`;
+        const hmac = crypto.createHmac('sha256', signingSecret);
+        hmac.update(base, 'utf8');
+        const digest = `v0=${hmac.digest('hex')}`;
+        return timingSafeEqual(sig, digest);
+    }
+    catch {
+        return false;
+    }
+}
+function timingSafeEqual(a, b) {
+    if (a.length !== b.length)
+        return false;
+    try {
+        const ba = Buffer.from(a, 'utf8');
+        const bb = Buffer.from(b, 'utf8');
+        return crypto.timingSafeEqual(ba, bb);
+    }
+    catch {
+        return false;
+    }
+}
+
+
+/***/ }),
+
 /***/ 24840:
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
@@ -394543,6 +394819,7 @@ function buildSlackMessageText(ev, payloadForContext) {
 class SlackSocketRunner {
     name = 'slack';
     appToken;
+    httpSigningSecret;
     endpoint;
     mentions = 'direct';
     threads = 'any';
@@ -394573,7 +394850,8 @@ class SlackSocketRunner {
     storageCleanupStop;
     constructor(engine, cfg, opts) {
         const app = opts.appToken || process.env.SLACK_APP_TOKEN || '';
-        if (!app)
+        this.httpSigningSecret = opts.httpSigningSecret;
+        if (!app && !this.httpSigningSecret)
             throw new Error('SLACK_APP_TOKEN (xapp-…) is required for Socket Mode');
         this.appToken = app;
         this.endpoint = opts.endpoint || '/bots/slack/support';
@@ -394601,6 +394879,7 @@ class SlackSocketRunner {
     /** Hot-swap the config used for future requests (does not affect in-flight ones). */
     updateConfig(cfg) {
         this.cfg = cfg;
+        this.genericScheduler?.updateDecisionConfig(cfg);
         this.initMessageTriggersAsync().catch(err => {
             logger_1.logger.warn(`[SlackSocket] Failed to reload message triggers: ${err instanceof Error ? err.message : err}`);
         });
@@ -394667,12 +394946,6 @@ class SlackSocketRunner {
         if (Object.values(this.cfg.checks || {}).some(c => c.interaction?.enabled))
             await this.ensureClient();
         const host = this.interactionHost();
-        if (host && !this.interactionSweep) {
-            const sweep = () => host.maintain().catch(() => logger_1.logger.warn('[Interactions] Maintenance failed'));
-            void sweep();
-            this.interactionSweep = setInterval(sweep, 60000);
-            this.interactionSweep.unref();
-        }
         // Optional cache prewarming
         try {
             await this.ensureClient();
@@ -394726,6 +394999,8 @@ class SlackSocketRunner {
                 });
                 (0, scheduler_1.setSchedulerInstance)(this.genericScheduler);
                 this.genericScheduler.setEngine(this.engine);
+                if (host)
+                    this.genericScheduler.setInteractionDelivery(host);
                 if (this.taskStore)
                     this.genericScheduler.setTaskStore(this.taskStore, this.configPath);
                 // Pass Slack client to scheduler so it can inject into workflow executions
@@ -394750,14 +395025,22 @@ class SlackSocketRunner {
         catch (e) {
             logger_1.logger.warn(`[SlackSocket] Scheduler init failed: ${e instanceof Error ? e.message : e}`);
         }
+        if (host && !this.interactionSweep) {
+            const sweep = () => host.maintain().catch(() => logger_1.logger.warn('[Interactions] Maintenance failed'));
+            void sweep();
+            this.interactionSweep = setInterval(sweep, 60000);
+            this.interactionSweep.unref();
+        }
         // Start background GitHub App token refresh timer (no-op if no App credentials)
         try {
             const { startTokenRefreshTimer } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(19161)));
             startTokenRefreshTimer();
         }
         catch { }
-        const url = await this.openConnection();
-        await this.connect(url);
+        if (!this.httpSigningSecret) {
+            const url = await this.openConnection();
+            await this.connect(url);
+        }
         this.storageCleanupStop?.();
         this.storageCleanupStop = (0, worktree_cleanup_1.startPeriodicStorageCleanup)('SlackSocket');
         // Periodic stale task sweep — fail 'working' tasks with no heartbeat.
@@ -394998,6 +395281,11 @@ class SlackSocketRunner {
         if (!this.taskStore || !this.client)
             throw Error('Slack interactions need a task store and Slack client');
         this.interactions = new interactions_1.SlackInteractions(this.taskStore, this.client, c => this.matchesAllowlist(c), async (p) => {
+            if (p.automation) {
+                if (!this.genericScheduler)
+                    throw Error('Scheduler unavailable');
+                return this.genericScheduler.resumeInteraction(p);
+            }
             // Re-enter the original authorized route. Never dispatch user-supplied
             // answer text as a fresh Slack command or evaluate message triggers twice.
             await this.handleMessage(JSON.stringify({
@@ -395016,6 +395304,46 @@ class SlackSocketRunner {
             }), p);
         }, () => (0, run_1.interactionHash)(this.cfg));
         return this.interactions;
+    }
+    // Hosts supply the exact signed body. Do not pass parsed objects through
+    // the generic webhook runner or accept an unverified interactive payload.
+    async handleSignedRequest(headers, raw, respond) {
+        const { verifySlackSignature } = await Promise.resolve().then(() => __importStar(__nccwpck_require__(66432)));
+        if (!this.httpSigningSecret || !verifySlackSignature(headers, raw, this.httpSigningSecret))
+            return respond(401);
+        if (this.draining)
+            return respond(503);
+        let body;
+        try {
+            body = JSON.parse(raw.startsWith('payload=') ? new URLSearchParams(raw).get('payload') || '' : raw);
+        }
+        catch {
+            return respond(400);
+        }
+        if (body?.type === 'url_verification' && typeof body.challenge === 'string')
+            return respond(200, { challenge: body.challenge });
+        if (body?.type === 'event_callback' && body.event) {
+            respond(200);
+            return this.handleMessage(JSON.stringify({ type: 'events_api', payload: body }));
+        }
+        if (!['block_actions', 'view_submission'].includes(body?.type))
+            return respond(400);
+        const host = this.interactionHost();
+        if (!host)
+            return respond(503);
+        let sent = false;
+        const ack = (data) => {
+            if (!sent) {
+                sent = true;
+                respond(200, data);
+            }
+        };
+        try {
+            await host.interactive(body, ack);
+        }
+        finally {
+            ack();
+        }
     }
     async handleMessage(raw, resumed) {
         let env;
@@ -395242,6 +395570,8 @@ class SlackSocketRunner {
                     let text = 'Workspace is busy. Retry after the current step finishes.';
                     try {
                         const n = host.drafts.forget(owner);
+                        if (n)
+                            (await Promise.resolve().then(() => __importStar(__nccwpck_require__(60962)))).recordInteraction('slack', 'forgotten');
                         text = n
                             ? 'Forgot your saved draft files in this thread.'
                             : 'No saved draft files in this thread.';
@@ -395326,6 +395656,10 @@ class SlackSocketRunner {
                 .replace(/<@[A-Z0-9]+>/g, '')
                 .trim();
             if (adapter && channel && rootTs && ts) {
+                // The same thread may now contain submitted answers and edits to
+                // previous bot messages. Never classify a new step on a stale snapshot.
+                if (ev.thread_ts && this.interactions)
+                    adapter.invalidateCache?.(channel, rootTs);
                 const conversation = await adapter.fetchConversation(channel, rootTs, {
                     ts,
                     user,
@@ -418126,12 +418460,19 @@ class TeamsAdapter {
                 }
             }
         }
-        if (!text)
+        const a = activity.value?.visor;
+        if (a &&
+            (typeof a.id !== 'string' ||
+                !Number.isSafeInteger(a.rev) ||
+                !['edit', 'confirm', 'stop', 'review'].includes(a.op)))
+            return null;
+        if (!text && !a)
             return null;
         const conversationType = activity.conversation?.conversationType ||
             'personal';
         const conversationReference = botbuilder_1.TurnContext.getConversationReference(activity);
         return {
+            ...(a ? { submission: activity.value } : {}),
             activityId: activity.id || '',
             conversationId: activity.conversation?.id || '',
             conversationType,
@@ -418207,6 +418548,10 @@ class TeamsClient {
             try {
                 await this.adapter.continueConversationAsync(this.appId, opts.conversationReference, async (turnContext) => {
                     const activity = botbuilder_1.MessageFactory.text(chunk);
+                    if (opts.card)
+                        activity.attachments = [
+                            { contentType: 'application/vnd.microsoft.card.adaptive', content: opts.card },
+                        ];
                     if (opts.replyToActivityId) {
                         activity.replyToId = opts.replyToActivityId;
                     }
@@ -418235,6 +418580,10 @@ class TeamsClient {
         try {
             await this.adapter.continueConversationAsync(this.appId, opts.conversationReference, async (turnContext) => {
                 const activity = botbuilder_1.MessageFactory.text(chunks[0] || '');
+                if (opts.card)
+                    activity.attachments = [
+                        { contentType: 'application/vnd.microsoft.card.adaptive', content: opts.card },
+                    ];
                 activity.id = opts.activityId;
                 await turnContext.updateActivity(activity);
             });
@@ -418263,6 +418612,275 @@ class TeamsClient {
     }
 }
 exports.TeamsClient = TeamsClient;
+
+
+/***/ }),
+
+/***/ 44859:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.TeamsInteractions = void 0;
+exports.teamsQuestion = teamsQuestion;
+const store_1 = __nccwpck_require__(84038);
+const events_1 = __nccwpck_require__(60962);
+const questions_1 = __nccwpck_require__(40094);
+const logger_1 = __nccwpck_require__(62465);
+function scope(msg) {
+    return {
+        team: 'teams:' + msg.tenantId,
+        user: msg.from.id,
+        channel: msg.conversationId,
+        thread: msg.conversationType === 'channel' ? msg.replyToId || msg.activityId : msg.conversationId,
+    };
+}
+const confirm = (p) => 'confirm ' + p.id.slice(0, 8) + '-' + p.rev;
+const plain = (v) => v.replace(/[<>*_~\[\]`]/g, ' ');
+function teamsQuestion(p) {
+    const d = p.decision;
+    const fields = d.form.questions.map(q => {
+        const items = (0, questions_1.choices)(q);
+        const selected = d.answers[q.id]?.split('\n') || [];
+        const common = { id: 'q_' + q.id, label: q.label };
+        if (!items.length || q.allow_custom)
+            return {
+                ...common,
+                type: 'Input.Text',
+                maxLength: 1500,
+                value: d.answers[q.id] || '',
+                placeholder: items.join(' / ') || undefined,
+            };
+        return {
+            ...common,
+            type: 'Input.ChoiceSet',
+            choices: items.map((title, i) => ({ title, value: String(i) })),
+            value: items.flatMap((x, i) => (selected.includes(x) ? [String(i)] : [])).join(','),
+            isMultiSelect: q.type === 'multiple_choice',
+        };
+    });
+    const lines = d.form.questions.map(q => q.id +
+        ' — ' +
+        q.label +
+        ' ' +
+        (0, questions_1.choices)(q).join(' / ') +
+        (d.answers[q.id] ? ' → ' + d.answers[q.id] : ''));
+    const title = plain(d.form.title);
+    const action = (op, title) => ({
+        type: 'Action.Submit',
+        title,
+        data: { visor: { id: p.id, rev: p.rev, op } },
+    });
+    const text = [
+        title,
+        ...lines.map(plain),
+        d.review
+            ? 'Send ' + confirm(p) + ' to confirm or stop to cancel.'
+            : 'Reply with field: answer or stop to cancel.',
+    ].join('\n');
+    const card = {
+        type: 'AdaptiveCard',
+        version: '1.3',
+        fallbackText: text,
+        body: [
+            { type: 'TextBlock', text: title, wrap: true, weight: 'Bolder' },
+            ...(p.context ? [{ type: 'TextBlock', text: plain(p.context), wrap: true }] : []),
+            ...(d.review
+                ? lines.map(line => ({ type: 'TextBlock', text: plain(line), wrap: true }))
+                : fields),
+        ],
+        actions: d.review
+            ? [action('confirm', 'Confirm answers'), action('edit', 'Edit'), action('stop', 'Stop')]
+            : [action('review', 'Review answers'), action('stop', 'Stop')],
+    };
+    if (Buffer.byteLength(JSON.stringify({ card, text })) > 25000)
+        throw Error('Teams question exceeds the message limit');
+    return { text, card };
+}
+class TeamsInteractions {
+    tasks;
+    client;
+    allowed;
+    hash;
+    resume;
+    store;
+    constructor(tasks, client, allowed, hash, resume) {
+        this.tasks = tasks;
+        this.client = client;
+        this.allowed = allowed;
+        this.hash = hash;
+        this.resume = resume;
+        this.store = new store_1.QuestionStore(tasks.getDatabase());
+    }
+    async open(run, msg, hash) {
+        const taskId = logger_1.logger.getCurrentTaskId(), waiting = run.waiting;
+        if (!taskId ||
+            !msg.tenantId ||
+            !msg.activityId ||
+            !msg.conversationId ||
+            !msg.from.id ||
+            !this.allowed(msg))
+            throw Error('Missing Teams identity');
+        const original = { ...msg, submission: undefined };
+        const p = this.store.open(scope(msg), {
+            taskId,
+            teams: original,
+            original: msg.text,
+            configHash: hash,
+            outputs: run.completed(),
+            check: waiting.step,
+            context: waiting.context,
+            route: run.route,
+        }, waiting.decision, waiting.cfg.timeout);
+        (0, events_1.recordInteraction)('teams', 'requested', p);
+        try {
+            this.tasks.updateTaskState(taskId, 'input_required');
+            const result = await this.client.sendMessage({
+                conversationReference: msg.conversationReference,
+                replyToActivityId: msg.activityId,
+                ...teamsQuestion(p),
+            });
+            if (!result.ok || !result.activityId)
+                throw Error('Teams delivery failed');
+            this.store.attach(p, result.activityId);
+            (0, events_1.recordInteraction)('teams', 'delivered', p);
+        }
+        catch (err) {
+            this.store.finish(p.id);
+            (0, events_1.recordInteraction)('teams', 'delivery_failed', p);
+            throw err;
+        }
+    }
+    async update(p, text) {
+        const result = await this.client.updateMessage({
+            conversationReference: p.teams.conversationReference,
+            activityId: p.message,
+            ...(text ? { text } : teamsQuestion(p)),
+        });
+        if (!result.ok) {
+            (0, events_1.recordInteraction)('teams', 'fallback', p);
+            const sent = await this.client.sendMessage({
+                conversationReference: p.teams.conversationReference,
+                replyToActivityId: p.teams.activityId,
+                text: text || teamsQuestion(p).text,
+            });
+            if (!sent.ok)
+                (0, events_1.recordInteraction)('teams', 'delivery_failed', p);
+        }
+    }
+    async receive(msg) {
+        const data = msg.submission, action = data?.visor;
+        const owner = scope(msg);
+        const p = action
+            ? this.store.byId(owner.team, owner.user, action.id, action.rev)
+            : this.store.find(owner);
+        if (!p ||
+            !p.teams ||
+            !this.allowed(msg) ||
+            owner.channel !== p.channel ||
+            (p.thread !== owner.thread && msg.replyToId !== p.message) ||
+            p.configHash !== this.hash()) {
+            if (action)
+                (0, events_1.recordInteraction)('teams', 'rejected');
+            return !!action || !!p;
+        }
+        const d = p.decision;
+        const cmd = action?.op || msg.text.trim().toLowerCase();
+        if (cmd === 'stop') {
+            if (this.store.change(p, 'cancel')) {
+                this.tasks.updateTaskState(p.taskId, 'canceled');
+                (0, events_1.recordInteraction)('teams', 'canceled', p);
+                await this.update(p, 'Stopped.');
+            }
+        }
+        else if (cmd === (action ? 'confirm' : confirm(p)) && d.review && !(0, questions_1.missing)(d).length) {
+            if (this.store.change(p, 'submit'))
+                await this.process(p.id);
+        }
+        else {
+            if (action && cmd === 'review' && !d.review) {
+                try {
+                    for (const q of d.form.questions) {
+                        const raw = data['q_' + q.id] ?? '';
+                        if (typeof raw !== 'string')
+                            return true;
+                        const options = (0, questions_1.choices)(q);
+                        if (!raw || !options.length || q.allow_custom)
+                            (0, questions_1.setAnswer)(d, q.id, raw);
+                        else {
+                            if (!/^\d(,\d)*$/.test(raw))
+                                return true;
+                            const selected = raw.split(',').map(n => options[Number(n)]);
+                            if (selected.some(s => !s))
+                                return true;
+                            (0, questions_1.setAnswer)(d, q.id, selected.join('\n'));
+                        }
+                    }
+                }
+                catch {
+                    return true;
+                }
+                d.review = !(0, questions_1.missing)(d).length;
+            }
+            else if (action && cmd === 'edit')
+                d.review = false;
+            else if (action || !(0, questions_1.reply)(d, msg.text))
+                return true;
+            if (this.store.change(p, 'edit'))
+                await this.update(p);
+        }
+        return true;
+    }
+    async process(id) {
+        const p = this.store.claim(id);
+        if (!p)
+            return;
+        let status = 'Unable to continue safely.';
+        const start = Date.now();
+        try {
+            if (!p.teams || !this.allowed(p.teams) || p.configHash !== this.hash())
+                throw Error('Stale question');
+            (0, events_1.recordInteraction)('teams', 'accepted', p);
+            await this.resume(p);
+            const state = this.tasks.getTask(p.taskId)?.status.state;
+            if (state === 'completed')
+                status = 'Answers recorded. Workflow complete.';
+            else if (state === 'input_required' && this.store.find(p))
+                status = 'Another decision is waiting.';
+            else
+                throw Error('Incomplete task');
+            (0, events_1.recordInteraction)('teams', 'resumed', p, start);
+        }
+        catch {
+            if (this.tasks.getTask(p.taskId)?.status.state === 'input_required')
+                this.tasks.updateTaskState(p.taskId, 'failed');
+            (0, events_1.recordInteraction)('teams', 'resume_failed', p, start);
+        }
+        finally {
+            this.store.finish(id);
+        }
+        await this.update(p, status);
+    }
+    async maintain() {
+        this.store.interrupted();
+        for (const row of this.store.abandonClaimed(true)) {
+            if (this.tasks.getTask(row.taskId)?.status.state === 'input_required')
+                this.tasks.updateTaskState(row.taskId, 'failed');
+        }
+        for (const row of this.store.abandonUndelivered(true))
+            if (this.tasks.getTask(row.taskId)?.status.state === 'input_required')
+                this.tasks.updateTaskState(row.taskId, 'failed');
+        for (const row of this.store.expire(true)) {
+            if (this.tasks.getTask(row.taskId)?.status.state === 'input_required')
+                this.tasks.updateTaskState(row.taskId, 'canceled');
+            (0, events_1.recordInteraction)('teams', 'expired');
+        }
+        for (const row of this.store.ready(true))
+            await this.process(row.id);
+    }
+}
+exports.TeamsInteractions = TeamsInteractions;
 
 
 /***/ }),
@@ -418393,6 +419011,8 @@ const crypto_1 = __nccwpck_require__(76982);
 const botbuilder_1 = __nccwpck_require__(78674);
 const logger_1 = __nccwpck_require__(62465);
 const state_machine_execution_engine_1 = __nccwpck_require__(12122);
+const interactions_1 = __nccwpck_require__(44859);
+const run_1 = __nccwpck_require__(96862);
 const client_1 = __nccwpck_require__(58121);
 const adapter_1 = __nccwpck_require__(43895);
 const worktree_cleanup_1 = __nccwpck_require__(50571);
@@ -418443,7 +419063,23 @@ class TeamsWebhookRunner {
     updateConfig(cfg) {
         this.cfg = cfg;
     }
+    decisions;
+    sweep;
+    hostForDecisions() {
+        if (!Object.values(this.cfg.checks || {}).some(c => c.interaction?.enabled))
+            return;
+        if (!this.taskStore)
+            throw Error('Teams questions require task tracking');
+        return (this.decisions ??= new interactions_1.TeamsInteractions(this.taskStore, this.client, msg => !this.userAllowlist.size || this.userAllowlist.has(msg.from.id), () => (0, run_1.interactionHash)(this.cfg), p => this.handleMessageInner(p.teams, p)));
+    }
     async start() {
+        const decisions = this.hostForDecisions();
+        if (decisions) {
+            const maintain = () => decisions.maintain().catch(() => logger_1.logger.warn('[Teams] Interaction cleanup failed'));
+            void maintain();
+            this.sweep = setInterval(maintain, 60000);
+            this.sweep.unref();
+        }
         const botAdapter = this.client.getAdapter();
         // Error handler for the adapter
         botAdapter.onTurnError = async (_context, error) => {
@@ -418490,6 +419126,8 @@ class TeamsWebhookRunner {
         return new Promise(resolve => {
             this.server.listen(this.port, this.host, () => {
                 logger_1.logger.info(`[TeamsWebhook] Server listening on ${this.host}:${this.port}`);
+                if (this.sweep)
+                    clearInterval(this.sweep);
                 this.storageCleanupStop?.();
                 this.storageCleanupStop = (0, worktree_cleanup_1.startPeriodicStorageCleanup)('TeamsWebhook');
                 resolve();
@@ -418497,6 +419135,8 @@ class TeamsWebhookRunner {
         });
     }
     async stopListening() {
+        if (this.sweep)
+            clearInterval(this.sweep);
         this.storageCleanupStop?.();
         this.storageCleanupStop = undefined;
         if (this.server) {
@@ -418510,6 +419150,8 @@ class TeamsWebhookRunner {
         logger_1.logger.info('[TeamsWebhook] Server closed');
     }
     async drain(timeoutMs = 0) {
+        if (this.sweep)
+            clearInterval(this.sweep);
         this.storageCleanupStop?.();
         this.storageCleanupStop = undefined;
         if (this.server) {
@@ -418548,20 +419190,27 @@ class TeamsWebhookRunner {
             this.activeRequests--;
         }
     }
-    async handleMessageInner(msg) {
+    async handleMessageInner(msg, resumed) {
         // 1. Skip empty text
-        if (!msg.text)
+        if (!msg.text && !msg.submission)
             return;
         // 2. Skip bot's own messages
         if (this.adapter.isFromBot(msg))
             return;
         // 3. Deduplication
-        if (this.isDuplicate(msg.activityId))
+        if (!resumed && this.isDuplicate(msg.activityId))
             return;
         // 4. User allowlist check
         if (this.userAllowlist.size > 0 && !this.userAllowlist.has(msg.from.id)) {
             return;
         }
+        const host = this.hostForDecisions();
+        if (!resumed && host && (await host.receive(msg)))
+            return;
+        if (msg.submission)
+            return;
+        const run = host ? new run_1.InteractionRun(resumed) : undefined;
+        const configHash = (0, run_1.interactionHash)(this.cfg);
         // 5. Build conversation context
         const conversation = this.adapter.buildConversationContext(msg);
         // 6. Build webhook data map
@@ -418626,6 +419275,13 @@ class TeamsWebhookRunner {
                 await trackExecution({
                     taskStore: this.taskStore,
                     source: 'teams',
+                    resumeTaskId: resumed?.taskId,
+                    onInputRequired: async () => {
+                        if (!host || !run?.waiting)
+                            return false;
+                        await host.open(run, msg, configHash);
+                        return true;
+                    },
                     workflowId: allChecks.join(','),
                     configPath: this.configPath,
                     messageText: String(msg.text || 'Teams message'),
@@ -418640,7 +419296,7 @@ class TeamsWebhookRunner {
                             ? new TeamsTaskLiveUpdateSink(this.client, msg.conversationReference, msg.activityId)
                             : undefined,
                     },
-                }, execFn);
+                }, run ? () => run.run(execFn) : execFn);
             }
             else {
                 await execFn();
@@ -748168,7 +748824,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.216","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.217","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ })
 

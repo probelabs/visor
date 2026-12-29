@@ -1916,6 +1916,8 @@ interface SlackMessageTrigger {
  * These are always executed by the scheduler daemon
  */
 interface StaticCronJob {
+    /** Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode. */
+    ask_slack_user?: string;
     /** Cron expression (e.g., "0 9 * * 1" for every Monday at 9am) */
     schedule: string;
     /** Workflow/check ID to run. Omit to treat inputs.text as a user message through the full pipeline. */
