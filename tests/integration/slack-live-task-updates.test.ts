@@ -167,7 +167,17 @@ describe('Slack live task updates integration', () => {
     expect(chatPostMessage).not.toHaveBeenCalled();
     expect(chatUpdate).not.toHaveBeenCalled();
 
+    // Metadata extraction uses real file I/O. A fixed number of fake timer
+    // turns can finish early and leak this post into the next test.
+    const posted = deferred<void>();
+    const originalPost = chatPostMessage.getMockImplementation()!;
+    chatPostMessage.mockImplementationOnce(async payload => {
+      const response = await originalPost(payload);
+      posted.resolve();
+      return response;
+    });
     await jest.advanceTimersByTimeAsync(10_000);
+    await posted.promise;
     await flushAsyncWork();
 
     expect(serializeTraceForPrompt).toHaveBeenCalled();

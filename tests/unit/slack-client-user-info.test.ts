@@ -53,8 +53,10 @@ describe('SlackClient.getUserInfo', () => {
       'https://slack.com/api/users.info',
       expect.objectContaining({
         method: 'POST',
+        body: 'user=U12345',
         headers: expect.objectContaining({
           Authorization: 'Bearer xoxb-test-token',
+          'Content-Type': 'application/x-www-form-urlencoded',
         }),
       })
     );

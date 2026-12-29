@@ -321,6 +321,21 @@ export class Scheduler {
     }
   }
 
+  // node-cron 3 can deliver the same scheduled second again with a
+  // different millisecond when recovering missed ticks. Fence each timer,
+  // even when the first run has already finished. Manual runs stay explicit.
+  private tickHandler(id: string, execute: () => Promise<void>) {
+    let lastSecond: number | undefined;
+    return async (when: Date | 'manual' | 'init') => {
+      if (when instanceof Date && this.visorConfig.scheduler?.recover_missed_ticks) {
+        const second = Math.floor(when.getTime() / 1000);
+        if (second === lastSecond) return;
+        lastSecond = second;
+      }
+      await this.runTick(id, execute);
+    };
+  }
+
   // node-cron can dispatch several missed ticks synchronously after a
   // blocked event loop. Run one poll per job, never replay a backlog of writes.
   private async runTick(id: string, execute: () => Promise<void>): Promise<void> {
@@ -365,10 +380,10 @@ export class Scheduler {
     // Create cron job
     const cronJob = cron.schedule(
       job.schedule,
-      async () => {
+      this.tickHandler(internalId, async () => {
         logger.info(`[Scheduler] Executing static cron job '${jobId}': workflow="${job.workflow}"`);
-        await this.runTick(internalId, () => this.executeStaticCronJob(jobId, job));
-      },
+        await this.executeStaticCronJob(jobId, job);
+      }),
       {
         scheduled: true,
         recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
@@ -659,9 +674,7 @@ export class Scheduler {
     // Create cron job
     const job = cron.schedule(
       schedule.schedule,
-      async () => {
-        await this.runTick(schedule.id, () => this.executeSchedule(schedule));
-      },
+      this.tickHandler(schedule.id, () => this.executeSchedule(schedule)),
       {
         scheduled: true,
         recoverMissedExecutions: this.visorConfig.scheduler?.recover_missed_ticks === true,
@@ -1043,7 +1056,7 @@ export class Scheduler {
         creator_id: schedule.creatorId,
         creator_context: schedule.creatorContext,
         channel: schedule.outputContext?.target,
-        timestamp: Date.now(),
+        timestamp: delivery?.previous?.automation?.triggeredAt ?? Date.now(),
       },
       schedule: {
         id: schedule.id,
@@ -1101,6 +1114,14 @@ export class Scheduler {
         if (failure) throw Error(failure);
         return result;
       }
+      if (
+        delivery?.previous &&
+        result.executionStatistics?.checks?.some(
+          row => row.checkName === delivery.previous?.check && row.skipped
+        )
+      ) {
+        throw Error('Scheduled decision step skipped during resume');
+      }
       return this.checkScheduledResult(result, checksToRun);
     };
     if (this.taskStore) {
@@ -1116,6 +1137,7 @@ export class Scheduler {
             await this.delivery!.askOwner(interaction, delivery.user, {
               job: delivery.job,
               digest: delivery.digest,
+              triggeredAt: syntheticPayload.event.timestamp,
             });
             return true;
           },

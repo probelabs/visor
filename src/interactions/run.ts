@@ -55,7 +55,14 @@ export class InteractionRun {
     if (this.root) return;
     this.root = ctx;
     if (!this.previous) return;
-    const saved = this.previous.outputs;
+    const saved = { ...this.previous.outputs };
+    // A scheduled HTTP input is reconstructed by the scheduler with the
+    // original trigger timestamp. A null output would mask its data on resume.
+    if (this.previous.automation) {
+      for (const id of Object.keys(saved)) {
+        if (ctx.config.checks?.[id]?.type === 'http_input') delete saved[id];
+      }
+    }
     for (const [checkId, output] of Object.entries(saved)) {
       ctx.journal.commitEntry({
         sessionId: ctx.sessionId,
@@ -137,7 +144,7 @@ export class InteractionRun {
       const title = await render(config.prompt || 'Please provide input');
       const questions = cfg.questions
         ? await Promise.all(
-            cfg.questions.map(async ({ suggestion, ...q }) => ({
+            cfg.questions.map(async ({ suggestion: _suggestion, ...q }) => ({
               ...q,
               label: await render(q.label),
             }))

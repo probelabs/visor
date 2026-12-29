@@ -3910,7 +3910,11 @@ async function executeSingleCheck(
                 ? buildExactClaimResults(exactClaims)
                 : dependencyResults,
             event: context.event || 'manual',
-            output: enrichedResult.output,
+            // HTTP inputs expose data on the summary, just as in outputs[id].
+            output:
+              checkConfig.type === 'http_input' && enrichedResult.output === undefined
+                ? enrichedResult
+                : enrichedResult.output,
           } as any);
           if (!holds) {
             const issue: ReviewIssue = {

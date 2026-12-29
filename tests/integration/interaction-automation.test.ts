@@ -10,6 +10,9 @@ import { tmpdir } from 'os';
 
 test.each([
   'continue',
+  'guarded',
+  'skipped',
+  'contract',
   'removed',
   'disabled',
   'cancel',
@@ -43,6 +46,20 @@ test.each([
         },
       },
     };
+    if (mode === 'guarded' || mode === 'contract' || mode === 'skipped') {
+      cfg.checks.trigger = {
+        type: 'http_input',
+        endpoint: '/scheduler/trigger',
+        on: ['schedule'],
+        criticality: 'internal',
+        ...(mode === 'contract'
+          ? { guarantee: "output?.data?.event?.type === 'schedule_triggered'" }
+          : {}),
+      };
+      cfg.checks.ask.depends_on = ['trigger'];
+      cfg.checks.ask.if =
+        "outputs.trigger?.data?.event?.schedule_id === '__static_cron__:demo' && outputs.trigger.data.event.timestamp > 0";
+    }
     const client: any = {
       workspaceId: 'TT',
       getUserInfo: jest.fn(async () => ({
@@ -97,6 +114,12 @@ test.each([
         if (mode === 'reloaded')
           scheduler.updateDecisionConfig({ ...cfg, scheduler: { cron: {} } });
         if (mode === 'changed') job.schedule = '1 2 * * *';
+        if (mode === 'skipped') {
+          // Simulate an old trigger that no longer passes the resume guard.
+          (db.getDatabase() as any).exec(
+            "UPDATE interaction_requests SET payload=json_set(payload,'$.automation.triggeredAt',0)"
+          );
+        }
         const current = host.store.find(owner)!;
         if (mode === 'crash' || mode === 'lost' || mode === 'committed') {
           if (mode === 'lost')
@@ -118,12 +141,16 @@ test.each([
         await host.process(current.id);
       }
       expect(db.getTask(task)?.status.state).toBe(
-        mode === 'continue' || mode === 'committed'
+        ['continue', 'committed', 'guarded', 'contract'].includes(mode)
           ? 'completed'
           : mode === 'cancel' || mode === 'expired'
             ? 'canceled'
             : 'failed'
       );
+      if (mode === 'guarded' || mode === 'contract') {
+        const response = db.getTask(task)?.status.message;
+        expect(JSON.stringify(response)).toContain('Project');
+      }
       expect(host.store.find(owner)).toBeUndefined();
       expect(db.listTasks({}).tasks).toHaveLength(1);
     } finally {
