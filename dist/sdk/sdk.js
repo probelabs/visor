@@ -27934,7 +27934,7 @@ __export(command_executor_exports, {
 function shellQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
-var import_child_process8, import_promises8, import_os2, import_path10, import_util9, E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandExecutor, commandExecutor;
+var import_child_process8, import_promises8, import_os2, import_path10, import_util9, E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandLimitError, CommandExecutor, commandExecutor;
 var init_command_executor = __esm({
   "src/utils/command-executor.ts"() {
     "use strict";
@@ -27946,6 +27946,8 @@ var init_command_executor = __esm({
     init_logger();
     E2BIG_FALLBACK_TEMP_PREFIX = "visor-command-e2big-";
     execAsync = (0, import_util9.promisify)(import_child_process8.exec);
+    CommandLimitError = class extends Error {
+    };
     CommandExecutor = class _CommandExecutor {
       static instance;
       constructor() {
@@ -27981,6 +27983,9 @@ var init_command_executor = __esm({
               );
             }
           }
+          if (options.killProcessGroup && process.platform !== "win32") {
+            return await this.executeInGroup(command, options, timeout);
+          }
           const result = await execAsync(command, {
             cwd: options.cwd,
             env: options.env,
@@ -27997,6 +28002,66 @@ var init_command_executor = __esm({
           }
           return this.handleExecutionError(error, timeout);
         }
+      }
+      // exec() only signals its shell. A Git fetch can leave remote helpers and
+      // index-pack writing to the cache after the caller has already timed out.
+      async executeInGroup(command, { cwd, env }, timeout) {
+        return new Promise((resolve21, reject) => {
+          const child = (0, import_child_process8.spawn)(command, {
+            cwd,
+            env,
+            shell: true,
+            detached: true,
+            stdio: ["ignore", "pipe", "pipe"]
+          });
+          let stdout = "";
+          let stderr = "";
+          let failure2;
+          let escalation;
+          const signalGroup2 = (signal) => {
+            if (!child.pid) return;
+            try {
+              process.kill(-child.pid, signal);
+            } catch (err) {
+              if (err.code !== "ESRCH") child.kill(signal);
+            }
+          };
+          const stop = (reason) => {
+            if (failure2) return;
+            failure2 = reason;
+            signalGroup2("SIGTERM");
+            escalation = setTimeout(() => signalGroup2("SIGKILL"), 1e3);
+          };
+          const timer = setTimeout(
+            () => stop(new CommandLimitError(`Command timed out after ${timeout}ms`)),
+            timeout
+          );
+          const collect = (text2, chunk) => {
+            if (failure2) return text2;
+            if (text2.length + chunk.length > 1024 * 1024) {
+              stop(new CommandLimitError("Command exceeded the output limit"));
+              return text2;
+            }
+            return text2 + chunk;
+          };
+          child.stdout.setEncoding("utf8").on("data", (chunk) => {
+            stdout = collect(stdout, chunk);
+          });
+          child.stderr.setEncoding("utf8").on("data", (chunk) => {
+            stderr = collect(stderr, chunk);
+          });
+          child.once("error", reject);
+          child.once("close", (code) => {
+            clearTimeout(timer);
+            clearTimeout(escalation);
+            if (failure2) {
+              signalGroup2("SIGKILL");
+              reject(failure2);
+            } else {
+              resolve21({ stdout, stderr, exitCode: code ?? 1 });
+            }
+          });
+        });
       }
       /**
        * A too-large exec command fails before a shell is spawned, so replaying the
@@ -28028,6 +28093,13 @@ var init_command_executor = __esm({
             }
           }
           try {
+            if (options.killProcessGroup && process.platform !== "win32") {
+              return await this.executeInGroup(
+                `/bin/sh ${shellQuote(scriptPath)}`,
+                { cwd: options.cwd, env: fallbackEnv },
+                timeout
+              );
+            }
             const result = await execAsync(`/bin/sh ${shellQuote(scriptPath)}`, {
               cwd: options.cwd,
               env: fallbackEnv,
@@ -28127,6 +28199,7 @@ var init_command_executor = __esm({
        * Handle execution errors consistently
        */
       handleExecutionError(error, timeout, capturedOutput) {
+        if (error instanceof CommandLimitError) throw error;
         const execError = error;
         if (execError.killed && (execError.code === "ETIMEDOUT" || execError.signal === "SIGTERM")) {
           throw new Error(`Command timed out after ${timeout}ms`);
@@ -73578,6 +73651,7 @@ var init_worktree_manager = __esm({
     init_child_process_error_handler();
     init_logger();
     WorktreeManager = class _WorktreeManager {
+      shallowWrites = /* @__PURE__ */ new Map();
       static instance;
       config;
       activeWorktrees;
@@ -73679,14 +73753,14 @@ var init_worktree_manager = __esm({
       /**
        * Get or create bare repository
        */
-      async getOrCreateBareRepo(repository, repoUrl, _token, fetchDepth, cloneTimeoutMs) {
-        const bareRepoPath = this.getBareRepoPath(repository);
+      async getOrCreateBareRepo(repository, repoUrl, _token, fetchDepth, cloneTimeoutMs, targetRef) {
+        const bareRepoPath = this.getBareRepoPath(repository, fetchDepth);
         if (fs25.existsSync(bareRepoPath)) {
           logger.debug(`Bare repository already exists: ${bareRepoPath}`);
           const verifyResult = await this.verifyBareRepoRemote(bareRepoPath, repoUrl);
           if (verifyResult === "timeout") {
             logger.warn(`Bare repo verification timed out, attempting ref update: ${bareRepoPath}`);
-            await this.updateBareRepo(bareRepoPath);
+            if (!fetchDepth) await this.updateBareRepo(bareRepoPath);
             return bareRepoPath;
           } else if (verifyResult === false) {
             logger.warn(
@@ -73695,7 +73769,7 @@ var init_worktree_manager = __esm({
             await fsp.rm(bareRepoPath, { recursive: true, force: true });
           } else {
             await this.resetBareRepoRemoteUrl(bareRepoPath, repoUrl);
-            await this.updateBareRepo(bareRepoPath);
+            if (!fetchDepth) await this.updateBareRepo(bareRepoPath);
             return bareRepoPath;
           }
         }
@@ -73704,15 +73778,11 @@ var init_worktree_manager = __esm({
         logger.info(
           `Cloning bare repository: ${redactedUrl}${fetchDepth ? ` (depth: ${fetchDepth})` : ""}`
         );
-        let cloneCmd = `git clone --bare`;
-        if (fetchDepth && fetchDepth > 0) {
-          const depth = parseInt(String(fetchDepth), 10);
-          if (isNaN(depth) || depth < 1) {
-            throw new Error("fetch_depth must be a positive integer");
-          }
-          cloneCmd += ` --depth ${depth}`;
-        }
-        cloneCmd += ` ${this.escapeShellArg(cloneUrl)} ${this.escapeShellArg(bareRepoPath)}`;
+        const dest = this.escapeShellArg(bareRepoPath);
+        const url = this.escapeShellArg(cloneUrl);
+        const pinned = fetchDepth && targetRef && /^[a-f0-9]{40}$/i.test(targetRef);
+        const depth = fetchDepth ? ` --no-local --depth ${fetchDepth}` : "";
+        const cloneCmd = pinned ? `git init --bare ${dest} && git -C ${dest} remote add origin ${url}` : `git clone --bare${depth} ${url} ${dest}`;
         const result = await this.executeGitCommand(cloneCmd, {
           timeout: cloneTimeoutMs || 3e5
           // default 5 minutes
@@ -73881,6 +73951,10 @@ var init_worktree_manager = __esm({
           repoUrl = canonicalRepoUrl;
         }
         this.validateRef(ref);
+        const depth = options.fetchDepth ?? 0;
+        if (!Number.isSafeInteger(depth) || depth < 0) {
+          throw new Error("fetch_depth must be a non-negative integer");
+        }
         let snapshot;
         const tracking = options.cacheStrategy !== void 0 || options.refreshInterval !== void 0;
         if (options.cacheStrategy === "cache-only" && /^[a-f0-9]{40}$/i.test(ref)) {
@@ -73904,6 +73978,24 @@ var init_worktree_manager = __esm({
             )
           });
         }
+        const create = () => this.materializeWorktree(repository, repoUrl, ref, options, snapshot);
+        if (!depth || snapshot) return create();
+        const key = this.getBareRepoPath(repository, depth);
+        const previous = this.shallowWrites.get(key) ?? Promise.resolve();
+        const pending = previous.then(create);
+        const tail = pending.then(
+          () => void 0,
+          () => void 0
+        );
+        this.shallowWrites.set(key, tail);
+        try {
+          return await pending;
+        } finally {
+          if (this.shallowWrites.get(key) === tail) this.shallowWrites.delete(key);
+        }
+      }
+      async materializeWorktree(repository, repoUrl, ref, options, snapshot) {
+        const depth = options.fetchDepth ?? 0;
         let worktreePath = options.workingDirectory || "";
         if (options.workingDirectory) {
           worktreePath = this.canonicalizeWorktreeDestination(options.workingDirectory);
@@ -73911,7 +74003,7 @@ var init_worktree_manager = __esm({
         const worktreeId = this.generateWorktreeIdForDirectory(
           repository,
           ref,
-          snapshot ? JSON.stringify([options.sessionId, snapshot.commit]) : options.sessionId,
+          snapshot ? JSON.stringify([options.sessionId, snapshot.commit]) : depth ? JSON.stringify([options.sessionId, depth]) : options.sessionId,
           options.workingDirectory ? worktreePath : void 0
         );
         if (!options.workingDirectory) {
@@ -73925,15 +74017,17 @@ var init_worktree_manager = __esm({
             worktreePath,
             worktreeId,
             repository,
-            ref
+            ref,
+            depth
           );
         }
         const bareRepoPath = snapshot?.dir ?? await this.getOrCreateBareRepo(
           repository,
           repoUrl,
           options.token,
-          options.fetchDepth,
-          options.cloneTimeoutMs
+          depth,
+          options.cloneTimeoutMs,
+          ref
         );
         if (explicitMetadata) {
           await this.assertExplicitWorktreeGitOwnership(worktreePath, bareRepoPath);
@@ -73946,15 +74040,8 @@ var init_worktree_manager = __esm({
           if (metadata2) {
             if (metadata2.ref === ref) {
               try {
-                const bareRepoPath2 = metadata2.bare_repo_path || await this.getOrCreateBareRepo(
-                  repository,
-                  repoUrl,
-                  options.token,
-                  options.fetchDepth,
-                  options.cloneTimeoutMs
-                );
-                if (!snapshot && await this.fetchRef(bareRepoPath2, ref)) {
-                  const latestCommit = await this.getCommitShaForRef(bareRepoPath2, ref);
+                if (!snapshot && await this.fetchRef(bareRepoPath, ref, depth)) {
+                  const latestCommit = await this.getCommitShaForRef(bareRepoPath, ref, depth);
                   if (latestCommit && latestCommit !== metadata2.commit) {
                     logger.info(
                       `Worktree ref ${ref} advanced (${metadata2.commit} -> ${latestCommit}), updating...`
@@ -74034,15 +74121,8 @@ var init_worktree_manager = __esm({
                 `Worktree exists with different ref (${metadata2.ref} -> ${ref}), updating...`
               );
               try {
-                const bareRepoPath2 = metadata2.bare_repo_path || await this.getOrCreateBareRepo(
-                  repository,
-                  repoUrl,
-                  options.token,
-                  options.fetchDepth,
-                  options.cloneTimeoutMs
-                );
-                const fetched = await this.fetchRef(bareRepoPath2, ref);
-                const newCommit = await this.getCommitShaForRef(bareRepoPath2, ref);
+                const fetched = await this.fetchRef(bareRepoPath, ref, depth);
+                const newCommit = await this.getCommitShaForRef(bareRepoPath, ref, depth);
                 if (!fetched) {
                   logger.warn(`Using cached ref ${ref} for update; fetch failed`);
                 }
@@ -74084,7 +74164,7 @@ var init_worktree_manager = __esm({
             await fsp.rm(worktreePath, { recursive: true, force: true });
           }
         }
-        if (!snapshot && !await this.fetchRef(bareRepoPath, ref)) {
+        if (!snapshot && !await this.fetchRef(bareRepoPath, ref, depth)) {
           const commonBranches = ["main", "master", "develop", "dev"];
           if (commonBranches.includes(ref)) {
             logger.warn(
@@ -74094,7 +74174,7 @@ var init_worktree_manager = __esm({
             logger.warn(`Using cached ref ${ref}; fetch failed (non-default branch, proceeding)`);
           }
         }
-        const commit = snapshot?.commit ?? await this.getCommitShaForRef(bareRepoPath, ref);
+        const commit = snapshot?.commit ?? await this.getCommitShaForRef(bareRepoPath, ref, depth);
         await this.pruneWorktrees(bareRepoPath);
         logger.info(`Creating worktree for ${repository}@${ref} (${commit})`);
         const createCmd = `git -C ${this.escapeShellArg(
@@ -74148,11 +74228,12 @@ var init_worktree_manager = __esm({
        * Uses --force to overwrite local refs that may have diverged (e.g. after
        * a force-push on main). Retries once on failure.
        */
-      async fetchRef(bareRepoPath, ref) {
+      async fetchRef(bareRepoPath, ref, depth = 0) {
         this.validateRef(ref);
         logger.debug(`Fetching ref: ${ref}`);
         for (let attempt = 1; attempt <= 2; attempt++) {
-          const fetchCmd = `git -C ${this.escapeShellArg(bareRepoPath)} fetch --force origin ${this.escapeShellArg(ref + ":refs/remotes/origin/" + ref)}`;
+          const shallow = depth ? ` --depth=${depth} --no-tags --no-prune` : "";
+          const fetchCmd = `git -C ${this.escapeShellArg(bareRepoPath)} fetch --force${shallow} origin ${this.escapeShellArg(ref + ":refs/remotes/origin/" + ref)}`;
           const result = await this.executeGitCommand(fetchCmd, { timeout: 6e4 });
           if (result.exitCode === 0) {
             return true;
@@ -74244,7 +74325,16 @@ var init_worktree_manager = __esm({
        * If the ref is "main" or "master" and doesn't exist, automatically
        * falls back to the other common default branch name.
        */
-      async getCommitShaForRef(bareRepoPath, ref) {
+      async getCommitShaForRef(bareRepoPath, ref, depth = 0) {
+        if (/^[a-f0-9]{40}$/i.test(ref)) {
+          const verified = await this.executeGitCommand(
+            `git -C ${this.escapeShellArg(bareRepoPath)} rev-parse --verify ${this.escapeShellArg(ref + "^{commit}")}`
+          );
+          if (verified.exitCode !== 0 || verified.stdout.trim() !== ref.toLowerCase()) {
+            throw new Error(`Requested commit ${ref} is unavailable`);
+          }
+          return verified.stdout.trim();
+        }
         const candidates = [`refs/remotes/origin/${ref}`, ref];
         for (const candidate of candidates) {
           const cmd = `git -C ${this.escapeShellArg(bareRepoPath)} rev-parse ${this.escapeShellArg(candidate)}`;
@@ -74260,7 +74350,7 @@ var init_worktree_manager = __esm({
         const fallbackRef = fallbackRefs[ref];
         if (fallbackRef) {
           logger.debug(`Ref '${ref}' not found, trying fallback '${fallbackRef}'`);
-          await this.fetchRef(bareRepoPath, fallbackRef);
+          await this.fetchRef(bareRepoPath, fallbackRef, depth);
           for (const candidate of [`refs/remotes/origin/${fallbackRef}`, fallbackRef]) {
             const cmd = `git -C ${this.escapeShellArg(bareRepoPath)} rev-parse ${this.escapeShellArg(candidate)}`;
             const result = await this.executeGitCommand(cmd);
@@ -74320,17 +74410,20 @@ var init_worktree_manager = __esm({
        * use a bounded basename plus a hash of the canonical path so long paths
        * and same-basename repositories cannot collide or exceed NAME_MAX.
        */
-      getBareRepoPath(repository) {
+      getBareRepoPath(repository, depth = 0) {
+        if (!Number.isSafeInteger(depth) || depth < 0) {
+          throw new Error("fetch_depth must be a non-negative integer");
+        }
         const repoName = path27.isAbsolute(repository) ? `${(path27.basename(repository).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo").slice(0, 72)}-${crypto4.createHash("sha256").update(repository).digest("hex").slice(0, 16)}` : repository.replace(/\//g, "-");
-        return path27.join(this.getReposDir(), `${repoName}.git`);
+        return path27.join(this.getReposDir(), depth ? `depth-${depth}` : "", `${repoName}.git`);
       }
       /**
        * Reject an explicit existing target unless its manager metadata proves
        * exact ownership. The caller's directory and bytes remain untouched on
        * every rejection path.
        */
-      assertExplicitWorktreeOwnership(metadata, worktreePath, worktreeId, repository, ref) {
-        const expectedBareRepoPath = path27.resolve(this.getBareRepoPath(repository));
+      assertExplicitWorktreeOwnership(metadata, worktreePath, worktreeId, repository, ref, depth) {
+        const expectedBareRepoPath = path27.resolve(this.getBareRepoPath(repository, depth));
         const expectedWorktreePath = path27.resolve(worktreePath);
         if (!metadata) {
           throw new Error(
@@ -74607,7 +74700,8 @@ var init_worktree_manager = __esm({
         };
         const result = await commandExecutor.execute(command, {
           timeout: options.timeout || 3e4,
-          env: gitEnv2
+          env: gitEnv2,
+          killProcessGroup: true
         });
         return {
           stdout: result.stdout,

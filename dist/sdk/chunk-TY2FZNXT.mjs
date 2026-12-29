@@ -7,7 +7,7 @@ import {
 } from "./chunk-J7LXIPZS.mjs";
 
 // src/utils/command-executor.ts
-import { exec } from "child_process";
+import { exec, spawn } from "child_process";
 import { chmod, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -15,12 +15,14 @@ import { promisify } from "util";
 function shellQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
-var E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandExecutor, commandExecutor;
+var E2BIG_FALLBACK_TEMP_PREFIX, execAsync, CommandLimitError, CommandExecutor, commandExecutor;
 var init_command_executor = __esm({
   "src/utils/command-executor.ts"() {
     init_logger();
     E2BIG_FALLBACK_TEMP_PREFIX = "visor-command-e2big-";
     execAsync = promisify(exec);
+    CommandLimitError = class extends Error {
+    };
     CommandExecutor = class _CommandExecutor {
       static instance;
       constructor() {
@@ -56,6 +58,9 @@ var init_command_executor = __esm({
               );
             }
           }
+          if (options.killProcessGroup && process.platform !== "win32") {
+            return await this.executeInGroup(command, options, timeout);
+          }
           const result = await execAsync(command, {
             cwd: options.cwd,
             env: options.env,
@@ -72,6 +77,66 @@ var init_command_executor = __esm({
           }
           return this.handleExecutionError(error, timeout);
         }
+      }
+      // exec() only signals its shell. A Git fetch can leave remote helpers and
+      // index-pack writing to the cache after the caller has already timed out.
+      async executeInGroup(command, { cwd, env }, timeout) {
+        return new Promise((resolve, reject) => {
+          const child = spawn(command, {
+            cwd,
+            env,
+            shell: true,
+            detached: true,
+            stdio: ["ignore", "pipe", "pipe"]
+          });
+          let stdout = "";
+          let stderr = "";
+          let failure;
+          let escalation;
+          const signalGroup = (signal) => {
+            if (!child.pid) return;
+            try {
+              process.kill(-child.pid, signal);
+            } catch (err) {
+              if (err.code !== "ESRCH") child.kill(signal);
+            }
+          };
+          const stop = (reason) => {
+            if (failure) return;
+            failure = reason;
+            signalGroup("SIGTERM");
+            escalation = setTimeout(() => signalGroup("SIGKILL"), 1e3);
+          };
+          const timer = setTimeout(
+            () => stop(new CommandLimitError(`Command timed out after ${timeout}ms`)),
+            timeout
+          );
+          const collect = (text, chunk) => {
+            if (failure) return text;
+            if (text.length + chunk.length > 1024 * 1024) {
+              stop(new CommandLimitError("Command exceeded the output limit"));
+              return text;
+            }
+            return text + chunk;
+          };
+          child.stdout.setEncoding("utf8").on("data", (chunk) => {
+            stdout = collect(stdout, chunk);
+          });
+          child.stderr.setEncoding("utf8").on("data", (chunk) => {
+            stderr = collect(stderr, chunk);
+          });
+          child.once("error", reject);
+          child.once("close", (code) => {
+            clearTimeout(timer);
+            clearTimeout(escalation);
+            if (failure) {
+              signalGroup("SIGKILL");
+              reject(failure);
+            } else {
+              resolve({ stdout, stderr, exitCode: code ?? 1 });
+            }
+          });
+        });
       }
       /**
        * A too-large exec command fails before a shell is spawned, so replaying the
@@ -103,6 +168,13 @@ var init_command_executor = __esm({
             }
           }
           try {
+            if (options.killProcessGroup && process.platform !== "win32") {
+              return await this.executeInGroup(
+                `/bin/sh ${shellQuote(scriptPath)}`,
+                { cwd: options.cwd, env: fallbackEnv },
+                timeout
+              );
+            }
             const result = await execAsync(`/bin/sh ${shellQuote(scriptPath)}`, {
               cwd: options.cwd,
               env: fallbackEnv,
@@ -202,6 +274,7 @@ var init_command_executor = __esm({
        * Handle execution errors consistently
        */
       handleExecutionError(error, timeout, capturedOutput) {
+        if (error instanceof CommandLimitError) throw error;
         const execError = error;
         if (execError.killed && (execError.code === "ETIMEDOUT" || execError.signal === "SIGTERM")) {
           throw new Error(`Command timed out after ${timeout}ms`);
@@ -260,4 +333,4 @@ export {
   commandExecutor,
   init_command_executor
 };
-//# sourceMappingURL=chunk-T6CSWCAM.mjs.map
+//# sourceMappingURL=chunk-TY2FZNXT.mjs.map

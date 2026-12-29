@@ -20897,7 +20897,7 @@ async function getVercelRequestId() {
 }
 
 // src/version.ts
-var VERSION =  true ? "3.0.259" : 0;
+var VERSION =  true ? "3.0.260" : 0;
 
 // src/gateway-provider.ts
 var AI_GATEWAY_PROTOCOL_VERSION = "0.0.1";
@@ -57894,6 +57894,15 @@ class HttpsProxyAgent extends agent_base_1.Agent {
             }
             return socket;
         }
+        // Only an error response can be passed on to the HTTP client below.
+        // For an `https:` target, the client expects a response from the
+        // target server over TLS, so replaying anything else (a redirect, a
+        // 2xx, or a 1xx followed by another response) would let the proxy
+        // answer in place of the server, without a certificate check.
+        if (opts.secureEndpoint && !isErrorStatus(connect.statusCode)) {
+            socket.destroy();
+            throw new Error(`Unexpected proxy CONNECT response status: ${connect.statusCode}`);
+        }
         // Some other status code that's not 200... need to re-play the HTTP
         // header "data" events onto the socket once the HTTP machinery is
         // attached so that the node core `http` can parse and handle the
@@ -57922,6 +57931,9 @@ class HttpsProxyAgent extends agent_base_1.Agent {
 }
 HttpsProxyAgent.protocols = ['http', 'https'];
 exports.HttpsProxyAgent = HttpsProxyAgent;
+function isErrorStatus(statusCode) {
+    return statusCode >= 400 && statusCode <= 599;
+}
 function resume(socket) {
     socket.resume();
 }
@@ -69507,7 +69519,7 @@ function detectMediaType({
 var import_provider_utils3 = __nccwpck_require__(67216);
 
 // src/version.ts
-var VERSION =  true ? "6.0.354" : 0;
+var VERSION =  true ? "6.0.355" : 0;
 
 // src/util/download/download.ts
 var download = async ({
@@ -74392,6 +74404,35 @@ function getToolName(part) {
 var getToolOrDynamicToolName = getToolName;
 
 // src/ui/process-ui-message-stream.ts
+var ToolPartIndex = class {
+  constructor(parts) {
+    this.parts = parts;
+    /** First static and first dynamic part per tool call ID in the current step. */
+    this.currentStep = /* @__PURE__ */ new Map();
+    /** Last part per tool call ID across all steps. */
+    this.latest = /* @__PURE__ */ new Map();
+    this.indexedLength = 0;
+    this.indexNewParts();
+  }
+  indexNewParts() {
+    var _a23;
+    for (; this.indexedLength < this.parts.length; this.indexedLength++) {
+      const part = this.parts[this.indexedLength];
+      if (part.type === "step-start") {
+        this.currentStep.clear();
+      } else if (isToolUIPart(part)) {
+        const toolPart = { part, position: this.indexedLength };
+        const stepParts = (_a23 = this.currentStep.get(part.toolCallId)) != null ? _a23 : [];
+        if (!stepParts.some(
+          (other) => other.part.type === "dynamic-tool" === (part.type === "dynamic-tool")
+        )) {
+          this.currentStep.set(part.toolCallId, [...stepParts, toolPart]);
+        }
+        this.latest.set(part.toolCallId, toolPart);
+      }
+    }
+  }
+};
 function createStreamingUIMessageState({
   lastMessage,
   messageId
@@ -74407,22 +74448,13 @@ function createStreamingUIMessageState({
   const lastStepStartIndex = message.parts.findLastIndex(
     (part) => part.type === "step-start"
   );
-  let staticToolIndex = 0;
   for (const part of message.parts.slice(lastStepStartIndex + 1)) {
-    if (!isToolUIPart(part)) {
-      continue;
-    }
-    const index = staticToolIndex;
-    if (isStaticToolUIPart(part)) {
-      staticToolIndex++;
-    }
-    if (part.state !== "input-streaming") {
+    if (!isToolUIPart(part) || part.state !== "input-streaming") {
       continue;
     }
     partialToolCalls[part.toolCallId] = {
       text: (_a23 = part.rawInput) != null ? _a23 : "",
       inputEncoding: part.inputEncoding,
-      index,
       toolName: part.type === "dynamic-tool" ? part.toolName : getStaticToolName(part),
       dynamic: part.type === "dynamic-tool",
       title: part.title,
@@ -74448,37 +74480,33 @@ function processUIMessageStream({
   resetStateOnFirstMessageStart = false
 }) {
   let isFirstMessageStart = true;
+  let toolPartIndex = new ToolPartIndex([]);
   return stream.pipeThrough(
     new TransformStream({
       async transform(chunk, controller) {
         await runUpdateMessageJob(async ({ state, write }) => {
-          var _a23, _b, _c, _d, _e, _f, _g, _h, _i;
-          function getCurrentStepParts() {
+          var _a23, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+          function findToolPart(select) {
             const parts = state.message.parts;
-            let currentStepStartIndex = parts.length - 1;
-            while (currentStepStartIndex >= 0 && parts[currentStepStartIndex].type !== "step-start") {
-              currentStepStartIndex--;
+            if (toolPartIndex.parts !== parts || toolPartIndex.indexedLength > parts.length) {
+              toolPartIndex = new ToolPartIndex(parts);
             }
-            return parts.slice(currentStepStartIndex + 1);
-          }
-          function getCurrentStepToolInvocations() {
-            return getCurrentStepParts().filter(isToolUIPart);
+            toolPartIndex.indexNewParts();
+            const toolPart = select(toolPartIndex);
+            if (toolPart == null || parts[toolPart.position] === toolPart.part) {
+              return toolPart;
+            }
+            toolPartIndex = new ToolPartIndex(parts);
+            return select(toolPartIndex);
           }
           function getToolInvocation(toolCallId) {
-            const toolInvocations = getCurrentStepToolInvocations();
-            let toolInvocation = toolInvocations.find(
-              (invocation) => invocation.toolCallId === toolCallId
-            );
-            if (toolInvocation == null) {
-              const parts = state.message.parts;
-              for (let i = parts.length - 1; i >= 0; i--) {
-                const part = parts[i];
-                if (isToolUIPart(part) && part.toolCallId === toolCallId) {
-                  toolInvocation = part;
-                  break;
-                }
+            var _a24;
+            const toolInvocation = (_a24 = findToolPart(
+              (index) => {
+                var _a25, _b2;
+                return (_b2 = (_a25 = index.currentStep.get(toolCallId)) == null ? void 0 : _a25[0]) != null ? _b2 : index.latest.get(toolCallId);
               }
-            }
+            )) == null ? void 0 : _a24.part;
             if (toolInvocation == null) {
               throw new UIMessageStreamError({
                 chunkType: "tool-invocation",
@@ -74489,10 +74517,13 @@ function processUIMessageStream({
             return toolInvocation;
           }
           function updateToolPart(options, existingPart) {
-            var _a24;
-            const part = existingPart != null ? existingPart : getCurrentStepParts().find(
-              (part2) => isStaticToolUIPart(part2) && part2.toolCallId === options.toolCallId
-            );
+            var _a24, _b2;
+            const part = existingPart != null ? existingPart : (_a24 = findToolPart(
+              (index) => {
+                var _a25;
+                return (_a25 = index.currentStep.get(options.toolCallId)) == null ? void 0 : _a25.find(({ part: part2 }) => isStaticToolUIPart(part2));
+              }
+            )) == null ? void 0 : _a24.part;
             const anyOptions = options;
             const anyPart = part;
             if (part != null) {
@@ -74514,7 +74545,7 @@ function processUIMessageStream({
               if (options.toolMetadata !== void 0) {
                 anyPart.toolMetadata = options.toolMetadata;
               }
-              anyPart.providerExecuted = (_a24 = anyOptions.providerExecuted) != null ? _a24 : part.providerExecuted;
+              anyPart.providerExecuted = (_b2 = anyOptions.providerExecuted) != null ? _b2 : part.providerExecuted;
               const providerMetadata = anyOptions.providerMetadata;
               if (providerMetadata != null) {
                 if (options.state === "output-available" || options.state === "output-error") {
@@ -74541,13 +74572,18 @@ function processUIMessageStream({
                 ...anyOptions.providerMetadata != null && (options.state === "output-available" || options.state === "output-error") ? { resultProviderMetadata: anyOptions.providerMetadata } : {},
                 ...anyOptions.providerMetadata != null && !(options.state === "output-available" || options.state === "output-error") ? { callProviderMetadata: anyOptions.providerMetadata } : {}
               });
+              toolPartIndex.indexNewParts();
             }
           }
           function updateDynamicToolPart(options, existingPart) {
-            var _a24;
-            const part = existingPart != null ? existingPart : getCurrentStepParts().find(
-              (part2) => part2.type === "dynamic-tool" && part2.toolCallId === options.toolCallId
-            );
+            var _a24, _b2;
+            const matchedDynamicPart = existingPart == null ? (_a24 = findToolPart(
+              (index) => {
+                var _a25;
+                return (_a25 = index.currentStep.get(options.toolCallId)) == null ? void 0 : _a25.find(({ part: part2 }) => part2.type === "dynamic-tool");
+              }
+            )) == null ? void 0 : _a24.part : void 0;
+            const part = existingPart != null ? existingPart : (matchedDynamicPart == null ? void 0 : matchedDynamicPart.type) === "dynamic-tool" ? matchedDynamicPart : void 0;
             const anyOptions = options;
             const anyPart = part;
             if (part != null) {
@@ -74569,7 +74605,7 @@ function processUIMessageStream({
               if (options.toolMetadata !== void 0) {
                 anyPart.toolMetadata = options.toolMetadata;
               }
-              anyPart.providerExecuted = (_a24 = anyOptions.providerExecuted) != null ? _a24 : part.providerExecuted;
+              anyPart.providerExecuted = (_b2 = anyOptions.providerExecuted) != null ? _b2 : part.providerExecuted;
               const providerMetadata = anyOptions.providerMetadata;
               if (providerMetadata != null) {
                 if (options.state === "output-available" || options.state === "output-error") {
@@ -74596,6 +74632,7 @@ function processUIMessageStream({
                 ...anyOptions.providerMetadata != null && (options.state === "output-available" || options.state === "output-error") ? { resultProviderMetadata: anyOptions.providerMetadata } : {},
                 ...anyOptions.providerMetadata != null && !(options.state === "output-available" || options.state === "output-error") ? { callProviderMetadata: anyOptions.providerMetadata } : {}
               });
+              toolPartIndex.indexNewParts();
             }
           }
           async function updateMessageMetadata(metadata) {
@@ -74732,12 +74769,10 @@ function processUIMessageStream({
               break;
             }
             case "tool-input-start": {
-              const toolInvocations = getCurrentStepParts().filter(isStaticToolUIPart);
               state.partialToolCalls[chunk.toolCallId] = {
                 text: "",
                 inputEncoding: chunk.inputEncoding,
                 toolName: chunk.toolName,
-                index: toolInvocations.length,
                 dynamic: chunk.dynamic,
                 title: chunk.title,
                 toolMetadata: chunk.toolMetadata
@@ -74840,7 +74875,12 @@ function processUIMessageStream({
               break;
             }
             case "tool-input-error": {
-              const existingPart = getCurrentStepParts().filter(isToolUIPart).find((p) => p.toolCallId === chunk.toolCallId);
+              const existingPart = (_e = findToolPart(
+                (index) => {
+                  var _a24;
+                  return (_a24 = index.currentStep.get(chunk.toolCallId)) == null ? void 0 : _a24[0];
+                }
+              )) == null ? void 0 : _e.part;
               const isDynamic = existingPart != null ? existingPart.type === "dynamic-tool" : !!chunk.dynamic;
               if (isDynamic) {
                 updateDynamicToolPart({
@@ -74904,7 +74944,7 @@ function processUIMessageStream({
                     providerExecuted: chunk.providerExecuted,
                     providerMetadata: chunk.providerMetadata,
                     title: toolInvocation.title,
-                    toolMetadata: (_e = chunk.toolMetadata) != null ? _e : toolInvocation.toolMetadata
+                    toolMetadata: (_f = chunk.toolMetadata) != null ? _f : toolInvocation.toolMetadata
                   },
                   toolInvocation
                 );
@@ -74920,7 +74960,7 @@ function processUIMessageStream({
                     preliminary: chunk.preliminary,
                     providerMetadata: chunk.providerMetadata,
                     title: toolInvocation.title,
-                    toolMetadata: (_f = chunk.toolMetadata) != null ? _f : toolInvocation.toolMetadata
+                    toolMetadata: (_g = chunk.toolMetadata) != null ? _g : toolInvocation.toolMetadata
                   },
                   toolInvocation
                 );
@@ -74941,7 +74981,7 @@ function processUIMessageStream({
                     providerExecuted: chunk.providerExecuted,
                     providerMetadata: chunk.providerMetadata,
                     title: toolInvocation.title,
-                    toolMetadata: (_g = chunk.toolMetadata) != null ? _g : toolInvocation.toolMetadata
+                    toolMetadata: (_h = chunk.toolMetadata) != null ? _h : toolInvocation.toolMetadata
                   },
                   toolInvocation
                 );
@@ -74957,7 +74997,7 @@ function processUIMessageStream({
                     providerExecuted: chunk.providerExecuted,
                     providerMetadata: chunk.providerMetadata,
                     title: toolInvocation.title,
-                    toolMetadata: (_h = chunk.toolMetadata) != null ? _h : toolInvocation.toolMetadata
+                    toolMetadata: (_i = chunk.toolMetadata) != null ? _i : toolInvocation.toolMetadata
                   },
                   toolInvocation
                 );
@@ -74982,7 +75022,7 @@ function processUIMessageStream({
                   state,
                   createStreamingUIMessageState({
                     lastMessage: void 0,
-                    messageId: (_i = chunk.messageId) != null ? _i : state.message.id
+                    messageId: (_j = chunk.messageId) != null ? _j : state.message.id
                   }),
                   { finishReason: void 0 }
                 );
@@ -90841,6 +90881,38 @@ const def = {
 };
 exports["default"] = def;
 //# sourceMappingURL=uniqueItems.js.map
+
+/***/ }),
+
+/***/ 21357:
+/***/ ((module) => {
+
+"use strict";
+
+
+// eslint-disable-next-line no-extra-parens, no-empty-function
+const cached = /** @type {import('.').AsyncFunctionConstructor} */ (async function () {}.constructor);
+
+/** @type {import('.')} */
+module.exports = () => cached;
+
+
+
+/***/ }),
+
+/***/ 84037:
+/***/ ((module) => {
+
+"use strict";
+
+
+// eslint-disable-next-line no-extra-parens, no-empty-function
+const cached = /** @type {import('.').AsyncGeneratorFunctionConstructor} */ (async function* () {}.constructor);
+
+/** @type {import('.')} */
+module.exports = () => cached;
+
+
 
 /***/ }),
 
@@ -148962,6 +149034,15 @@ class HttpsProxyAgent extends agent_base_1.Agent {
             }
             return socket;
         }
+        // Only an error response can be passed on to the HTTP client below.
+        // For an `https:` target, the client expects a response from the
+        // target server over TLS, so replaying anything else (a redirect, a
+        // 2xx, or a 1xx followed by another response) would let the proxy
+        // answer in place of the server, without a certificate check.
+        if (opts.secureEndpoint && !isErrorStatus(connect.statusCode)) {
+            socket.destroy();
+            throw new Error(`Unexpected proxy CONNECT response status: ${connect.statusCode}`);
+        }
         // Some other status code that's not 200... need to re-play the HTTP
         // header "data" events onto the socket once the HTTP machinery is
         // attached so that the node core `http` can parse and handle the
@@ -148990,6 +149071,9 @@ class HttpsProxyAgent extends agent_base_1.Agent {
 }
 HttpsProxyAgent.protocols = ['http', 'https'];
 exports.HttpsProxyAgent = HttpsProxyAgent;
+function isErrorStatus(statusCode) {
+    return statusCode >= 400 && statusCode <= 599;
+}
 function resume(socket) {
     socket.resume();
 }
@@ -180744,13 +180828,29 @@ module.exports = Function.prototype.bind || implementation;
 
 /***/ }),
 
+/***/ 71126:
+/***/ ((module) => {
+
+"use strict";
+
+
+// eslint-disable-next-line no-extra-parens, no-empty-function
+const cached = /** @type {GeneratorFunctionConstructor} */ (function* () {}.constructor);
+
+/** @type {import('.')} */
+module.exports = () => cached;
+
+
+
+/***/ }),
+
 /***/ 9564:
 /***/ ((module, __unused_webpack_exports, __nccwpck_require__) => {
 
 "use strict";
 
 
-var undefined;
+var undefined; // eslint-disable-line no-unassigned-vars
 
 var $Object = __nccwpck_require__(71017);
 
@@ -180769,15 +180869,6 @@ var min = __nccwpck_require__(47695);
 var pow = __nccwpck_require__(31589);
 var round = __nccwpck_require__(59219);
 var sign = __nccwpck_require__(26390);
-
-var $Function = Function;
-
-// eslint-disable-next-line consistent-return
-var getEvalledConstructor = function (expressionSyntax) {
-	try {
-		return $Function('"use strict"; return (' + expressionSyntax + ').constructor;')();
-	} catch (e) {}
-};
 
 var $gOPD = __nccwpck_require__(59836);
 var $defineProperty = __nccwpck_require__(13392);
@@ -180844,7 +180935,7 @@ var INTRINSICS = {
 	'%Float32Array%': typeof Float32Array === 'undefined' ? undefined : Float32Array,
 	'%Float64Array%': typeof Float64Array === 'undefined' ? undefined : Float64Array,
 	'%FinalizationRegistry%': typeof FinalizationRegistry === 'undefined' ? undefined : FinalizationRegistry,
-	'%Function%': $Function,
+	'%Function%': Function,
 	'%GeneratorFunction%': needsEval,
 	'%Int8Array%': typeof Int8Array === 'undefined' ? undefined : Int8Array,
 	'%Int16Array%': typeof Int16Array === 'undefined' ? undefined : Int16Array,
@@ -180910,14 +181001,18 @@ if (getProto) {
 	}
 }
 
+var getAsyncFunction = __nccwpck_require__(21357);
+var getGeneratorFunction = __nccwpck_require__(71126);
+var getAsyncGeneratorFunction = __nccwpck_require__(84037);
+
 var doEval = function doEval(name) {
 	var value;
 	if (name === '%AsyncFunction%') {
-		value = getEvalledConstructor('async function () {}');
+		value = getAsyncFunction() || void undefined;
 	} else if (name === '%GeneratorFunction%') {
-		value = getEvalledConstructor('function* () {}');
+		value = getGeneratorFunction() || void undefined;
 	} else if (name === '%AsyncGeneratorFunction%') {
-		value = getEvalledConstructor('async function* () {}');
+		value = getAsyncGeneratorFunction() || void undefined;
 	} else if (name === '%AsyncGenerator%') {
 		var fn = doEval('%AsyncGeneratorFunction%');
 		if (fn) {
@@ -181059,7 +181154,7 @@ module.exports = function GetIntrinsic(name, allowMissing) {
 	var intrinsicBaseName = parts.length > 0 ? parts[0] : '';
 
 	var intrinsic = getBaseIntrinsic('%' + intrinsicBaseName + '%', allowMissing);
-	var intrinsicRealName = intrinsic.name;
+	var intrinsicRealName;
 	var value = intrinsic.value;
 	var skipFurtherCaching = false;
 
@@ -181105,11 +181200,12 @@ module.exports = function GetIntrinsic(name, allowMissing) {
 				// By convention, when a data property is converted to an accessor
 				// property to emulate a data property that does not suffer from
 				// the override mistake, that accessor's getter is marked with
-				// an `originalValue` property. Here, when we detect this, we
+				// an `originalValue` property (or, in node's `--frozen-intrinsics`,
+				// an own `value` property). Here, when we detect this, we
 				// uphold the illusion by pretending to see that original data
 				// property, i.e., returning the value rather than the getter
 				// itself.
-				if (isOwn && 'get' in desc && !('originalValue' in desc.get)) {
+				if (isOwn && 'get' in desc && !('originalValue' in desc.get) && !hasOwn(desc.get, 'value')) {
 					value = desc.get;
 				} else {
 					value = value[part];
@@ -196480,7 +196576,7 @@ class HttpsProxyAgent extends agent_base_1.Agent {
         // ALPN is supported by Node.js >= v5.
         // attempt to negotiate http/1.1 for proxy servers that support http/2
         if (this.secureProxy && !('ALPNProtocols' in proxy)) {
-            proxy.ALPNProtocols = ['http 1.1'];
+            proxy.ALPNProtocols = ['http/1.1'];
         }
         if (proxy.host && proxy.path) {
             // If both a `host` and `path` are specified then it's most likely
@@ -196544,6 +196640,15 @@ class HttpsProxyAgent extends agent_base_1.Agent {
                 }
                 return socket;
             }
+            // Only an error response can be passed on to the HTTP client below.
+            // For an `https:` target, the client expects a response from the
+            // target server over TLS, so replaying anything else (a redirect, a
+            // 2xx, or a 1xx followed by another response) would let the proxy
+            // answer in place of the server, without a certificate check.
+            if (opts.secureEndpoint && !isErrorStatus(statusCode)) {
+                socket.destroy();
+                throw new Error(`Unexpected proxy CONNECT response status: ${statusCode}`);
+            }
             // Some other status code that's not 200... need to re-play the HTTP
             // header "data" events onto the socket once the HTTP machinery is
             // attached so that the node core `http` can parse and handle the
@@ -196574,6 +196679,9 @@ class HttpsProxyAgent extends agent_base_1.Agent {
 exports["default"] = HttpsProxyAgent;
 function resume(socket) {
     socket.resume();
+}
+function isErrorStatus(statusCode) {
+    return statusCode >= 400 && statusCode <= 599;
 }
 function isDefaultPort(port, secure) {
     return Boolean((!secure && port === 80) || (secure && port === 443));
@@ -232820,7 +232928,7 @@ module.exports = {
 
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 let uc_micro = __nccwpck_require__(56223);
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/typeof.js
+// \0@oxc-project+runtime@0.164.0/helpers/esm/typeof.js
 function _typeof(o) {
 	"@babel/helpers - typeof";
 	return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(o) {
@@ -232829,26 +232937,23 @@ function _typeof(o) {
 		return o && "function" == typeof Symbol && o.constructor === Symbol && o !== Symbol.prototype ? "symbol" : typeof o;
 	}, _typeof(o);
 }
-//#endregion
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/toPrimitive.js
-function toPrimitive(t, r) {
+// \0@oxc-project+runtime@0.164.0/helpers/esm/toPrimitive.js
+function toPrimitive(t, e) {
 	if ("object" != _typeof(t) || !t) return t;
-	var e = t[Symbol.toPrimitive];
-	if (void 0 !== e) {
-		var i = e.call(t, r || "default");
+	var r;
+	if ("undefined" != typeof Symbol && void 0 !== (r = t[Symbol.toPrimitive])) {
+		var i = r.call(t, e || "default");
 		if ("object" != _typeof(i)) return i;
 		throw new TypeError("@@toPrimitive must return a primitive value.");
 	}
-	return ("string" === r ? String : Number)(t);
+	return ("string" === e ? String : Number)(t);
 }
-//#endregion
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/toPropertyKey.js
+// \0@oxc-project+runtime@0.164.0/helpers/esm/toPropertyKey.js
 function toPropertyKey(t) {
 	var i = toPrimitive(t, "string");
 	return "symbol" == _typeof(i) ? i : i + "";
 }
-//#endregion
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/defineProperty.js
+// \0@oxc-project+runtime@0.164.0/helpers/esm/defineProperty.js
 function _defineProperty(e, r, t) {
 	return (r = toPropertyKey(r)) in e ? Object.defineProperty(e, r, {
 		value: t,
@@ -232857,8 +232962,7 @@ function _defineProperty(e, r, t) {
 		writable: !0
 	}) : e[r] = t, e;
 }
-//#endregion
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/objectSpread2.js
+// \0@oxc-project+runtime@0.164.0/helpers/esm/objectSpread2.js
 function ownKeys(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -232880,8 +232984,7 @@ function _objectSpread2(e) {
 	}
 	return e;
 }
-//#endregion
-//#region src/rebuilder.ts
+// src/rebuilder.ts
 var REBuilder = class {
 	constructor(opts = {}) {
 		_defineProperty(this, "src_Any", uc_micro.Any.source);
@@ -233059,30 +233162,27 @@ var REBuilder = class {
 		return (_this$cache33$schema_ = (_this$cache33 = this.cache).schema_at_start) !== null && _this$cache33$schema_ !== void 0 ? _this$cache33$schema_ : _this$cache33.schema_at_start = new RegExp(`^${this.get_schema_search().source}`, "i");
 	}
 };
-//#endregion
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/objectWithoutPropertiesLoose.js
+// \0@oxc-project+runtime@0.164.0/helpers/esm/objectWithoutPropertiesLoose.js
 function _objectWithoutPropertiesLoose(r, e) {
 	if (null == r) return {};
 	var t = {};
 	for (var n in r) if ({}.hasOwnProperty.call(r, n)) {
-		if (e.includes(n)) continue;
+		if (-1 !== e.indexOf(n)) continue;
 		t[n] = r[n];
 	}
 	return t;
 }
-//#endregion
-//#region \0@oxc-project+runtime@0.138.0/helpers/esm/objectWithoutProperties.js
+// \0@oxc-project+runtime@0.164.0/helpers/esm/objectWithoutProperties.js
 function _objectWithoutProperties(e, t) {
 	if (null == e) return {};
 	var o, r, i = _objectWithoutPropertiesLoose(e, t);
 	if (Object.getOwnPropertySymbols) {
-		var s = Object.getOwnPropertySymbols(e);
-		for (r = 0; r < s.length; r++) o = s[r], t.includes(o) || {}.propertyIsEnumerable.call(e, o) && (i[o] = e[o]);
+		var n = Object.getOwnPropertySymbols(e);
+		for (r = 0; r < n.length; r++) o = n[r], -1 === t.indexOf(o) && {}.propertyIsEnumerable.call(e, o) && (i[o] = e[o]);
 	}
 	return i;
 }
-//#endregion
-//#region src/linkifyit.ts
+// src/linkifyit.ts
 var _excluded = ["rebuilder"];
 var web_schema = {
 	validate: (text, pos, self) => {
@@ -233145,42 +233245,12 @@ var defaultOptions = {
 */
 var Match = class {
 	constructor(text, schema, index, lastIndex) {
-		_defineProperty(
-			this,
-			/** Prefix (protocol) for matched string. Empty for fuzzy links. */
-			"schema",
-			void 0
-		);
-		_defineProperty(
-			this,
-			/** First position of matched string. */
-			"index",
-			void 0
-		);
-		_defineProperty(
-			this,
-			/** Next position after matched string. */
-			"lastIndex",
-			void 0
-		);
-		_defineProperty(
-			this,
-			/** Matched string. */
-			"raw",
-			void 0
-		);
-		_defineProperty(
-			this,
-			/** Normalized text of matched string. */
-			"text",
-			void 0
-		);
-		_defineProperty(
-			this,
-			/** Normalized URL of matched string. */
-			"url",
-			void 0
-		);
+		_defineProperty(this, "schema", void 0);
+		_defineProperty(this, "index", void 0);
+		_defineProperty(this, "lastIndex", void 0);
+		_defineProperty(this, "raw", void 0);
+		_defineProperty(this, "text", void 0);
+		_defineProperty(this, "url", void 0);
 		const raw = text.slice(index, lastIndex);
 		this.schema = schema.toLowerCase();
 		this.index = index;
@@ -233520,7 +233590,6 @@ var LinkifyIt = class {
 function linkifyit(options = {}) {
 	return new LinkifyIt(options);
 }
-//#endregion
 exports.LinkifyIt = LinkifyIt;
 exports.REBuilder = REBuilder;
 exports.linkifyit = linkifyit;
@@ -247630,7 +247699,8 @@ function DBCSDecoder (options, codec) {
 }
 
 DBCSDecoder.prototype.write = function (buf) {
-  var newBuf = Buffer.alloc(buf.length * 2)
+  // Bytes kept from the previous chunk can produce characters too.
+  var newBuf = Buffer.alloc((this.prevBytes.length + buf.length) * 2)
   var nodeIdx = this.nodeIdx
   var prevBytes = this.prevBytes; var prevOffset = this.prevBytes.length
   var seqStart = -this.prevBytes.length // idx of the start of current parsed sequence.
@@ -249477,6 +249547,7 @@ function Utf7Decoder (options, codec) {
   this.iconv = codec.iconv
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
 }
 
 // Why scape /?
@@ -249493,6 +249564,7 @@ Utf7Decoder.prototype.write = function (buf) {
   var res = ""; var lastI = 0
   var inBase64 = this.inBase64
   var base64Accum = this.base64Accum
+  var sawBase64 = this.sawBase64 // Whether the current run has any Base64 chars.
 
   // The decoder is more involved as we must handle chunks in stream.
 
@@ -249503,10 +249575,13 @@ Utf7Decoder.prototype.write = function (buf) {
         res += this.iconv.decode(buf.slice(lastI, i), "ascii") // Write direct chars.
         lastI = i + 1
         inBase64 = true
+        sawBase64 = false
       }
     } else { // We decode base64.
-      if (!base64Chars[buf[i]]) { // Base64 ended.
-        if (i == lastI && buf[i] == minusChar) { // "+-" -> "+"
+      if (base64Chars[buf[i]]) {
+        sawBase64 = true
+      } else { // Base64 ended.
+        if (!sawBase64 && buf[i] == minusChar) { // "+-" -> "+"
           res += "+"
         } else {
           var b64str = base64Accum + this.iconv.decode(buf.slice(lastI, i), "ascii")
@@ -249537,6 +249612,7 @@ Utf7Decoder.prototype.write = function (buf) {
 
   this.inBase64 = inBase64
   this.base64Accum = base64Accum
+  this.sawBase64 = sawBase64
 
   return res
 }
@@ -249547,6 +249623,7 @@ Utf7Decoder.prototype.end = function () {
 
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
   return res
 }
 
@@ -249648,6 +249725,7 @@ function Utf7IMAPDecoder (options, codec) {
   this.iconv = codec.iconv
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
 }
 
 var base64IMAPChars = base64Chars.slice()
@@ -249657,6 +249735,7 @@ Utf7IMAPDecoder.prototype.write = function (buf) {
   var res = ""; var lastI = 0
   var inBase64 = this.inBase64
   var base64Accum = this.base64Accum
+  var sawBase64 = this.sawBase64 // Whether the current run has any Base64 chars.
 
   // The decoder is more involved as we must handle chunks in stream.
   // It is forgiving, closer to standard UTF-7 (for example, '-' is optional at the end).
@@ -249668,10 +249747,13 @@ Utf7IMAPDecoder.prototype.write = function (buf) {
         res += this.iconv.decode(buf.slice(lastI, i), "ascii") // Write direct chars.
         lastI = i + 1
         inBase64 = true
+        sawBase64 = false
       }
     } else { // We decode base64.
-      if (!base64IMAPChars[buf[i]]) { // Base64 ended.
-        if (i == lastI && buf[i] == minusChar) { // "&-" -> "&"
+      if (base64IMAPChars[buf[i]]) {
+        sawBase64 = true
+      } else { // Base64 ended.
+        if (!sawBase64 && buf[i] == minusChar) { // "&-" -> "&"
           res += "&"
         } else {
           var b64str = base64Accum + this.iconv.decode(buf.slice(lastI, i), "ascii").replace(/,/g, "/")
@@ -249702,6 +249784,7 @@ Utf7IMAPDecoder.prototype.write = function (buf) {
 
   this.inBase64 = inBase64
   this.base64Accum = base64Accum
+  this.sawBase64 = sawBase64
 
   return res
 }
@@ -249712,6 +249795,7 @@ Utf7IMAPDecoder.prototype.end = function () {
 
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
   return res
 }
 
@@ -270944,7 +271028,8 @@ function DBCSDecoder (options, codec) {
 }
 
 DBCSDecoder.prototype.write = function (buf) {
-  var newBuf = Buffer.alloc(buf.length * 2)
+  // Bytes kept from the previous chunk can produce characters too.
+  var newBuf = Buffer.alloc((this.prevBytes.length + buf.length) * 2)
   var nodeIdx = this.nodeIdx
   var prevBytes = this.prevBytes; var prevOffset = this.prevBytes.length
   var seqStart = -this.prevBytes.length // idx of the start of current parsed sequence.
@@ -272791,6 +272876,7 @@ function Utf7Decoder (options, codec) {
   this.iconv = codec.iconv
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
 }
 
 // Why scape /?
@@ -272807,6 +272893,7 @@ Utf7Decoder.prototype.write = function (buf) {
   var res = ""; var lastI = 0
   var inBase64 = this.inBase64
   var base64Accum = this.base64Accum
+  var sawBase64 = this.sawBase64 // Whether the current run has any Base64 chars.
 
   // The decoder is more involved as we must handle chunks in stream.
 
@@ -272817,10 +272904,13 @@ Utf7Decoder.prototype.write = function (buf) {
         res += this.iconv.decode(buf.slice(lastI, i), "ascii") // Write direct chars.
         lastI = i + 1
         inBase64 = true
+        sawBase64 = false
       }
     } else { // We decode base64.
-      if (!base64Chars[buf[i]]) { // Base64 ended.
-        if (i == lastI && buf[i] == minusChar) { // "+-" -> "+"
+      if (base64Chars[buf[i]]) {
+        sawBase64 = true
+      } else { // Base64 ended.
+        if (!sawBase64 && buf[i] == minusChar) { // "+-" -> "+"
           res += "+"
         } else {
           var b64str = base64Accum + this.iconv.decode(buf.slice(lastI, i), "ascii")
@@ -272851,6 +272941,7 @@ Utf7Decoder.prototype.write = function (buf) {
 
   this.inBase64 = inBase64
   this.base64Accum = base64Accum
+  this.sawBase64 = sawBase64
 
   return res
 }
@@ -272861,6 +272952,7 @@ Utf7Decoder.prototype.end = function () {
 
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
   return res
 }
 
@@ -272962,6 +273054,7 @@ function Utf7IMAPDecoder (options, codec) {
   this.iconv = codec.iconv
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
 }
 
 var base64IMAPChars = base64Chars.slice()
@@ -272971,6 +273064,7 @@ Utf7IMAPDecoder.prototype.write = function (buf) {
   var res = ""; var lastI = 0
   var inBase64 = this.inBase64
   var base64Accum = this.base64Accum
+  var sawBase64 = this.sawBase64 // Whether the current run has any Base64 chars.
 
   // The decoder is more involved as we must handle chunks in stream.
   // It is forgiving, closer to standard UTF-7 (for example, '-' is optional at the end).
@@ -272982,10 +273076,13 @@ Utf7IMAPDecoder.prototype.write = function (buf) {
         res += this.iconv.decode(buf.slice(lastI, i), "ascii") // Write direct chars.
         lastI = i + 1
         inBase64 = true
+        sawBase64 = false
       }
     } else { // We decode base64.
-      if (!base64IMAPChars[buf[i]]) { // Base64 ended.
-        if (i == lastI && buf[i] == minusChar) { // "&-" -> "&"
+      if (base64IMAPChars[buf[i]]) {
+        sawBase64 = true
+      } else { // Base64 ended.
+        if (!sawBase64 && buf[i] == minusChar) { // "&-" -> "&"
           res += "&"
         } else {
           var b64str = base64Accum + this.iconv.decode(buf.slice(lastI, i), "ascii").replace(/,/g, "/")
@@ -273016,6 +273113,7 @@ Utf7IMAPDecoder.prototype.write = function (buf) {
 
   this.inBase64 = inBase64
   this.base64Accum = base64Accum
+  this.sawBase64 = sawBase64
 
   return res
 }
@@ -273026,6 +273124,7 @@ Utf7IMAPDecoder.prototype.end = function () {
 
   this.inBase64 = false
   this.base64Accum = ""
+  this.sawBase64 = false
   return res
 }
 
@@ -428324,6 +428423,8 @@ const util_1 = __nccwpck_require__(39023);
 const logger_1 = __nccwpck_require__(62465);
 const E2BIG_FALLBACK_TEMP_PREFIX = 'visor-command-e2big-';
 const execAsync = (0, util_1.promisify)(child_process_1.exec);
+class CommandLimitError extends Error {
+}
 function shellQuote(value) {
     return `'${value.replaceAll("'", "'\\''")}'`;
 }
@@ -428372,6 +428473,9 @@ class CommandExecutor {
                         `Command: ${command.substring(0, 100)}`);
                 }
             }
+            if (options.killProcessGroup && process.platform !== 'win32') {
+                return await this.executeInGroup(command, options, timeout);
+            }
             const result = await execAsync(command, {
                 cwd: options.cwd,
                 env: options.env,
@@ -428389,6 +428493,69 @@ class CommandExecutor {
             }
             return this.handleExecutionError(error, timeout);
         }
+    }
+    // exec() only signals its shell. A Git fetch can leave remote helpers and
+    // index-pack writing to the cache after the caller has already timed out.
+    async executeInGroup(command, { cwd, env }, timeout) {
+        return new Promise((resolve, reject) => {
+            const child = (0, child_process_1.spawn)(command, {
+                cwd,
+                env,
+                shell: true,
+                detached: true,
+                stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            let stdout = '';
+            let stderr = '';
+            let failure;
+            let escalation;
+            const signalGroup = (signal) => {
+                if (!child.pid)
+                    return;
+                try {
+                    process.kill(-child.pid, signal);
+                }
+                catch (err) {
+                    if (err.code !== 'ESRCH')
+                        child.kill(signal);
+                }
+            };
+            const stop = (reason) => {
+                if (failure)
+                    return;
+                failure = reason;
+                signalGroup('SIGTERM');
+                escalation = setTimeout(() => signalGroup('SIGKILL'), 1000);
+            };
+            const timer = setTimeout(() => stop(new CommandLimitError(`Command timed out after ${timeout}ms`)), timeout);
+            const collect = (text, chunk) => {
+                if (failure)
+                    return text;
+                if (text.length + chunk.length > 1024 * 1024) {
+                    stop(new CommandLimitError('Command exceeded the output limit'));
+                    return text;
+                }
+                return text + chunk;
+            };
+            child.stdout.setEncoding('utf8').on('data', chunk => {
+                stdout = collect(stdout, chunk);
+            });
+            child.stderr.setEncoding('utf8').on('data', chunk => {
+                stderr = collect(stderr, chunk);
+            });
+            child.once('error', reject);
+            child.once('close', code => {
+                clearTimeout(timer);
+                clearTimeout(escalation);
+                if (failure) {
+                    signalGroup('SIGKILL');
+                    reject(failure);
+                }
+                else {
+                    resolve({ stdout, stderr, exitCode: code ?? 1 });
+                }
+            });
+        });
     }
     /**
      * A too-large exec command fails before a shell is spawned, so replaying the
@@ -428417,6 +428584,9 @@ class CommandExecutor {
                 }
             }
             try {
+                if (options.killProcessGroup && process.platform !== 'win32') {
+                    return await this.executeInGroup(`/bin/sh ${shellQuote(scriptPath)}`, { cwd: options.cwd, env: fallbackEnv }, timeout);
+                }
                 const result = await execAsync(`/bin/sh ${shellQuote(scriptPath)}`, {
                     cwd: options.cwd,
                     env: fallbackEnv,
@@ -428519,6 +428689,8 @@ class CommandExecutor {
      * Handle execution errors consistently
      */
     handleExecutionError(error, timeout, capturedOutput) {
+        if (error instanceof CommandLimitError)
+            throw error;
         const execError = error;
         // Check if the process was killed due to timeout
         // Node.js sets killed: true and signal: 'SIGTERM' when timeout expires
@@ -435034,6 +435206,7 @@ const command_executor_1 = __nccwpck_require__(32170);
 const child_process_error_handler_1 = __nccwpck_require__(19451);
 const logger_1 = __nccwpck_require__(62465);
 class WorktreeManager {
+    shallowWrites = new Map();
     static instance;
     config;
     activeWorktrees;
@@ -435143,8 +435316,8 @@ class WorktreeManager {
     /**
      * Get or create bare repository
      */
-    async getOrCreateBareRepo(repository, repoUrl, _token, fetchDepth, cloneTimeoutMs) {
-        const bareRepoPath = this.getBareRepoPath(repository);
+    async getOrCreateBareRepo(repository, repoUrl, _token, fetchDepth, cloneTimeoutMs, targetRef) {
+        const bareRepoPath = this.getBareRepoPath(repository, fetchDepth);
         // Check if bare repo exists
         if (fs.existsSync(bareRepoPath)) {
             logger_1.logger.debug(`Bare repository already exists: ${bareRepoPath}`);
@@ -435153,7 +435326,8 @@ class WorktreeManager {
             if (verifyResult === 'timeout') {
                 // Timeout during verification — still try to update refs so we don't serve stale data
                 logger_1.logger.warn(`Bare repo verification timed out, attempting ref update: ${bareRepoPath}`);
-                await this.updateBareRepo(bareRepoPath);
+                if (!fetchDepth)
+                    await this.updateBareRepo(bareRepoPath);
                 return bareRepoPath;
             }
             else if (verifyResult === false) {
@@ -435171,8 +435345,9 @@ class WorktreeManager {
                 // reset it to the plain URL so git uses GIT_CONFIG insteadOf rules
                 // for auth (which always have the freshest token).
                 await this.resetBareRepoRemoteUrl(bareRepoPath, repoUrl);
-                // Update remote refs
-                await this.updateBareRepo(bareRepoPath);
+                // Shallow worktrees refresh just the requested ref in fetchRef below.
+                if (!fetchDepth)
+                    await this.updateBareRepo(bareRepoPath);
                 return bareRepoPath;
             }
         }
@@ -435183,16 +435358,15 @@ class WorktreeManager {
         const cloneUrl = repoUrl;
         const redactedUrl = this.redactUrl(cloneUrl);
         logger_1.logger.info(`Cloning bare repository: ${redactedUrl}${fetchDepth ? ` (depth: ${fetchDepth})` : ''}`);
-        // Build clone command with optional depth
-        let cloneCmd = `git clone --bare`;
-        if (fetchDepth && fetchDepth > 0) {
-            const depth = parseInt(String(fetchDepth), 10);
-            if (isNaN(depth) || depth < 1) {
-                throw new Error('fetch_depth must be a positive integer');
-            }
-            cloneCmd += ` --depth ${depth}`;
-        }
-        cloneCmd += ` ${this.escapeShellArg(cloneUrl)} ${this.escapeShellArg(bareRepoPath)}`;
+        const dest = this.escapeShellArg(bareRepoPath);
+        const url = this.escapeShellArg(cloneUrl);
+        // A pinned checkout only needs the requested object. Cloning first would
+        // also transfer the default branch, even when the two trees are unrelated.
+        const pinned = fetchDepth && targetRef && /^[a-f0-9]{40}$/i.test(targetRef);
+        const depth = fetchDepth ? ` --no-local --depth ${fetchDepth}` : '';
+        const cloneCmd = pinned
+            ? `git init --bare ${dest} && git -C ${dest} remote add origin ${url}`
+            : `git clone --bare${depth} ${url} ${dest}`;
         const result = await this.executeGitCommand(cloneCmd, {
             timeout: cloneTimeoutMs || 300000, // default 5 minutes
         });
@@ -435394,6 +435568,12 @@ class WorktreeManager {
         }
         // Validate ref to prevent command injection
         this.validateRef(ref);
+        // Git's shallow boundaries are shared by every worktree of a bare repo.
+        // A short fetch must never truncate a full-history checkout in another run.
+        const depth = options.fetchDepth ?? 0;
+        if (!Number.isSafeInteger(depth) || depth < 0) {
+            throw new Error('fetch_depth must be a non-negative integer');
+        }
         // Version the managed path too. Publishing a new commit must never reset
         // the files of a run that is still reading the previous snapshot.
         let snapshot;
@@ -435419,6 +435599,26 @@ class WorktreeManager {
                 onError: () => logger_1.logger.warn('Git refresh failed for ' + this.redactUrl(repoUrl) + '. Keeping the last checkout.'),
             });
         }
+        const create = () => this.materializeWorktree(repository, repoUrl, ref, options, snapshot);
+        if (!depth || snapshot)
+            return create();
+        // Git uses a single shallow.lock per bare repository, even for unrelated
+        // commits. Only queue checkout preparation, never the jobs using the trees.
+        const key = this.getBareRepoPath(repository, depth);
+        const previous = this.shallowWrites.get(key) ?? Promise.resolve();
+        const pending = previous.then(create);
+        const tail = pending.then(() => undefined, () => undefined);
+        this.shallowWrites.set(key, tail);
+        try {
+            return await pending;
+        }
+        finally {
+            if (this.shallowWrites.get(key) === tail)
+                this.shallowWrites.delete(key);
+        }
+    }
+    async materializeWorktree(repository, repoUrl, ref, options, snapshot) {
+        const depth = options.fetchDepth ?? 0;
         let worktreePath = options.workingDirectory || '';
         // Validate path if user-provided
         if (options.workingDirectory) {
@@ -435426,7 +435626,11 @@ class WorktreeManager {
         }
         // Generate worktree ID and path — scoped by sessionId for cross-run
         // isolation, and by an explicitly rendered directory when supplied.
-        const worktreeId = this.generateWorktreeIdForDirectory(repository, ref, snapshot ? JSON.stringify([options.sessionId, snapshot.commit]) : options.sessionId, options.workingDirectory ? worktreePath : undefined);
+        const worktreeId = this.generateWorktreeIdForDirectory(repository, ref, snapshot
+            ? JSON.stringify([options.sessionId, snapshot.commit])
+            : depth
+                ? JSON.stringify([options.sessionId, depth])
+                : options.sessionId, options.workingDirectory ? worktreePath : undefined);
         if (!options.workingDirectory) {
             worktreePath = path.join(this.getWorktreesDir(), worktreeId);
         }
@@ -435436,11 +435640,11 @@ class WorktreeManager {
         let explicitMetadata = null;
         if (options.workingDirectory && fs.existsSync(worktreePath)) {
             explicitMetadata = await this.loadMetadata(worktreePath);
-            this.assertExplicitWorktreeOwnership(explicitMetadata, worktreePath, worktreeId, repository, ref);
+            this.assertExplicitWorktreeOwnership(explicitMetadata, worktreePath, worktreeId, repository, ref, depth);
         }
         // Get or create bare repository
         const bareRepoPath = snapshot?.dir ??
-            (await this.getOrCreateBareRepo(repository, repoUrl, options.token, options.fetchDepth, options.cloneTimeoutMs));
+            (await this.getOrCreateBareRepo(repository, repoUrl, options.token, depth, options.cloneTimeoutMs, ref));
         if (explicitMetadata) {
             await this.assertExplicitWorktreeGitOwnership(worktreePath, bareRepoPath);
         }
@@ -435458,10 +435662,8 @@ class WorktreeManager {
                 if (metadata.ref === ref) {
                     // Same ref - refresh commit in case the branch moved
                     try {
-                        const bareRepoPath = metadata.bare_repo_path ||
-                            (await this.getOrCreateBareRepo(repository, repoUrl, options.token, options.fetchDepth, options.cloneTimeoutMs));
-                        if (!snapshot && (await this.fetchRef(bareRepoPath, ref))) {
-                            const latestCommit = await this.getCommitShaForRef(bareRepoPath, ref);
+                        if (!snapshot && (await this.fetchRef(bareRepoPath, ref, depth))) {
+                            const latestCommit = await this.getCommitShaForRef(bareRepoPath, ref, depth);
                             if (latestCommit && latestCommit !== metadata.commit) {
                                 logger_1.logger.info(`Worktree ref ${ref} advanced (${metadata.commit} -> ${latestCommit}), updating...`);
                                 const checkoutCmd = `git -C ${this.escapeShellArg(worktreePath)} checkout --detach ${this.escapeShellArg(latestCommit)}`;
@@ -435544,12 +435746,9 @@ class WorktreeManager {
                     // Different ref requested - update the worktree to the new ref
                     logger_1.logger.info(`Worktree exists with different ref (${metadata.ref} -> ${ref}), updating...`);
                     try {
-                        // Get or ensure bare repo exists
-                        const bareRepoPath = metadata.bare_repo_path ||
-                            (await this.getOrCreateBareRepo(repository, repoUrl, options.token, options.fetchDepth, options.cloneTimeoutMs));
                         // Fetch the new ref and get its commit SHA
-                        const fetched = await this.fetchRef(bareRepoPath, ref);
-                        const newCommit = await this.getCommitShaForRef(bareRepoPath, ref);
+                        const fetched = await this.fetchRef(bareRepoPath, ref, depth);
+                        const newCommit = await this.getCommitShaForRef(bareRepoPath, ref, depth);
                         if (!fetched) {
                             logger_1.logger.warn(`Using cached ref ${ref} for update; fetch failed`);
                         }
@@ -435603,7 +435802,7 @@ class WorktreeManager {
         // We use the commit (detached HEAD) instead of the branch name so we
         // can have multiple worktrees for the same branch without git refusing
         // with "branch X is already checked out".
-        if (!snapshot && !(await this.fetchRef(bareRepoPath, ref))) {
+        if (!snapshot && !(await this.fetchRef(bareRepoPath, ref, depth))) {
             const commonBranches = ['main', 'master', 'develop', 'dev'];
             if (commonBranches.includes(ref)) {
                 logger_1.logger.warn(`Failed to fetch latest '${ref}' — will attempt to use cached ref. ` +
@@ -435613,7 +435812,7 @@ class WorktreeManager {
                 logger_1.logger.warn(`Using cached ref ${ref}; fetch failed (non-default branch, proceeding)`);
             }
         }
-        const commit = snapshot?.commit ?? (await this.getCommitShaForRef(bareRepoPath, ref));
+        const commit = snapshot?.commit ?? (await this.getCommitShaForRef(bareRepoPath, ref, depth));
         // Prune stale worktree entries before creating a new one.
         // This handles the case where a worktree directory was manually deleted
         // but git still has it registered in its metadata.
@@ -435674,7 +435873,7 @@ class WorktreeManager {
      * Uses --force to overwrite local refs that may have diverged (e.g. after
      * a force-push on main). Retries once on failure.
      */
-    async fetchRef(bareRepoPath, ref) {
+    async fetchRef(bareRepoPath, ref, depth = 0) {
         // Validate ref (already validated in createWorktree, but double-check for safety)
         this.validateRef(ref);
         logger_1.logger.debug(`Fetching ref: ${ref}`);
@@ -435683,7 +435882,8 @@ class WorktreeManager {
             // Using refs/heads/<ref> conflicts with worktrees: git refuses to update
             // a local branch that exists in any worktree's branch namespace, even when
             // the worktree is in detached HEAD mode.
-            const fetchCmd = `git -C ${this.escapeShellArg(bareRepoPath)} fetch --force origin ${this.escapeShellArg(ref + ':refs/remotes/origin/' + ref)}`;
+            const shallow = depth ? ` --depth=${depth} --no-tags --no-prune` : '';
+            const fetchCmd = `git -C ${this.escapeShellArg(bareRepoPath)} fetch --force${shallow} origin ${this.escapeShellArg(ref + ':refs/remotes/origin/' + ref)}`;
             const result = await this.executeGitCommand(fetchCmd, { timeout: 60000 });
             if (result.exitCode === 0) {
                 return true;
@@ -435788,7 +435988,15 @@ class WorktreeManager {
      * If the ref is "main" or "master" and doesn't exist, automatically
      * falls back to the other common default branch name.
      */
-    async getCommitShaForRef(bareRepoPath, ref) {
+    async getCommitShaForRef(bareRepoPath, ref, depth = 0) {
+        if (/^[a-f0-9]{40}$/i.test(ref)) {
+            // Plain rev-parse echoes even a missing full SHA. Require a local commit.
+            const verified = await this.executeGitCommand(`git -C ${this.escapeShellArg(bareRepoPath)} rev-parse --verify ${this.escapeShellArg(ref + '^{commit}')}`);
+            if (verified.exitCode !== 0 || verified.stdout.trim() !== ref.toLowerCase()) {
+                throw new Error(`Requested commit ${ref} is unavailable`);
+            }
+            return verified.stdout.trim();
+        }
         // Prefer refs/remotes/origin/<ref> — that's where fetchRef writes.
         // Fall back to the bare ref name for tags, SHAs, and legacy local branches.
         const candidates = [`refs/remotes/origin/${ref}`, ref];
@@ -435808,7 +436016,7 @@ class WorktreeManager {
         if (fallbackRef) {
             logger_1.logger.debug(`Ref '${ref}' not found, trying fallback '${fallbackRef}'`);
             // Fetch the fallback ref
-            await this.fetchRef(bareRepoPath, fallbackRef);
+            await this.fetchRef(bareRepoPath, fallbackRef, depth);
             for (const candidate of [`refs/remotes/origin/${fallbackRef}`, fallbackRef]) {
                 const cmd = `git -C ${this.escapeShellArg(bareRepoPath)} rev-parse ${this.escapeShellArg(candidate)}`;
                 const result = await this.executeGitCommand(cmd);
@@ -435874,7 +436082,10 @@ class WorktreeManager {
      * use a bounded basename plus a hash of the canonical path so long paths
      * and same-basename repositories cannot collide or exceed NAME_MAX.
      */
-    getBareRepoPath(repository) {
+    getBareRepoPath(repository, depth = 0) {
+        if (!Number.isSafeInteger(depth) || depth < 0) {
+            throw new Error('fetch_depth must be a non-negative integer');
+        }
         const repoName = path.isAbsolute(repository)
             ? `${(path.basename(repository).replace(/[^a-zA-Z0-9._-]/g, '-') || 'repo').slice(0, 72)}-${crypto
                 .createHash('sha256')
@@ -435882,15 +436093,15 @@ class WorktreeManager {
                 .digest('hex')
                 .slice(0, 16)}`
             : repository.replace(/\//g, '-');
-        return path.join(this.getReposDir(), `${repoName}.git`);
+        return path.join(this.getReposDir(), depth ? `depth-${depth}` : '', `${repoName}.git`);
     }
     /**
      * Reject an explicit existing target unless its manager metadata proves
      * exact ownership. The caller's directory and bytes remain untouched on
      * every rejection path.
      */
-    assertExplicitWorktreeOwnership(metadata, worktreePath, worktreeId, repository, ref) {
-        const expectedBareRepoPath = path.resolve(this.getBareRepoPath(repository));
+    assertExplicitWorktreeOwnership(metadata, worktreePath, worktreeId, repository, ref, depth) {
+        const expectedBareRepoPath = path.resolve(this.getBareRepoPath(repository, depth));
         const expectedWorktreePath = path.resolve(worktreePath);
         if (!metadata) {
             throw new Error(`Refusing to use existing explicit working_directory without manager metadata: ${worktreePath}`);
@@ -436192,6 +436403,7 @@ class WorktreeManager {
         const result = await command_executor_1.commandExecutor.execute(command, {
             timeout: options.timeout || 30000,
             env: gitEnv,
+            killProcessGroup: true,
         });
         return {
             stdout: result.stdout,
@@ -476354,6 +476566,24 @@ const addressparser_1 = __importDefault(__nccwpck_require__(12585));
 const punycode_js_1 = __importDefault(__nccwpck_require__(78887));
 // An RFC 2047 encoded word
 const ENCODED_WORD = /[=]\?[^?]+\?[BbQq]\?[^?]*\?[=]/;
+// RFC 1035 2.3.4 allows 255 octets on the wire, which is 253 characters in text form
+const MAX_DOMAIN_LENGTH = 253;
+/**
+ * Converts the punycode labels of a domain name to Unicode. Anything too long to be a domain name
+ * is returned as is, the time the conversion takes grows with the square of the length.
+ */
+function domainToUnicode(domain) {
+    if (domain.length > MAX_DOMAIN_LENGTH) {
+        return domain;
+    }
+    try {
+        return punycode_js_1.default.toUnicode(domain);
+    }
+    catch {
+        // Not a valid punycode string; keep as is
+        return domain;
+    }
+}
 /**
  * Decodes the addresses addressparser produced, in place: encoded words in display names, an
  * internationalized (punycode) domain, and the members of a group.
@@ -476393,14 +476623,8 @@ function decodeAddresses(addresses, decoder = libmime_1.default, decodePunycode 
             }
         }
         if (decodePunycode && address.address && /@xn--/.test(address.address)) {
-            try {
-                address.address =
-                    address.address.slice(0, address.address.lastIndexOf('@') + 1) +
-                        punycode_js_1.default.toUnicode(address.address.slice(address.address.lastIndexOf('@') + 1));
-            }
-            catch {
-                // Not a valid punycode string; keep as is
-            }
+            let domainStart = address.address.lastIndexOf('@') + 1;
+            address.address = address.address.slice(0, domainStart) + domainToUnicode(address.address.slice(domainStart));
         }
         if (address.group) {
             decodeAddresses(address.group, decoder, decodePunycode);
