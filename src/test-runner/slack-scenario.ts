@@ -75,7 +75,9 @@ export async function runSlackScenario(cfg: VisorConfig, turns: Turn[]) {
             },
           };
         } else if (turn.click) {
-          const button = buttons(card).find((b: any) => b.text?.text === turn.click);
+          const button = buttons(card).find(
+            (b: any) => b.text?.text === turn.click || b.accessibility_label === turn.click
+          );
           if (!button) fail('Button not found: ' + turn.click);
           payload = {
             type: 'block_actions',
@@ -137,7 +139,9 @@ export async function runSlackScenario(cfg: VisorConfig, turns: Turn[]) {
           fail('Expected ' + key + ' ' + JSON.stringify(want) + ', got ' + JSON.stringify(got));
       };
       for (const label of e.buttons || [])
-        if (!buttons(card).some((b: any) => b.text?.text === label))
+        if (
+          !buttons(card).some((b: any) => b.text?.text === label || b.accessibility_label === label)
+        )
           fail('Missing button ' + label);
       exact('fields', e.fields, form?.blocks.map((b: any) => b.block_id) ?? []);
       for (const [op, want] of [
@@ -165,6 +169,6 @@ export async function runSlackScenario(cfg: VisorConfig, turns: Turn[]) {
 }
 function buttons(card: any) {
   return (card?.blocks || [])
-    .flatMap((b: any) => b.elements || [])
+    .flatMap((b: any) => (b.accessory ? [b.accessory] : b.elements || []))
     .filter((e: any) => e.type === 'button');
 }

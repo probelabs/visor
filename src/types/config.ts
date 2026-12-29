@@ -616,6 +616,8 @@ export interface InteractionQuestion {
 }
 
 export interface InteractionConfig {
+  /** Slack AI replies. Structured collection remains the default for existing checks. */
+  replies?: 'structured' | 'conversational';
   enabled: boolean;
   /** Read a named layout from the completed step output, e.g. output.view. */
   view_from?: string;

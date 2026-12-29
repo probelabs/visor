@@ -1,6 +1,6 @@
 # Ask for a decision in Slack
 
-Use an interaction when the next step depends on the person who started a request. The user can answer in the thread, click a choice, or edit a group of answers in a Slack form. Visor releases the running check while it waits. After confirmation it continues the same task.
+Use an interaction when the next step depends on the person who started a request. The user can answer in the thread, click a choice, or edit a group of answers in a Slack form. Visor releases the running check while it waits. It continues the same task when the user responds. If Slack already shows a progress message, Visor edits that message into the question card. The task ID stays in the footer.
 
 ## Let the assistant decide when to ask
 
@@ -37,6 +37,25 @@ The assistant can ask for input from any active skill. No extra model call is re
 ```
 
 Reply `A because existing teams rely on the defaults` or choose **Answer in form**. Review the values and click **Confirm answers** or send the exact confirmation text on the card. You can also choose **Stop**. Editing the answers makes old buttons and forms stale. A casual “yes” cannot submit the form.
+
+## Let a Slack conversation continue naturally
+
+Set `interaction.replies` to `conversational` on the assistant or an AI check. For example, add this to your existing assistant check.
+
+```yaml
+interaction:
+  enabled: true
+  replies: conversational
+  instructions: |
+    Lead with one recommendation. Put background in evidence.
+    Ask only when the answer changes the draft.
+```
+
+The requester can say “Start with project owners. Why include existing projects?” Visor resumes the same AI step with the reply in `replyText`, any selections under `answers`, the questions and the saved findings. The assistant can revise its draft, answer the question or ask for a missing decision. There is no extra parsing call. The exact word `stop` still cancels.
+
+A button fills a choice. When all fields have values the last choice continues immediately. If only optional fields remain, use **Send answers** to skip them. Submitting a complete modal also continues immediately. **Show details** expands long notes in place. Each choice has its own row or list item.
+
+If any field is a confirmation, the entire card keeps structured review and shows the full draft. Use a separate authorized action and verify its conditions before making external changes. Fixed `human-input` checks and existing installations with no `replies` setting retain structured behavior. The conversational shortcut is specific to Slack.
 
 ## Always ask at a specific step
 
@@ -88,7 +107,7 @@ interaction:
 
 ## Make a decision easier to answer
 
-Use a short label and a stable ID for each field. People can answer in the thread, choose a button or open a prefilled form. Long choices appear in full above lettered buttons. Type `why?` to expand the evidence. Use one line per field to answer out of order, for example `scope: B` and `reason: Different teams have different budgets`. A custom option uses `scope: Other: only new projects`. A multiple choice answer uses comma-separated labels. A confirmation requires an explicit selection or a named field such as `approve: No`. A final review is always required.
+Use a short label and a stable ID for each field. People can answer in the thread, choose a button or open a prefilled form. Long choices appear in full above lettered buttons. Type `why?` to expand the evidence. Use one line per field to answer out of order, for example `scope: B` and `reason: Different teams have different budgets`. A custom option uses `scope: Other: only new projects`. A multiple choice answer uses comma-separated labels. A confirmation requires an explicit selection or a named field such as `approve: No`. Structured mode always requires final review.
 
 ```yaml
 checks:

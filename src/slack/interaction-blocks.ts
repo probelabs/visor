@@ -2,7 +2,7 @@ import type { Pending } from '../interactions/store';
 import { choices, missing, setAnswer } from '../interactions/questions';
 
 const plain = (text: string) => ({ type: 'plain_text', text, emoji: false });
-const section = (text: string) => ({ type: 'section', text: plain(text) });
+const section = (text: string) => ({ type: 'section', text: plain(text), expand: true });
 // Keep previews inert. Plain text avoids rendering mention or link markup.
 export function readable(value: string) {
   return value
@@ -33,7 +33,16 @@ function sections(value: string) {
   return result;
 }
 export const confirmText = (p: Pending) => 'confirm ' + p.id.slice(0, 8) + '-' + p.rev;
+export const taskFooter = (p: Pending) => ({
+  type: 'context',
+  elements: [plain('task_id: ' + p.taskId)],
+});
+
 export function card(p: Pending) {
+  return renderCard(p, false);
+}
+
+function renderCard(p: Pending, compact: boolean): { blocks: unknown[]; text: string } {
   const d = p.decision;
   const action = (id: string, label: string, primary = false) => ({
     type: 'button',
@@ -44,12 +53,25 @@ export function card(p: Pending) {
   const blocks: unknown[] = [
     { type: 'header', text: plain(readable(d.form.title) || d.form.title) },
   ];
-  const summary = readable(p.context || '');
+  const notes = readable(p.context || '');
+  const approval = d.form.questions.some(q => q.type === 'confirmation');
+  const fold = !approval && notes.length > 440;
+  const lead = notes.match(/^[\s\S]{1,400}?(?:[.!?](?=\s)|\n)/)?.[0]?.trim();
+  const summary = fold && !d.detail ? lead || 'Open details for the full background.' : notes;
   blocks.push(...sections(summary));
   const buttons = [];
+  if (fold) {
+    blocks.push({
+      type: 'actions',
+      elements: [action('details', d.detail ? 'Hide details' : 'Show details')],
+    });
+  }
+  if (d.detail && d.form.evidence?.trim())
+    blocks.push(section(readable(d.form.evidence) || d.form.evidence));
   const remaining = missing(d);
   const visible = d.walk && remaining.length && !d.review ? [remaining[0]] : d.form.questions;
   for (const q of visible) {
+    if (!compact && visible.length > 1 && q !== visible[0]) blocks.push({ type: 'divider' });
     const opts = choices(q);
     const selected = d.answers[q.id];
     const prompt =
@@ -66,47 +88,67 @@ export function card(p: Pending) {
         elements: [action('suggest:' + q.id, 'Use suggested answer')],
       });
     }
-    if (opts.length && !selected && !d.review && q.type !== 'multiple_choice' && opts.length <= 4) {
-      // Slack shortens even valid 64-character button labels on desktop.
-      const letters = opts.map((_, i) => String.fromCharCode(65 + i));
-      const full = opts.map((label, i) =>
-        q.type === 'confirmation' ? label : letters[i] + '. ' + label
+    if (!opts.length || selected) continue;
+    const labels = opts.map((option, i) => String.fromCharCode(65 + i) + '. ' + option);
+    const pick = (i: number, text: string) => ({
+      ...action('pick:' + q.id + ':' + i, text),
+      accessibility_label: q.type === 'confirmation' ? opts[i] : labels[i],
+    });
+    const clickable = !d.review && q.type !== 'multiple_choice' && opts.length <= 4;
+    if (clickable && q.type === 'confirmation') {
+      blocks.push({ type: 'actions', elements: opts.map((v, i) => pick(i, v)) });
+    } else if (!compact && !d.review) {
+      // Slack can collapse whitespace within plain_text. Each choice gets a real row.
+      labels.forEach((v, i) =>
+        blocks.push({
+          ...section(v),
+          ...(clickable ? { accessory: pick(i, String.fromCharCode(65 + i)) } : {}),
+        })
       );
-      const compact = full.some(v => v.length > 25);
-      if (compact) blocks.push(section(full.join('\n')));
+    } else {
+      // One native list for dense cards. No mrkdwn or user-controlled links.
       blocks.push({
-        type: 'actions',
-        elements: full.map((label, i) => ({
-          ...action('pick:' + q.id + ':' + i, compact ? letters[i] : label),
-          accessibility_label: label,
-        })),
+        type: 'rich_text',
+        elements: [
+          {
+            type: 'rich_text_list',
+            style: 'bullet',
+            elements: labels.map(text => ({
+              type: 'rich_text_section',
+              elements: [{ type: 'text', text }],
+            })),
+          },
+        ],
       });
-    } else if (opts.length && !selected) {
-      blocks.push(section(opts.map((v, i) => String.fromCharCode(65 + i) + '. ' + v).join('\n')));
+      if (clickable)
+        blocks.push({
+          type: 'actions',
+          elements: opts.map((_, i) => pick(i, String.fromCharCode(65 + i))),
+        });
     }
   }
   if (!remaining.length)
     buttons.push(
       action(
-        d.review ? 'continue' : 'review',
-        d.review ? 'Confirm answers' : 'Review answers',
+        d.review || d.conversational ? 'continue' : 'review',
+        d.conversational ? 'Send answers' : d.review ? 'Confirm answers' : 'Review answers',
         true
       )
     );
   buttons.push(action('form', d.review ? 'Edit answers' : 'Answer in form'));
   if (d.form.questions.length > 1 && remaining.length)
     buttons.push(action('walk', d.walk ? 'Show all' : 'Walk me through it'));
-  if (d.form.evidence?.trim())
-    buttons.push(action('details', d.detail ? 'Hide evidence' : 'Evidence'));
+  if (!fold && d.form.evidence?.trim())
+    buttons.push(action('details', d.detail ? 'Hide details' : 'Show details'));
   buttons.push(action('cancel', 'Stop'));
-  if (d.detail && d.form.evidence?.trim())
-    blocks.push(section(readable(d.form.evidence) || d.form.evidence));
   blocks.push({ type: 'actions', elements: buttons });
-  const progress = remaining.length
-    ? `${remaining.length} required · Reply in thread or open the form · Type stop to cancel`
-    : d.review
-      ? 'Check the answers, then confirm here or reply “' + confirmText(p) + '”.'
-      : 'Review answers before continuing.';
+  const progress = d.conversational
+    ? 'Reply in your own words, choose an option or use the form.'
+    : remaining.length
+      ? `${remaining.length} required · Reply in thread or open the form · Type stop to cancel`
+      : d.review
+        ? 'Check the answers, then confirm here or reply “' + confirmText(p) + '”.'
+        : 'Review answers before continuing.';
   blocks.push({
     type: 'context',
     elements: [
@@ -118,6 +160,7 @@ export function card(p: Pending) {
       ),
     ],
   });
+  blocks.push(taskFooter(p));
   const text = [
     d.form.title,
     summary,
@@ -126,17 +169,19 @@ export function card(p: Pending) {
         q.id +
         ': ' +
         q.label +
-        ' ' +
+        '\n' +
         (d.answers[q.id] ||
           choices(q)
             .map((o, i) => String.fromCharCode(65 + i) + '. ' + o)
-            .join(' / '))
+            .join('\n'))
     ),
     ...(d.detail && d.form.evidence ? [d.form.evidence] : []),
     progress,
+    'task_id: ' + p.taskId,
   ]
     .join('\n')
     .replace(/[<>&]/g, ' ');
+  if (blocks.length > 50 && !compact) return renderCard(p, true);
   if (blocks.length > 50) throw Error('Interaction exceeds Slack capacity');
   // Omit long top-level text so Slack builds accessible text from the full blocks.
   return { blocks, text: text.length <= 3900 ? text : '' };
@@ -194,8 +239,8 @@ export function modal(p: Pending) {
     type: 'modal',
     callback_id: 'visor:questions',
     private_metadata: p.id + ':' + p.rev,
-    title: plain('Review answers'),
-    submit: plain('Review answers'),
+    title: plain(p.decision.conversational ? 'Your answers' : 'Review answers'),
+    submit: plain(p.decision.conversational ? 'Send answers' : 'Review answers'),
     close: plain('Cancel'),
     blocks,
   };
