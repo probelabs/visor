@@ -17,9 +17,10 @@ export interface ResumeData {
   route?: { intent: string; topic: string; skills: string[]; tags: string[] };
   taskId: string;
   openedAt?: number;
+  replyAfter?: number;
   automation?: { job: string; digest: string; triggeredAt?: number };
   teams?: import('../teams/adapter').TeamsMessageInfo;
-  prior?: { title: string; answers: Record<string, string> }[];
+  prior?: { title: string; replyText?: string; answers: Record<string, string> }[];
 }
 export interface Pending extends Owner, ResumeData {
   id: string;

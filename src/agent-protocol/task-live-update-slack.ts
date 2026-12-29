@@ -6,6 +6,14 @@ import type { TaskLiveUpdateSink } from './task-live-updates';
 export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
   readonly kind = 'slack';
   private messageTs?: string;
+  private handedOff = false;
+
+  /** Drain queued writes before the interaction card takes ownership of this message. */
+  async takeProgressMessage(): Promise<string | undefined> {
+    this.handedOff = true;
+    await this.publishQueue.catch(() => null);
+    return this.messageTs;
+  }
   /** Serialize all publish calls to prevent concurrent postMessage races */
   private publishQueue: Promise<{ ref?: Record<string, unknown> } | null> = Promise.resolve(null);
   /** Count consecutive chat.update failures for observability and final-message fallback decisions */
@@ -28,6 +36,7 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
   }
 
   async update(text: string): Promise<{ ref?: Record<string, unknown> } | null> {
+    if (this.handedOff) return null;
     return this.enqueue(text, 'progress');
   }
 

@@ -8,6 +8,9 @@ export interface QuestionSet {
 }
 export type Answers = Record<string, string>;
 export interface Decision {
+  /** Set by the Slack host from trusted configuration, never by the model. */
+  conversational?: boolean;
+  replyText?: string;
   form: QuestionSet;
   answers: Answers;
   walk: boolean;

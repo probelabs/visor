@@ -1210,6 +1210,10 @@ export class SlackSocketRunner implements Runner {
                 (slackTelemetryCfg &&
                   typeof slackTelemetryCfg === 'object' &&
                   slackTelemetryCfg.enabled === true);
+              const progress =
+                this.client && isFrontendLiveUpdatesEnabled(cfgForRun.task_live_updates, 'slack')
+                  ? new SlackTaskLiveUpdateSink(this.client, channelId, threadTs)
+                  : undefined;
               await trackExecution(
                 {
                   taskStore: this.taskStore,
@@ -1220,7 +1224,9 @@ export class SlackSocketRunner implements Runner {
                       interaction,
                       { team, channel: channelId, thread: threadTs, user: userId },
                       String(ev.text || ''),
-                      hash
+                      hash,
+                      undefined,
+                      await progress?.takeProgressMessage()
                     );
                     return true;
                   },
@@ -1237,11 +1243,7 @@ export class SlackSocketRunner implements Runner {
                   liveUpdates: {
                     config: (cfgForRun as any).task_live_updates,
                     includeTraceId,
-                    sink:
-                      this.client &&
-                      isFrontendLiveUpdatesEnabled((cfgForRun as any).task_live_updates, 'slack')
-                        ? new SlackTaskLiveUpdateSink(this.client, channelId, threadTs)
-                        : undefined,
+                    sink: progress,
                   },
                 },
                 interaction ? () => interaction.run(execFn) : execFn

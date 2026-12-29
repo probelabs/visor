@@ -1306,6 +1306,17 @@ export class ConfigManager {
     if (!checkConfig.type) {
       checkConfig.type = 'ai';
     }
+    if (
+      checkConfig.interaction?.replies === 'conversational' &&
+      checkConfig.type !== 'ai' &&
+      !(checkConfig.type === 'workflow' && checkConfig.workflow === 'assistant')
+    ) {
+      errors.push({
+        field: `checks.${checkName}.interaction.replies`,
+        message: 'Conversational replies require an AI check or the assistant workflow',
+        value: checkConfig.interaction.replies,
+      });
+    }
     // Backward-compat alias: accept 'logger' as 'log'
     if ((checkConfig as any).type === 'logger') {
       (checkConfig as any).type = 'log';
