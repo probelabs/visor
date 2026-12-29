@@ -430,6 +430,12 @@ steps:
     fetch_depth: 1    # Only fetch latest commit (much faster)
 ```
 
+For an exact 40-character commit SHA, `fetch_depth: 1` fetches that commit
+directly, even when the default branch has moved on. The remote must allow
+fetching the requested SHA. Visor keeps shallow caches separate by depth and
+retains that depth on later fetches. A missing commit fails the checkout
+unless the exact commit is already cached.
+
 **Why shallow clones?**
 - **Faster initial clone**: 5-10x faster for large repositories
 - **Less bandwidth**: Only downloads recent commit history

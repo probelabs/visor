@@ -4,6 +4,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { CommandExecutor, type CommandExecutionResult } from '../../src/utils/command-executor';
 
+// Exercise real Git/child processes, including their lifetime on timeout.
+jest.unmock('child_process');
+
 type ErrorHandler = {
   handleExecutionError(error: unknown, timeout: number): CommandExecutionResult;
 };
@@ -111,3 +114,26 @@ describe('CommandExecutor spawn-error normalization', () => {
     );
   });
 });
+
+(process.platform === 'win32' ? it.skip : it)(
+  'stops helpers that ignore TERM when a process group times out',
+  async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'visor-group-'));
+    try {
+      // Like git's transport helper, this runs under a second shell. If the
+      // timeout kills only the parent, the helper will write the marker.
+      await expect(
+        CommandExecutor.getInstance().execute(
+          `sh -c 'trap "" TERM; touch ready; sleep 2; touch leaked' & wait`,
+          { cwd, timeout: 500, killProcessGroup: true }
+        )
+      ).rejects.toThrow('Command timed out after 500ms');
+      expect(fs.existsSync(path.join(cwd, 'ready'))).toBe(true);
+      await new Promise(resolve => setTimeout(resolve, 1700));
+      expect(fs.existsSync(path.join(cwd, 'leaked'))).toBe(false);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+  6000
+);

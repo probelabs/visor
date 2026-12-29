@@ -83,7 +83,15 @@ describe('remote checkout provenance', () => {
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
 
+  // Allow local Git setup, checkout and archive. Keep unrelated processes stubbed.
+  const stub = jest.mocked(spawn).getMockImplementation()!;
   beforeAll(async () => {
+    const actual = jest.requireActual('node:child_process').spawn;
+    jest.mocked(spawn).mockImplementation((command, args, options) =>
+      command.startsWith('git ') || command === 'git'
+        ? actual(command, args, options)
+        : stub(command, args, options)
+    );
     git('init', '-q', '-b', 'main');
     for (const text of ['initial', 'committed']) {
       writeFileSync(join(cwd, 'hello'), text);
@@ -109,6 +117,7 @@ describe('remote checkout provenance', () => {
     if (tree) await worktreeManager.removeWorktree(tree.id);
     worktreeManager.configure(oldConfig);
     rmSync(cwd, { recursive: true, force: true });
+    jest.mocked(spawn).mockImplementation(stub);
   });
 
   it.each([false, true])(
@@ -127,16 +136,6 @@ describe('remote checkout provenance', () => {
         writeFileSync(join(info.path, 'hello'), 'local edit');
         writeFileSync(join(info.path, 'untracked'), 'local only');
       });
-      // Jest's suite-level process shim normally replaces spawn with a stub.
-      const stub = jest.mocked(spawn).getMockImplementation()!;
-      const actual = jest.requireActual('node:child_process').spawn;
-      jest
-        .mocked(spawn)
-        .mockImplementation((command, args, options) =>
-          command === 'git' && Array.isArray(args) && args.includes('archive')
-            ? actual(command, args, options)
-            : stub(command, args, options)
-        );
       const imported = jest
         .spyOn(SshSandbox.prototype, 'importArchive')
         .mockImplementation(async (stream, dir) => {
@@ -196,7 +195,6 @@ describe('remote checkout provenance', () => {
         });
       } finally {
         if (nested) registry.unregister(workflow);
-        jest.mocked(spawn).mockImplementation(stub);
       }
       expect(resolve.mock.calls[0]?.[0]).toBe(slug);
       expect(stop).toHaveBeenCalledTimes(1);
