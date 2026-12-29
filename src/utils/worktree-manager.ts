@@ -21,7 +21,21 @@ import type {
   GitCommandResult,
 } from '../types/git-checkout';
 
+interface WorktreeOptions {
+  token?: string;
+  workingDirectory?: string;
+  clean?: boolean;
+  workflowId?: string;
+  sessionId?: string;
+  fetchDepth?: number;
+  refreshInterval?: string;
+  cacheStrategy?: 'background' | 'fresh' | 'cache-only';
+  cloneTimeoutMs?: number;
+  persistWorktree?: boolean;
+}
+
 export class WorktreeManager {
+  private readonly shallowWrites = new Map<string, Promise<void>>();
   private static instance: WorktreeManager;
   private config: WorktreeCacheConfig;
   private activeWorktrees: Map<string, WorktreeMetadata>;
@@ -158,9 +172,10 @@ export class WorktreeManager {
     repoUrl: string,
     _token?: string,
     fetchDepth?: number,
-    cloneTimeoutMs?: number
+    cloneTimeoutMs?: number,
+    targetRef?: string
   ): Promise<string> {
-    const bareRepoPath = this.getBareRepoPath(repository);
+    const bareRepoPath = this.getBareRepoPath(repository, fetchDepth);
 
     // Check if bare repo exists
     if (fs.existsSync(bareRepoPath)) {
@@ -171,7 +186,7 @@ export class WorktreeManager {
       if (verifyResult === 'timeout') {
         // Timeout during verification — still try to update refs so we don't serve stale data
         logger.warn(`Bare repo verification timed out, attempting ref update: ${bareRepoPath}`);
-        await this.updateBareRepo(bareRepoPath);
+        if (!fetchDepth) await this.updateBareRepo(bareRepoPath);
         return bareRepoPath;
       } else if (verifyResult === false) {
         logger.warn(
@@ -189,8 +204,8 @@ export class WorktreeManager {
         // reset it to the plain URL so git uses GIT_CONFIG insteadOf rules
         // for auth (which always have the freshest token).
         await this.resetBareRepoRemoteUrl(bareRepoPath, repoUrl);
-        // Update remote refs
-        await this.updateBareRepo(bareRepoPath);
+        // Shallow worktrees refresh just the requested ref in fetchRef below.
+        if (!fetchDepth) await this.updateBareRepo(bareRepoPath);
         return bareRepoPath;
       }
     }
@@ -206,16 +221,15 @@ export class WorktreeManager {
       `Cloning bare repository: ${redactedUrl}${fetchDepth ? ` (depth: ${fetchDepth})` : ''}`
     );
 
-    // Build clone command with optional depth
-    let cloneCmd = `git clone --bare`;
-    if (fetchDepth && fetchDepth > 0) {
-      const depth = parseInt(String(fetchDepth), 10);
-      if (isNaN(depth) || depth < 1) {
-        throw new Error('fetch_depth must be a positive integer');
-      }
-      cloneCmd += ` --depth ${depth}`;
-    }
-    cloneCmd += ` ${this.escapeShellArg(cloneUrl)} ${this.escapeShellArg(bareRepoPath)}`;
+    const dest = this.escapeShellArg(bareRepoPath);
+    const url = this.escapeShellArg(cloneUrl);
+    // A pinned checkout only needs the requested object. Cloning first would
+    // also transfer the default branch, even when the two trees are unrelated.
+    const pinned = fetchDepth && targetRef && /^[a-f0-9]{40}$/i.test(targetRef);
+    const depth = fetchDepth ? ` --no-local --depth ${fetchDepth}` : '';
+    const cloneCmd = pinned
+      ? `git init --bare ${dest} && git -C ${dest} remote add origin ${url}`
+      : `git clone --bare${depth} ${url} ${dest}`;
 
     const result = await this.executeGitCommand(cloneCmd, {
       timeout: cloneTimeoutMs || 300000, // default 5 minutes
@@ -428,18 +442,7 @@ export class WorktreeManager {
     repository: string,
     repoUrl: string,
     ref: string,
-    options: {
-      token?: string;
-      workingDirectory?: string;
-      clean?: boolean;
-      workflowId?: string;
-      sessionId?: string;
-      fetchDepth?: number;
-      refreshInterval?: string;
-      cacheStrategy?: 'background' | 'fresh' | 'cache-only';
-      cloneTimeoutMs?: number;
-      persistWorktree?: boolean;
-    } = {}
+    options: WorktreeOptions = {}
   ): Promise<WorktreeInfo> {
     // Local repositories are valid sources for native Proof baselines.  Use
     // their canonical Git root as both the cache identity and clone source;
@@ -455,6 +458,13 @@ export class WorktreeManager {
 
     // Validate ref to prevent command injection
     this.validateRef(ref);
+
+    // Git's shallow boundaries are shared by every worktree of a bare repo.
+    // A short fetch must never truncate a full-history checkout in another run.
+    const depth = options.fetchDepth ?? 0;
+    if (!Number.isSafeInteger(depth) || depth < 0) {
+      throw new Error('fetch_depth must be a non-negative integer');
+    }
 
     // Version the managed path too. Publishing a new commit must never reset
     // the files of a run that is still reading the previous snapshot.
@@ -483,6 +493,34 @@ export class WorktreeManager {
       });
     }
 
+    const create = () => this.materializeWorktree(repository, repoUrl, ref, options, snapshot);
+    if (!depth || snapshot) return create();
+
+    // Git uses a single shallow.lock per bare repository, even for unrelated
+    // commits. Only queue checkout preparation, never the jobs using the trees.
+    const key = this.getBareRepoPath(repository, depth);
+    const previous = this.shallowWrites.get(key) ?? Promise.resolve();
+    const pending = previous.then(create);
+    const tail = pending.then(
+      () => undefined,
+      () => undefined
+    );
+    this.shallowWrites.set(key, tail);
+    try {
+      return await pending;
+    } finally {
+      if (this.shallowWrites.get(key) === tail) this.shallowWrites.delete(key);
+    }
+  }
+
+  private async materializeWorktree(
+    repository: string,
+    repoUrl: string,
+    ref: string,
+    options: WorktreeOptions,
+    snapshot?: { dir: string; commit: string }
+  ): Promise<WorktreeInfo> {
+    const depth = options.fetchDepth ?? 0;
     let worktreePath = options.workingDirectory || '';
 
     // Validate path if user-provided
@@ -495,7 +533,11 @@ export class WorktreeManager {
     const worktreeId = this.generateWorktreeIdForDirectory(
       repository,
       ref,
-      snapshot ? JSON.stringify([options.sessionId, snapshot.commit]) : options.sessionId,
+      snapshot
+        ? JSON.stringify([options.sessionId, snapshot.commit])
+        : depth
+          ? JSON.stringify([options.sessionId, depth])
+          : options.sessionId,
       options.workingDirectory ? worktreePath : undefined
     );
     if (!options.workingDirectory) {
@@ -513,7 +555,8 @@ export class WorktreeManager {
         worktreePath,
         worktreeId,
         repository,
-        ref
+        ref,
+        depth
       );
     }
 
@@ -524,8 +567,9 @@ export class WorktreeManager {
         repository,
         repoUrl,
         options.token,
-        options.fetchDepth,
-        options.cloneTimeoutMs
+        depth,
+        options.cloneTimeoutMs,
+        ref
       ));
 
     if (explicitMetadata) {
@@ -549,17 +593,8 @@ export class WorktreeManager {
         if (metadata.ref === ref) {
           // Same ref - refresh commit in case the branch moved
           try {
-            const bareRepoPath =
-              metadata.bare_repo_path ||
-              (await this.getOrCreateBareRepo(
-                repository,
-                repoUrl,
-                options.token,
-                options.fetchDepth,
-                options.cloneTimeoutMs
-              ));
-            if (!snapshot && (await this.fetchRef(bareRepoPath, ref))) {
-              const latestCommit = await this.getCommitShaForRef(bareRepoPath, ref);
+            if (!snapshot && (await this.fetchRef(bareRepoPath, ref, depth))) {
+              const latestCommit = await this.getCommitShaForRef(bareRepoPath, ref, depth);
               if (latestCommit && latestCommit !== metadata.commit) {
                 logger.info(
                   `Worktree ref ${ref} advanced (${metadata.commit} -> ${latestCommit}), updating...`
@@ -647,20 +682,9 @@ export class WorktreeManager {
           );
 
           try {
-            // Get or ensure bare repo exists
-            const bareRepoPath =
-              metadata.bare_repo_path ||
-              (await this.getOrCreateBareRepo(
-                repository,
-                repoUrl,
-                options.token,
-                options.fetchDepth,
-                options.cloneTimeoutMs
-              ));
-
             // Fetch the new ref and get its commit SHA
-            const fetched = await this.fetchRef(bareRepoPath, ref);
-            const newCommit = await this.getCommitShaForRef(bareRepoPath, ref);
+            const fetched = await this.fetchRef(bareRepoPath, ref, depth);
+            const newCommit = await this.getCommitShaForRef(bareRepoPath, ref, depth);
             if (!fetched) {
               logger.warn(`Using cached ref ${ref} for update; fetch failed`);
             }
@@ -720,7 +744,7 @@ export class WorktreeManager {
     // We use the commit (detached HEAD) instead of the branch name so we
     // can have multiple worktrees for the same branch without git refusing
     // with "branch X is already checked out".
-    if (!snapshot && !(await this.fetchRef(bareRepoPath, ref))) {
+    if (!snapshot && !(await this.fetchRef(bareRepoPath, ref, depth))) {
       const commonBranches = ['main', 'master', 'develop', 'dev'];
       if (commonBranches.includes(ref)) {
         logger.warn(
@@ -731,7 +755,7 @@ export class WorktreeManager {
         logger.warn(`Using cached ref ${ref}; fetch failed (non-default branch, proceeding)`);
       }
     }
-    const commit = snapshot?.commit ?? (await this.getCommitShaForRef(bareRepoPath, ref));
+    const commit = snapshot?.commit ?? (await this.getCommitShaForRef(bareRepoPath, ref, depth));
 
     // Prune stale worktree entries before creating a new one.
     // This handles the case where a worktree directory was manually deleted
@@ -804,7 +828,7 @@ export class WorktreeManager {
    * Uses --force to overwrite local refs that may have diverged (e.g. after
    * a force-push on main). Retries once on failure.
    */
-  private async fetchRef(bareRepoPath: string, ref: string): Promise<boolean> {
+  private async fetchRef(bareRepoPath: string, ref: string, depth = 0): Promise<boolean> {
     // Validate ref (already validated in createWorktree, but double-check for safety)
     this.validateRef(ref);
 
@@ -815,7 +839,8 @@ export class WorktreeManager {
       // Using refs/heads/<ref> conflicts with worktrees: git refuses to update
       // a local branch that exists in any worktree's branch namespace, even when
       // the worktree is in detached HEAD mode.
-      const fetchCmd = `git -C ${this.escapeShellArg(bareRepoPath)} fetch --force origin ${this.escapeShellArg(ref + ':refs/remotes/origin/' + ref)}`;
+      const shallow = depth ? ` --depth=${depth} --no-tags --no-prune` : '';
+      const fetchCmd = `git -C ${this.escapeShellArg(bareRepoPath)} fetch --force${shallow} origin ${this.escapeShellArg(ref + ':refs/remotes/origin/' + ref)}`;
       const result = await this.executeGitCommand(fetchCmd, { timeout: 60000 });
       if (result.exitCode === 0) {
         return true;
@@ -932,7 +957,18 @@ export class WorktreeManager {
    * If the ref is "main" or "master" and doesn't exist, automatically
    * falls back to the other common default branch name.
    */
-  private async getCommitShaForRef(bareRepoPath: string, ref: string): Promise<string> {
+  private async getCommitShaForRef(bareRepoPath: string, ref: string, depth = 0): Promise<string> {
+    if (/^[a-f0-9]{40}$/i.test(ref)) {
+      // Plain rev-parse echoes even a missing full SHA. Require a local commit.
+      const verified = await this.executeGitCommand(
+        `git -C ${this.escapeShellArg(bareRepoPath)} rev-parse --verify ${this.escapeShellArg(ref + '^{commit}')}`
+      );
+      if (verified.exitCode !== 0 || verified.stdout.trim() !== ref.toLowerCase()) {
+        throw new Error(`Requested commit ${ref} is unavailable`);
+      }
+      return verified.stdout.trim();
+    }
+
     // Prefer refs/remotes/origin/<ref> — that's where fetchRef writes.
     // Fall back to the bare ref name for tags, SHAs, and legacy local branches.
     const candidates = [`refs/remotes/origin/${ref}`, ref];
@@ -956,7 +992,7 @@ export class WorktreeManager {
       logger.debug(`Ref '${ref}' not found, trying fallback '${fallbackRef}'`);
 
       // Fetch the fallback ref
-      await this.fetchRef(bareRepoPath, fallbackRef);
+      await this.fetchRef(bareRepoPath, fallbackRef, depth);
 
       for (const candidate of [`refs/remotes/origin/${fallbackRef}`, fallbackRef]) {
         const cmd = `git -C ${this.escapeShellArg(bareRepoPath)} rev-parse ${this.escapeShellArg(candidate)}`;
@@ -1035,7 +1071,10 @@ export class WorktreeManager {
    * use a bounded basename plus a hash of the canonical path so long paths
    * and same-basename repositories cannot collide or exceed NAME_MAX.
    */
-  private getBareRepoPath(repository: string): string {
+  private getBareRepoPath(repository: string, depth = 0): string {
+    if (!Number.isSafeInteger(depth) || depth < 0) {
+      throw new Error('fetch_depth must be a non-negative integer');
+    }
     const repoName = path.isAbsolute(repository)
       ? `${(path.basename(repository).replace(/[^a-zA-Z0-9._-]/g, '-') || 'repo').slice(0, 72)}-${crypto
           .createHash('sha256')
@@ -1043,7 +1082,7 @@ export class WorktreeManager {
           .digest('hex')
           .slice(0, 16)}`
       : repository.replace(/\//g, '-');
-    return path.join(this.getReposDir(), `${repoName}.git`);
+    return path.join(this.getReposDir(), depth ? `depth-${depth}` : '', `${repoName}.git`);
   }
 
   /**
@@ -1056,9 +1095,10 @@ export class WorktreeManager {
     worktreePath: string,
     worktreeId: string,
     repository: string,
-    ref: string
+    ref: string,
+    depth: number
   ): void {
-    const expectedBareRepoPath = path.resolve(this.getBareRepoPath(repository));
+    const expectedBareRepoPath = path.resolve(this.getBareRepoPath(repository, depth));
     const expectedWorktreePath = path.resolve(worktreePath);
     if (!metadata) {
       throw new Error(
@@ -1426,7 +1466,8 @@ export class WorktreeManager {
     const result = await commandExecutor.execute(command, {
       timeout: options.timeout || 30000,
       env: gitEnv,
-    } as any);
+      killProcessGroup: true,
+    });
 
     return {
       stdout: result.stdout,

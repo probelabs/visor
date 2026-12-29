@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { chmod, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -7,6 +7,8 @@ import { logger } from '../logger';
 
 const E2BIG_FALLBACK_TEMP_PREFIX = 'visor-command-e2big-';
 const execAsync = promisify(exec);
+
+class CommandLimitError extends Error {}
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -17,6 +19,8 @@ export interface CommandExecutionOptions {
   cwd?: string;
   env?: Record<string, string>;
   timeout?: number;
+  /** Terminate the whole process group on POSIX for commands without stdin. */
+  killProcessGroup?: boolean;
 }
 
 export interface CommandExecutionResult {
@@ -80,6 +84,9 @@ export class CommandExecutor {
           );
         }
       }
+      if (options.killProcessGroup && process.platform !== 'win32') {
+        return await this.executeInGroup(command, options, timeout);
+      }
       const result = await execAsync(command, {
         cwd: options.cwd,
         env: options.env as NodeJS.ProcessEnv,
@@ -97,6 +104,71 @@ export class CommandExecutor {
       }
       return this.handleExecutionError(error, timeout);
     }
+  }
+
+  // exec() only signals its shell. A Git fetch can leave remote helpers and
+  // index-pack writing to the cache after the caller has already timed out.
+  private async executeInGroup(
+    command: string,
+    { cwd, env }: { cwd?: string; env?: NodeJS.ProcessEnv },
+    timeout: number
+  ): Promise<CommandExecutionResult> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(command, {
+        cwd,
+        env,
+        shell: true,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let failure: Error | undefined;
+      let escalation: NodeJS.Timeout | undefined;
+      const signalGroup = (signal: NodeJS.Signals) => {
+        if (!child.pid) return;
+        try {
+          process.kill(-child.pid, signal);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') child.kill(signal);
+        }
+      };
+      const stop = (reason: Error) => {
+        if (failure) return;
+        failure = reason;
+        signalGroup('SIGTERM');
+        escalation = setTimeout(() => signalGroup('SIGKILL'), 1000);
+      };
+      const timer = setTimeout(
+        () => stop(new CommandLimitError(`Command timed out after ${timeout}ms`)),
+        timeout
+      );
+      const collect = (text: string, chunk: string) => {
+        if (failure) return text;
+        if (text.length + chunk.length > 1024 * 1024) {
+          stop(new CommandLimitError('Command exceeded the output limit'));
+          return text;
+        }
+        return text + chunk;
+      };
+      child.stdout.setEncoding('utf8').on('data', chunk => {
+        stdout = collect(stdout, chunk);
+      });
+      child.stderr.setEncoding('utf8').on('data', chunk => {
+        stderr = collect(stderr, chunk);
+      });
+      child.once('error', reject);
+      child.once('close', code => {
+        clearTimeout(timer);
+        clearTimeout(escalation);
+        if (failure) {
+          signalGroup('SIGKILL');
+          reject(failure);
+        } else {
+          resolve({ stdout, stderr, exitCode: code ?? 1 });
+        }
+      });
+    });
   }
 
   /**
@@ -136,6 +208,13 @@ export class CommandExecutor {
       }
 
       try {
+        if (options.killProcessGroup && process.platform !== 'win32') {
+          return await this.executeInGroup(
+            `/bin/sh ${shellQuote(scriptPath)}`,
+            { cwd: options.cwd, env: fallbackEnv },
+            timeout
+          );
+        }
         const result = await execAsync(`/bin/sh ${shellQuote(scriptPath)}`, {
           cwd: options.cwd,
           env: fallbackEnv,
@@ -257,6 +336,7 @@ export class CommandExecutor {
     timeout: number,
     capturedOutput?: { stdout?: string; stderr?: string }
   ): CommandExecutionResult {
+    if (error instanceof CommandLimitError) throw error;
     const execError = error as NodeJS.ErrnoException & {
       stdout?: string;
       stderr?: string;
