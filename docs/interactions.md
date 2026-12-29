@@ -198,3 +198,7 @@ The Teams webhook runner uses the same decision schema and task store. The Bot F
 `visor.interaction` spans expose a bounded outcome and surface. Group by `interaction.outcome` to compare delivery failures, cancellations, expirations and successful continuations. For accepted decisions, `interaction.wait_ms` measures elapsed time from question creation. On updated and resumed events, `interaction.duration_ms` measures the first card update and total continuation time respectively. A resume can end in another question. Count final tasks separately. The equivalent instruments are `visor.interaction.total`, `visor.interaction.wait_ms` and `visor.interaction.duration_ms`. No answer values or user IDs are metric labels.
 
 Pending cards survive restart. Submitted work is claimed once. A lost delivery with no message ID or an interrupted claim before dispatch is marked failed after a two-minute grace period on a maintenance sweep. Check any prior effects manually before retrying. Do not automatically repeat a write whose outcome is unknown.
+
+## Test a question without a Slack account
+
+Run `visor test --config examples/interactions/rollout.tests.yaml`. The [example](../examples/interactions/rollout.tests.yaml) exercises a button, a restart, a thread reply, a modal, confirmation, cancellation and two different outcome reactions. The [scenario reference](testing/dsl-reference.md#slack-interaction-scenarios) lists each supported assertion.

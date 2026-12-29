@@ -466,3 +466,27 @@ run_js: |
 ```
 
 This evaluates the last `extract-facts` wave, finds the corresponding `validate-fact` results, and schedules a single correction pass when any item is invalid or low-confidence.
+
+## Slack interaction scenarios
+
+Use `slack_scenario` instead of `flow` to exercise an entire Slack conversation. Run [the complete example](../../examples/interactions/rollout.tests.yaml) with `visor test --config examples/interactions/rollout.tests.yaml`. Each case starts a new temporary SQLite task store. The Slack transport is a recorder. No Slack app or token is needed. The workflow checks actually run, so use deterministic fixtures and avoid checks that write to external systems.
+
+```yaml
+- name: cancel
+  slack_scenario:
+    - mention: Plan the rollout
+      expect: {state: input_required, buttons: [Stop], added: [eyes], removed: [eyes]}
+    - click: Stop
+      expect: {state: canceled, added: []}
+```
+
+Each turn has one action and a nonempty `expect` block. Use one initial `mention`. Then choose any of the following actions.
+
+| Action | What it exercises |
+| --- | --- |
+| `reply` | Send plain text in the same thread without a new mention. |
+| `click` | Match a visible button by its exact label and deliver that button's action. |
+| `submit` | Fill an open modal by field ID, using visible labels for choices and a list for checkboxes. |
+| `restart: true` | Close the database, reopen it and create a fresh receiver before continuing. |
+
+Use `state` for the task state and `result` for a substring of the final task message. `text` checks the Slack fallback text. `buttons` lists required visible labels and `fields` checks the exact ordered modal field IDs. `added` and `removed` check exact ordered lists of emoji names on the original request during this turn. Use `[]` for none. Temporary reactions on a separate question card are independent. Every turn must still belong to the same single task. A scenario cannot also define a normal case event, mocks or top-level expectations.
