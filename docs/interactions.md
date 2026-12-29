@@ -204,7 +204,19 @@ checks:
 
 Replace the ID with a member of the connected workspace. To make the question conditional, use an interactive AI check instead of `human-input`. With an answer, the same task continues. Until then later ticks for that job skip execution. An expired or stopped question cancels that run. A future tick can start a new run. Use the configured output destination for the final result. Keep private decision data out of public outputs.
 
-Use the Slack runner with SQLite tracking and permission to open a DM and read the recipient's profile. Bot accounts, deleted accounts, wrong workspaces and disallowed destinations fail closed. Changes to the scheduled job invalidate old submissions. Restart after changing scheduled job configuration. A user-created reminder cannot set this route. Model output cannot select a new recipient.
+Use the Slack runner with SQLite tracking and permission to open a DM and read the recipient's profile. Bot accounts, deleted accounts, wrong workspaces and disallowed destinations fail closed. Changes to the scheduled job invalidate old submissions. Restart after changing scheduled job configuration. A user-created reminder cannot pick an arbitrary recipient. Model output cannot select a new recipient.
+
+## Ask me when a personal schedule runs
+
+In a private Slack DM with the assistant, try “Every Monday at 9am ask me which team the draft is for, wait for my reply, then draft the update here.” The schedule tool uses the following arguments.
+
+```json
+{"action":"create","cron":"0 9 * * 1","reminder_text":"Ask me which team the draft is for. Wait for my reply, then draft the update here.","ask_me":true}
+```
+
+The host needs a Slack task store and an interaction-enabled AI check or assistant as above. Use `run_at` for a one-time question. Ordinary reminders are unchanged. The model decides whether to ask. For a mandatory decision, use a configured `human-input` check.
+
+Questions and answers stay in the creator's DM. The bot verifies the account and destination again before continuing the same task. An unanswered question skips later ticks for that job. Stop cancels the current run. A recurring schedule keeps its next occurrence. Use `get` to check `ask_me`. To change the setting on a DM reminder, use `update` with the complete reminder text and `ask_me`. Edits invalidate outstanding answers. A deliberate test fire can also ask a question without consuming the schedule.
 
 ## Hosting and delivery
 

@@ -200,3 +200,34 @@ test('fixed human input rejects conversational mode', () => {
     })
   ).toThrow(/Conversational replies/);
 });
+
+test('expanded notes preserve lists, paragraphs and emphasis with no executable Slack markup', async () => {
+  const f = await fixture([option('scope', ['Confirm', 'Correct or add', 'Stop'])]);
+  const p = f.current();
+  p.context = [
+    '## Summary',
+    'Some **bold** and `code`.',
+    '',
+    ...Array.from({ length: 8 }, (_, n) => '- Item ' + n + ' ' + 'word '.repeat(90)),
+    '',
+    'To confirm:',
+    'Scope: team',
+    'Branch: test',
+    '',
+    '1. First',
+    '2. Next',
+    '<!channel> <@U12345> [external](https://example.invalid)',
+  ].join('\n');
+  p.decision.detail = true;
+  p.decision.form.evidence = '- **Proof**\n- Second';
+  const blocks = card(p).blocks as any[];
+  const elements = blocks.filter(b => b.type === 'rich_text').flatMap(b => b.elements);
+  const lists = elements.filter(e => e.type === 'rich_text_list');
+  expect(lists.filter(e => e.style === 'bullet').flatMap(e => e.elements)).toHaveLength(10);
+  expect(lists.find(e => e.style === 'ordered').elements).toHaveLength(2);
+  const json = JSON.stringify(elements);
+  expect(json).toContain('"bold":true');
+  expect(json).toContain('"code":true');
+  expect(json).not.toMatch(/"type":"(link|user|broadcast|channel|usergroup)"/);
+  expect(JSON.stringify(blocks)).toContain('Cancel task');
+});

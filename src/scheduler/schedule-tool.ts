@@ -184,6 +184,8 @@ export interface ScheduleToolArgs {
   workflow_inputs?: Record<string, unknown>;
   /** When true, always post output even if there's nothing to report (disables [SILENT] suppression) */
   require_output?: boolean;
+  /** Opt into private questions for the authenticated Slack creator. */
+  ask_me?: boolean;
 
   // For get/update/cancel/pause/resume/test actions:
   schedule_id?: string;
@@ -445,6 +447,20 @@ async function handleCreate(
       'Use reminder_text (or workflow), cron (or run_at), target_type and target_id. Example: {"action":"create","reminder_text":"Summarize the week","cron":"15 10 * * 2","target_type":"channel","target_id":"<channel ID>"}'
     );
   }
+  if (args.ask_me !== undefined && typeof args.ask_me !== 'boolean')
+    return failure('ask_me must be a boolean');
+  if (args.ask_me) {
+    if (
+      !isCreatorDM(context) ||
+      (args.target_id && args.target_id !== context.channelId) ||
+      (args.target_type && args.target_type !== 'dm') ||
+      args.thread_ts
+    )
+      return failure(
+        'Create an interactive task in your own Slack DM with the bot. Use target_type dm and the current DM ID.'
+      );
+    args = { ...args, target_type: 'dm', target_id: context.channelId };
+  }
   // Validate: need either reminder_text or workflow
   if (!args.reminder_text && !args.workflow) {
     return {
@@ -557,6 +573,7 @@ async function handleCreate(
         threadId: args.thread_ts, // Thread timestamp for replies
         metadata: {
           targetType: args.target_type,
+          ...(args.ask_me ? { askCreator: true } : {}),
           reminderText: args.reminder_text,
         },
       };
@@ -597,7 +614,9 @@ async function handleCreate(
 
     return {
       success: true,
-      message: formatCreateConfirmation(schedule),
+      message:
+        formatCreateConfirmation(schedule) +
+        (args.ask_me ? '\nQuestions will come to you in this DM.' : ''),
       schedule,
     };
   } catch (error) {
@@ -690,6 +709,15 @@ function inCurrentDestination(schedule: Schedule, context: ScheduleToolContext):
   );
 }
 
+function isCreatorDM(context: ScheduleToolContext) {
+  return (
+    /^U[A-Z0-9]{5,}$/.test(context.userId) &&
+    context.contextType === 'slack:' + context.userId &&
+    !!context.channelId?.startsWith('D') &&
+    context.allowedScheduleType === 'personal'
+  );
+}
+
 function failure(error: string): ScheduleToolResult {
   return { success: false, message: error, error };
 }
@@ -730,6 +758,7 @@ async function handleOwnedSchedule(
         run_at: schedule.runAt ? new Date(schedule.runAt).toISOString() : undefined,
         next_run_at: schedule.nextRunAt ? new Date(schedule.nextRunAt).toISOString() : undefined,
         require_output: !!schedule.requireOutput,
+        ask_me: schedule.outputContext?.metadata?.askCreator === true,
         workflow: schedule.workflow,
         reminder_text: schedule.workflow ? undefined : schedule.workflowInputs?.text,
       };
@@ -747,11 +776,12 @@ async function handleOwnedSchedule(
       }
       if (
         Object.entries(args).some(
-          ([k, v]) => v !== undefined && !['action', 'schedule_id', 'reminder_text'].includes(k)
+          ([k, v]) =>
+            v !== undefined && !['action', 'schedule_id', 'reminder_text', 'ask_me'].includes(k)
         )
       ) {
         return failure(
-          'Update only accepts schedule_id and reminder_text. Timing, destination and other settings cannot be changed.'
+          'Update only accepts schedule_id, reminder_text and optional ask_me. Timing, destination and other settings cannot be changed.'
         );
       }
       if (typeof args.reminder_text !== 'string' || !args.reminder_text.trim()) {
@@ -759,6 +789,15 @@ async function handleOwnedSchedule(
           'Update requires a non-empty reminder_text. Supply the complete replacement text.'
         );
       }
+      if (
+        args.ask_me !== undefined &&
+        (typeof args.ask_me !== 'boolean' ||
+          !isCreatorDM(context) ||
+          !schedule.outputContext ||
+          schedule.outputContext.threadId ||
+          schedule.outputContext.metadata?.targetType !== 'dm')
+      )
+        return failure('Only personal Slack DM tasks support ask_me.');
       const type = determineScheduleType(
         context.contextType,
         schedule.outputContext?.type,
@@ -771,10 +810,17 @@ async function handleOwnedSchedule(
       const patch: Partial<Schedule> = {
         workflowInputs: { ...schedule.workflowInputs, text: args.reminder_text },
       };
-      if (schedule.outputContext?.metadata?.reminderText !== undefined) {
+      if (
+        schedule.outputContext &&
+        (args.ask_me !== undefined || schedule.outputContext.metadata?.reminderText !== undefined)
+      ) {
         patch.outputContext = {
           ...schedule.outputContext,
-          metadata: { ...schedule.outputContext.metadata, reminderText: args.reminder_text },
+          metadata: {
+            ...schedule.outputContext.metadata,
+            reminderText: args.reminder_text,
+            ...(args.ask_me !== undefined ? { askCreator: args.ask_me } : {}),
+          },
         };
       }
       const updated = await store.updateAsync(schedule.id, patch);
@@ -828,6 +874,12 @@ async function handleTest(
 
   logger.info(`[ScheduleTool] Test-firing schedule ${schedule.id} for user ${context.userId}`);
   const result = await scheduler.testSchedule(schedule.id);
+  if (result.success && (result.output as { waitingForInput?: boolean })?.waitingForInput)
+    return {
+      success: true,
+      message:
+        'Test started and is waiting for your answer in a private Slack question. The schedule is unchanged.',
+    };
 
   return {
     success: result.success,
@@ -1304,6 +1356,11 @@ User: "disable trigger abc123"
           type: 'string',
           description:
             'For create: the original natural language expression from user (for display only)',
+        },
+        ask_me: {
+          type: 'boolean',
+          description:
+            'For create/update in your own Slack DM only. Set true when the requester explicitly wants the scheduled run to pause and ask them questions. Include what to ask and how to continue in reminder_text. Use target_type dm and this DM ID on create. Omit for ordinary notifications.',
         },
         require_output: {
           type: 'boolean',
