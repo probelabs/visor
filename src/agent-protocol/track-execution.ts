@@ -380,6 +380,11 @@ export async function trackExecution<T>(
         await liveUpdateManager?.pause('Waiting for your response in this thread.');
         return { task, result };
       }
+      if ((result as any)?.needs_input?.form && summary) {
+        taskStore.updateTaskState(task.id, 'input_required');
+        await liveUpdateManager?.pause('Workflow paused for input.');
+        return { task, result };
+      }
       // Extract response text via multi-pass extraction.
       let responseText = 'Execution completed';
       try {

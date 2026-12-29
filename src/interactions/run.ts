@@ -21,9 +21,17 @@ export const interactionHash = (config: VisorConfig) =>
 
 export class InteractionRun {
   root?: EngineContext;
+  drafts?: {
+    store: import('./artifacts').DraftStore;
+    owner: import('./store').Owner;
+    config: string;
+  };
   route?: Pending['route'];
   waiting?: { step: string; decision: Decision; cfg: InteractionConfig; context?: string };
-  constructor(readonly previous?: Pending) {}
+  constructor(
+    readonly previous?: Pending,
+    readonly unattended = false
+  ) {}
   run<T>(fn: () => T) {
     return active.run(this, fn);
   }
@@ -99,9 +107,11 @@ export class InteractionRun {
       : ctx === this.root
         ? ctx.config.checks?.[id]?.interaction
         : undefined;
-    if (!cfg?.enabled) return execute(config);
+    if (!cfg?.enabled || (this.unattended && cfg.unattended !== 'return_needs_input'))
+      return execute(config);
     const resume = this.previous?.check === step ? this.previous : undefined;
-    if (cfg.reactions && !cfg.questions && !cfg.instructions) return execute(config);
+    if ((cfg.reactions || cfg.view_from) && !cfg.questions && !cfg.instructions)
+      return execute(config);
     if (config.type === 'workflow' && config.workflow === 'assistant') {
       return assistant.run({ step, cfg }, () => execute(config));
     }
@@ -126,9 +136,33 @@ export class InteractionRun {
         liquid.parseAndRender(value, { outputs: deps, inputs: config.workflowInputs || {} });
       const title = await render(config.prompt || 'Please provide input');
       const questions = cfg.questions
-        ? await Promise.all(cfg.questions.map(async q => ({ ...q, label: await render(q.label) })))
+        ? await Promise.all(
+            cfg.questions.map(async ({ suggestion, ...q }) => ({
+              ...q,
+              label: await render(q.label),
+            }))
+          )
         : [{ type: 'text', id: 'answer', label: title }];
-      this.pause(step, cfg, { title, questions });
+      let evidence: string | undefined;
+      if (cfg.details_from) {
+        const path = cfg.details_from.split('.');
+        let current: unknown = deps;
+        for (const part of path) {
+          if (!current || typeof current !== 'object' || !Object.hasOwn(current, part))
+            throw Error('Invalid interaction evidence reference');
+          current = (current as Record<string, unknown>)[part];
+        }
+        if (typeof current !== 'string') throw Error('Expected text evidence');
+        evidence = current;
+      }
+      const suggestions: Record<string, string> = {};
+      for (const q of cfg.questions || []) {
+        if (!cfg.allow_accept_suggestion || q.type !== 'text' || !q.suggestion) continue;
+        const value = (await render(q.suggestion)).trim();
+        if (value && value.length <= 1500) suggestions[q.id] = value;
+      }
+      this.pause(step, cfg, { title, questions, ...(evidence ? { evidence } : {}) });
+      if (Object.keys(suggestions).length) this.waiting!.decision.suggestions = suggestions;
       return { issues: [] };
     }
     if (config.type !== 'ai') return execute(config);
@@ -169,7 +203,7 @@ export class InteractionRun {
       : '';
     const prompt =
       String(config.prompt || config.focus || '') +
-      '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. Do not repeat the questions there. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
+      '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. Keep option labels under 22 characters where possible. Use plain text, paragraphs and bullets in Slack drafts. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. Do not repeat the questions there. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
       '\n' +
       (cfg.instructions || '') +
       (prior

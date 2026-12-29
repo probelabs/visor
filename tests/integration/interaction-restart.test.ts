@@ -91,3 +91,34 @@ test('resume on a new engine and database connection without re-running the look
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30000);
+test('unattended yields a structured decision and never executes dependent writes', async () => {
+  const result = await new StateMachineExecutionEngine().executeChecks({
+    checks: ['lookup', 'ask', 'finish'],
+    outputFormat: 'json',
+    showDetails: true,
+    config: {
+      version: '1.0',
+      workspace: { enabled: false },
+      checks: {
+        lookup: { type: 'script', content: 'return { fact: "observed" }' },
+        ask: {
+          type: 'human-input',
+          depends_on: ['lookup'],
+          prompt: 'Continue?',
+          interaction: {
+            enabled: true,
+            unattended: 'return_needs_input',
+            details_from: 'lookup.fact',
+            questions: [{ id: 'ok', label: 'Proceed?', type: 'confirmation' }],
+          },
+        },
+        finish: { type: 'script', depends_on: ['ask'], content: 'throw Error("should never run")' },
+      },
+    },
+  } as any);
+  expect(result.needs_input).toMatchObject({
+    step: 'ask',
+    form: { title: 'Continue?', evidence: 'observed' },
+  });
+  expect((result.reviewSummary as any).history.finish).toBeUndefined();
+}, 30000);

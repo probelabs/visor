@@ -192,3 +192,16 @@ describe('SlackTaskLiveUpdateSink', () => {
     expect(slack.chat.delete).not.toHaveBeenCalled();
   });
 });
+test('delivers a long final draft intact before removing its progress message', async () => {
+  const chat = {
+    postMessage: jest.fn().mockResolvedValue({ ok: true, ts: 'new' }),
+    update: jest.fn(),
+    delete: jest.fn().mockResolvedValue({ ok: true }),
+  };
+  const sink = new SlackTaskLiveUpdateSink({ chat } as any, 'C', 'T', 'old');
+  const text = 'z'.repeat(4021);
+  await sink.complete(text);
+  expect(chat.update).not.toHaveBeenCalled();
+  expect(chat.postMessage).toHaveBeenCalledWith({ channel: 'C', thread_ts: 'T', text });
+  expect(chat.delete).toHaveBeenCalledWith({ channel: 'C', ts: 'old' });
+});

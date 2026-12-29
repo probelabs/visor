@@ -1,3 +1,4 @@
+import { currentInteraction } from '../../interactions/run';
 /**
  * Sandbox routing utility for check execution.
  *
@@ -170,9 +171,24 @@ export async function executeWithSandboxRouting(
         await sandboxManager.getOrStart(sandboxName)
       );
     }
-    return remoteSandbox.run(
-      { exec: options => sandboxManager.exec(sandboxName, options) },
-      executeProvider
+    const target = {
+      exec: (options: import('../../sandbox/types').SandboxExecOptions) =>
+        sandboxManager.exec(sandboxName, options),
+    };
+    const invoke = () => remoteSandbox.run(target, executeProvider);
+    const policy = checkConfig.sandbox_checkpoint;
+    const drafts = currentInteraction()?.drafts;
+    if (!policy || !drafts) return invoke();
+    const checkout = dependencyResults.get(policy.source);
+    const meta = checkout?.output as import('../../types/git-checkout').GitCheckoutOutput;
+    if (!meta?.success || !meta.repository || !meta.commit || checkout?.issues?.length)
+      throw Error('Cannot restore without verified checkout');
+    return drafts.store.use(
+      drafts.owner,
+      policy,
+      { repository: meta.repository, commit: meta.commit, config: drafts.config },
+      target,
+      invoke
     );
   }
 

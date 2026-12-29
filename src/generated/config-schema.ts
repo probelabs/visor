@@ -1321,7 +1321,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20979-38211-src_types_config.ts-0-71300%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1338,7 +1338,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20979-38211-src_types_config.ts-0-71300%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1432,6 +1432,32 @@ export const configSchema = {
           description:
             'Import a direct git-checkout dependency into /workspace/<step id> before remote execution.',
         },
+        sandbox_checkpoint: {
+          type: 'object',
+          properties: {
+            source: {
+              type: 'string',
+            },
+            files: {
+              type: 'array',
+              items: {
+                type: 'string',
+              },
+            },
+            ttl: {
+              type: 'number',
+            },
+            version: {
+              type: 'string',
+            },
+          },
+          required: ['source', 'files', 'version'],
+          additionalProperties: false,
+          description: 'Optional named text artifacts on a remote step after checkout.',
+          patternProperties: {
+            '^x-': {},
+          },
+        },
         policy: {
           $ref: '#/definitions/StepPolicyOverride',
           description: 'Per-step policy override (enterprise)',
@@ -1449,6 +1475,29 @@ export const configSchema = {
         enabled: {
           type: 'boolean',
         },
+        view_from: {
+          type: 'string',
+          description: 'Read a named layout from the completed step output, e.g. output.view.',
+        },
+        allowed_views: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['progress', 'result', 'findings', 'evidence'],
+          },
+        },
+        update: {
+          type: 'string',
+          enum: ['current', 'new'],
+        },
+        on: {
+          type: 'string',
+          const: 'completed',
+        },
+        fallback: {
+          type: 'string',
+          const: 'text',
+        },
         timeout: {
           type: 'number',
           description: 'Idle time allowed for the checkpoint, in seconds.',
@@ -1462,6 +1511,20 @@ export const configSchema = {
           items: {
             $ref: '#/definitions/InteractionQuestion',
           },
+        },
+        allow_accept_suggestion: {
+          type: 'boolean',
+          description:
+            'Allow suggestions declared in static questions, never agent-supplied values.',
+        },
+        details_from: {
+          type: 'string',
+          description: 'Read evidence from a dependency declared on this check.',
+        },
+        unattended: {
+          type: 'string',
+          const: 'return_needs_input',
+          description: 'Return a structured needs_input result for unattended runs.',
         },
         instructions: {
           type: 'string',
@@ -1516,6 +1579,17 @@ export const configSchema = {
         },
         allow_custom: {
           type: 'boolean',
+        },
+        depends_on: {
+          type: 'array',
+          items: {
+            type: 'string',
+          },
+          description: 'IDs of earlier answers which invalidate this answer when changed.',
+        },
+        suggestion: {
+          type: 'string',
+          description: 'Only configured text fields can offer an authored suggestion.',
         },
       },
       required: ['id', 'type', 'label'],
@@ -2403,7 +2477,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-20979-38211-src_types_config.ts-0-71300%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2418,14 +2492,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>>':
+    'Record<string,Partial<interface-src_types_config.ts-20979-38211-src_types_config.ts-0-71300>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-20979-38211-src_types_config.ts-0-71300%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-20231-37306-src_types_config.ts-0-70395>': {
+    'Partial<interface-src_types_config.ts-20979-38211-src_types_config.ts-0-71300>': {
       type: 'object',
       additionalProperties: false,
     },

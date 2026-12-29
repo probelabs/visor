@@ -51,7 +51,7 @@ test('100 pending questions, two SQLite connections, stale cards and duplicate c
     a.prepare('UPDATE interaction_requests SET expires=0 WHERE id=?').run(expired.id);
     expect(other.find(expired)).toBeUndefined();
     expect(other.change(expired, 'submit')).toBe(false);
-    expect(other.expire()).toEqual([{ taskId: 'task20' }]);
+    expect(other.expire()).toMatchObject([{ taskId: 'task20',channel: expired.channel, message:expired.message }]);
     expect(first.ready()).toEqual([]);
     expect(a.prepare('SELECT COUNT(*) AS n FROM interaction_requests').get()).toEqual({ n: 79 });
   } finally {

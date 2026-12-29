@@ -1,3 +1,4 @@
+import { validateArtifacts } from '../interactions/artifacts';
 import type { CheckConfig, VisorConfig } from '../types/config';
 import { validateRemoteSandbox } from './ssh-config';
 
@@ -17,6 +18,27 @@ export function requiredSandboxName(
   const definitions = config.sandboxes;
   const name = check.sandbox || config.sandbox;
   const selected = name && definitions?.[name];
+  if (check.sandbox_checkpoint !== undefined) {
+    const policy = check.sandbox_checkpoint;
+    validateArtifacts(policy);
+    const deps = Array.isArray(check.depends_on) ? check.depends_on : [check.depends_on];
+    const checks = config.checks || config.steps;
+    if (
+      !selected ||
+      !selected.transport ||
+      selected.network ||
+      selected.read_only ||
+      !check.require_sandbox ||
+      !deps.includes(policy.source) ||
+      checks?.[policy.source]?.type !== 'git-checkout' ||
+      !deps.some(
+        id => id && checks?.[id]?.sandbox_checkout === policy.source && checks[id].sandbox === name
+      )
+    )
+      throw Error(
+        'Checkpoint requires the verified source and its offline sandbox preparation as dependencies'
+      );
+  }
   const source = check.sandbox_checkout;
   if (source !== undefined) {
     if (!selected || !selected.transport || selected.network || selected.read_only) {

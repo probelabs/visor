@@ -158,8 +158,8 @@ export class QuestionStore {
   expire() {
     return this.db
       .prepare(
-        "DELETE FROM interaction_requests WHERE expires<=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId"
+        "DELETE FROM interaction_requests WHERE expires<=? AND status!='running' RETURNING json_extract(payload,'$.taskId') AS taskId,channel,message"
       )
-      .all(Date.now()) as { taskId: string }[];
+      .all(Date.now()) as { taskId: string; channel: string; message: string }[];
   }
 }

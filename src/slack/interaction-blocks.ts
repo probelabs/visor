@@ -3,6 +3,35 @@ import { choices, missing, setAnswer } from '../interactions/questions';
 
 const plain = (text: string) => ({ type: 'plain_text', text, emoji: false });
 const section = (text: string) => ({ type: 'section', text: plain(text) });
+// Keep previews inert. Plain text avoids rendering mention or link markup.
+export function readable(value: string) {
+  return value
+    .split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part
+            .replace(/^#{1,6}\s+(.+)$/gm, '$1')
+            .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+            .replace(/^[*-] (.+)$/gm, '• $1')
+            .replace(/^---$/gm, '')
+    )
+    .join('')
+    .trim();
+}
+function sections(value: string) {
+  const result = [];
+  while (value.length > 2900) {
+    let pos = value.lastIndexOf('\n', 2900);
+    if (pos < 1700) pos = 2900;
+    if (/[\uD800-\uDBFF]/.test(value[pos - 1])) pos--;
+    const chunk = value.slice(0, pos);
+    if (chunk.trim()) result.push(section(chunk));
+    value = value.slice(pos).trimStart();
+  }
+  if (value.trim()) result.push(section(value));
+  return result;
+}
 export const confirmText = (p: Pending) => 'confirm ' + p.id.slice(0, 8) + '-' + p.rev;
 export function card(p: Pending) {
   const d = p.decision;
@@ -12,34 +41,45 @@ export function card(p: Pending) {
     action_id: `visor:` + p.id + ':' + p.rev + ':' + id,
     ...(primary ? { style: 'primary' } : {}),
   });
-  const blocks: unknown[] = [section(d.form.title)];
-  if (p.context?.trim()) {
-    const summary = p.context.slice(0, 2900);
-    blocks.push(section(summary));
-    // Do not ask for a decision on an invisible part of a draft.
-    for (let i = summary.length; i < p.context.length; i += 2900) {
-      const chunk = p.context.slice(i, i + 2900);
-      if (chunk.trim()) blocks.push(section(chunk));
-    }
-  }
+  const blocks: unknown[] = [
+    { type: 'header', text: plain(readable(d.form.title) || d.form.title) },
+  ];
+  const summary = readable(p.context || '');
+  blocks.push(...sections(summary));
   const buttons = [];
   const remaining = missing(d);
   const visible = d.walk && remaining.length && !d.review ? [remaining[0]] : d.form.questions;
   for (const q of visible) {
     const opts = choices(q);
     const selected = d.answers[q.id];
-    const prompt = q.label + (q.required === false ? ' (optional)' : '');
+    const prompt =
+      (d.form.questions.length > 1 ? d.form.questions.indexOf(q) + 1 + '. ' : '') +
+      q.label +
+      (q.required === false ? ' (optional)' : '');
     const label = selected ? prompt + '\n✓ ' + selected : prompt;
     blocks.push(section(label));
-    if (opts.length && !selected && !d.review && q.type !== 'multiple_choice' && opts.length <= 4) {
+    const suggestion = d.suggestions?.[q.id];
+    if (!selected && suggestion && !d.review) {
+      blocks.push(section('Suggested answer\n' + suggestion));
       blocks.push({
         type: 'actions',
-        elements: opts.map((label, i) =>
-          action(
-            'pick:' + q.id + ':' + i,
-            q.type === 'confirmation' ? label : String.fromCharCode(65 + i) + '. ' + label
-          )
-        ),
+        elements: [action('suggest:' + q.id, 'Use suggested answer')],
+      });
+    }
+    if (opts.length && !selected && !d.review && q.type !== 'multiple_choice' && opts.length <= 4) {
+      // Slack shortens even valid 64-character button labels on desktop.
+      const letters = opts.map((_, i) => String.fromCharCode(65 + i));
+      const full = opts.map((label, i) =>
+        q.type === 'confirmation' ? label : letters[i] + '. ' + label
+      );
+      const compact = full.some(v => v.length > 25);
+      if (compact) blocks.push(section(full.join('\n')));
+      blocks.push({
+        type: 'actions',
+        elements: full.map((label, i) => ({
+          ...action('pick:' + q.id + ':' + i, compact ? letters[i] : label),
+          accessibility_label: label,
+        })),
       });
     } else if (opts.length && !selected) {
       blocks.push(section(opts.map((v, i) => String.fromCharCode(65 + i) + '. ' + v).join('\n')));
@@ -59,7 +99,8 @@ export function card(p: Pending) {
   if (d.form.evidence?.trim())
     buttons.push(action('details', d.detail ? 'Hide evidence' : 'Evidence'));
   buttons.push(action('cancel', 'Stop'));
-  if (d.detail && d.form.evidence?.trim()) blocks.push(section(d.form.evidence));
+  if (d.detail && d.form.evidence?.trim())
+    blocks.push(section(readable(d.form.evidence) || d.form.evidence));
   blocks.push({ type: 'actions', elements: buttons });
   const progress = remaining.length
     ? `${remaining.length} required · Reply in thread or open the form · Type stop to cancel`
@@ -79,13 +120,26 @@ export function card(p: Pending) {
   });
   const text = [
     d.form.title,
-    p.context,
-    ...visible.map(q => q.label + ' ' + (d.answers[q.id] || choices(q).join(' / '))),
+    summary,
+    ...visible.map(
+      q =>
+        q.id +
+        ': ' +
+        q.label +
+        ' ' +
+        (d.answers[q.id] ||
+          choices(q)
+            .map((o, i) => String.fromCharCode(65 + i) + '. ' + o)
+            .join(' / '))
+    ),
+    ...(d.detail && d.form.evidence ? [d.form.evidence] : []),
     progress,
   ]
     .join('\n')
     .replace(/[<>&]/g, ' ');
-  return { blocks, text: text.slice(0, 39500) };
+  if (blocks.length > 50) throw Error('Interaction exceeds Slack capacity');
+  // Omit long top-level text so Slack builds accessible text from the full blocks.
+  return { blocks, text: text.length <= 3900 ? text : '' };
 }
 
 export function modal(p: Pending) {
@@ -173,6 +227,12 @@ export function submitForm(p: Pending, values: Values) {
           if (!value.trim()) errors['other:' + q.id] = 'Describe your choice.';
         } else value = lookup(key);
       }
+      // A modal submits all prefilled values. A dependent answer invalidated
+      // earlier in this submission must be re-entered, even if it was prefilled.
+      if (p.decision.answers[q.id] && !d.answers[q.id] && value === p.decision.answers[q.id]) {
+        // Drop stale defaults. Ask again using the new revision.
+        continue;
+      }
       setAnswer(d, q.id, value);
       if (q.required !== false && !value.trim() && !errors['other:' + q.id])
         errors[q.id] = 'Please answer this question.';
@@ -180,6 +240,6 @@ export function submitForm(p: Pending, values: Values) {
       errors[q.id] = 'Check this answer.';
     }
   }
-  if (!Object.keys(errors).length) p.decision = { ...d, review: true };
+  if (!Object.keys(errors).length) p.decision = { ...d, review: !missing(d).length };
   return errors;
 }

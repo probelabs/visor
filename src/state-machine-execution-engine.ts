@@ -1,3 +1,4 @@
+import { InteractionRun, currentInteraction } from './interactions/run';
 import type { CheckExecutionOptions, ExecutionResult } from './types/execution';
 import { AnalysisResult } from './output-formatters';
 import type { VisorConfig } from './types/config';
@@ -143,6 +144,28 @@ export class StateMachineExecutionEngine {
    * Converts CheckExecutionOptions -> executeGroupedChecks() -> AnalysisResult
    */
   async executeChecks(options: CheckExecutionOptions): Promise<AnalysisResult> {
+    // Only explicitly configured checks may yield without a frontend. A
+    // nested workflow inherits its caller's interaction, never a new one.
+    if (
+      !currentInteraction() &&
+      Object.values(options.config?.checks || options.config?.steps || {}).some(
+        c => c.interaction?.enabled && c.interaction.unattended === 'return_needs_input'
+      )
+    ) {
+      const run = new InteractionRun(undefined, true);
+      const result = await run.run(() => this.executeChecks(options));
+      if (
+        run.waiting &&
+        !result.reviewSummary.issues?.some(i => i.severity === 'error' || i.severity === 'critical')
+      ) {
+        result.needs_input = {
+          step: run.waiting.step,
+          form: run.waiting.decision.form,
+          summary: run.waiting.context,
+        };
+      }
+      return result;
+    }
     const startTime = Date.now();
     const timestamp = new Date().toISOString();
     // Extract conversation from options if provided (TUI/CLI mode)

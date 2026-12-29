@@ -85,3 +85,73 @@ interaction:
 - Resume reuses completed top-level outputs and re-enters the asking step. For the assistant it rebuilds tools and passes previous decisions back to the model. Keep work before an AI question read-only or idempotent. Separate irreversible actions into downstream checks. Do not put parallel questions or iterated dependencies before a pause.
 - A changed workflow configuration invalidates the pending continuation. Submitted work is claimed once. If a process dies during execution, check the task and its effects before starting again. Visor does not automatically replay interrupted actions.
 - OpenTelemetry spans named `visor.interaction` record the outcome, surface and elapsed time when available. These span attributes exclude request text and answers.
+
+## Make a decision easier to answer
+
+Use a short label and a stable ID for each field. People can answer in the thread, choose a button or open a prefilled form. Long choices appear in full above lettered buttons. Type `why?` to expand the evidence. Use one line per field to answer out of order, for example `scope: B` and `reason: Different teams have different budgets`. A custom option uses `scope: Other: only new projects`. A multiple choice answer uses comma-separated labels. A confirmation requires an explicit selection or a named field such as `approve: No`. A final review is always required.
+
+```yaml
+checks:
+  decide:
+    type: human-input
+    depends_on: [investigate]
+    prompt: Choose a rollout
+    interaction:
+      enabled: true
+      presentation: walk
+      details_from: investigate.evidence
+      allow_accept_suggestion: true
+      questions:
+        - id: scope
+          label: Where should the setting apply?
+          type: single_choice
+          options: [Project, Organization]
+          allow_custom: true
+        - id: reason
+          label: Why?
+          type: text
+          depends_on: [scope]
+          suggestion: "{{ outputs.investigate.summary }}"
+```
+
+Changing a prior selection clears dependent answers. The user can accept a suggested text answer before review. Suggestions are opt-in and cannot approve a confirmation. For a caller without Slack, set `interaction.unattended: return_needs_input` on the step. Inspect `result.needs_input` from `executeChecks` for the step, form and optional summary. Execution stops before downstream work. The caller owns delivery and follow-up. This setting by itself does not notify anyone or schedule another run.
+
+## Present a result independently
+
+A script or a schema-checked AI step can return an object such as
+`{"view":"progress","summary":"Running tests","completed":2,"total":5}`.
+Attach this to the step. Use the same YAML mapping on subsequent steps to edit one status in the originating Slack thread.
+
+```yaml
+interaction:
+  enabled: true
+  view_from: output.view
+  allowed_views: [progress, result, evidence, findings]
+  on: completed
+  update: current
+  fallback: text
+```
+
+Use `summary` or `text` for the message. Supply up to eight strings in `findings` for a findings view or `evidence` for a result or evidence view. Use `update: new` for separate messages. Unknown layouts, malformed values and contract errors produce a neutral fallback. The sender controls layout names and destination. Model output cannot create actions or choose a recipient. Use a separate presentation step if the workflow also has a mandatory human gate.
+
+## Carry selected files between remote jobs
+
+On a remote step depending directly on both a managed checkout and its sandbox preparation, select named files at the sandbox root. The example assumes that the earlier prepare step has `sandbox_checkout: source`.
+
+```yaml
+depends_on: [source, prepare]
+sandbox: code
+require_sandbox: true
+sandbox_checkpoint:
+  source: source
+  version: build-tools-v1
+  ttl: 86400
+  files: [draft.md, changes.patch]
+```
+
+A successful step may leave a short draft or a plain-text patch. Reopen it in a fresh offline sandbox using the same Slack workspace, channel, thread, user, repository, revision, workflow configuration and toolchain version. Review any patch before applying it. Visor never applies it or resumes running processes. Use a new thread for a different topic. Send `forget workspace` in the original thread to forget your saved files there. This leaves the Slack conversation and pending answers intact.
+
+- Permit only reviewed root filenames with the extensions md, txt, patch or diff. The limit is eight UTF-8 files of 32 KiB each. Keep secrets out of these files. Basic content checks cannot identify every secret.
+- Files reside in the task database. Set its access, backup and retention policy accordingly. Each successful save renews the idle timeout up to 24 hours with a 72-hour absolute lifetime. At most 100 workspaces per team and 256 overall are retained per database.
+- One writer can use a workspace at once. A conflicting edit must retry. A missing or expired workspace starts clean. A different revision or corrupted record stops restoration. After a worker failure, the last successful save remains available.
+- The Linux worker needs the standard shell, GNU stat, head and base64. Workloads without a Slack interaction context remain ephemeral.
