@@ -42,6 +42,16 @@ const LUNA_READONLY_TOOLS = ['search', 'extract', 'listFiles'] as const;
 const LUNA_ISOLATED_WRITER_PROFILE = 'luna-xhigh-isolated-writer-v1' as const;
 const LUNA_WRITER_TOOLS = ['search', 'extract', 'listFiles'] as const;
 
+// Keep AI settings and prompt templates on the same dependency view.
+function dependencyOutputs(results?: Map<string, ReviewSummary>) {
+  return Object.fromEntries(
+    Array.from(results ?? [], ([name, result]) => {
+      const { output } = result as ReviewSummary & { output?: unknown };
+      return [name, output === undefined ? result : output];
+    })
+  );
+}
+
 function gitOutput(worktreePath: string, args: string[]): string {
   return execFileSync('git', ['-C', worktreePath, ...args], {
     encoding: 'utf8',
@@ -765,17 +775,7 @@ export class AICheckProvider extends CheckProvider {
 
       // Previous check outputs (dependency results)
       // Expose raw output directly if available, otherwise expose the result as-is
-      outputs: dependencyResults
-        ? Object.fromEntries(
-            Array.from(dependencyResults.entries()).map(([checkName, result]) => [
-              checkName,
-              (() => {
-                const summary = result as ReviewSummary & { output?: unknown };
-                return summary.output !== undefined ? summary.output : summary;
-              })(),
-            ])
-          )
-        : {},
+      outputs: dependencyOutputs(dependencyResults),
       // Alias for consistency with other providers
       outputs_history: (() => {
         const hist: Record<string, unknown[]> = {};
@@ -931,17 +931,7 @@ export class AICheckProvider extends CheckProvider {
       },
       files: prInfo.files || [],
       description: prInfo.body || '',
-      outputs: dependencyResults
-        ? Object.fromEntries(
-            Array.from(dependencyResults.entries()).map(([checkName, result]) => [
-              checkName,
-              (() => {
-                const summary = result as ReviewSummary & { output?: unknown };
-                return summary.output !== undefined ? summary.output : summary;
-              })(),
-            ])
-          )
-        : {},
+      outputs: dependencyOutputs(dependencyResults),
       outputs_history: (() => {
         const hist: Record<string, unknown[]> = {};
         if (outputHistory) {
@@ -1121,16 +1111,26 @@ export class AICheckProvider extends CheckProvider {
     if (config.ai) {
       const aiAny: any = config.ai;
       // Helper to resolve Liquid templates in ai config values (e.g., "{{ inputs.max_iterations }}")
-      const resolveLiquid = async (val: unknown): Promise<string | undefined> => {
-        if (typeof val !== 'string' || !val.includes('{{')) return undefined;
+      const resolveLiquid = async (
+        val: unknown,
+        responseSetting = false
+      ): Promise<string | undefined> => {
+        if (
+          typeof val !== 'string' ||
+          !(val.includes('{{') || (responseSetting && val.includes('{%')))
+        )
+          return undefined;
         try {
           return (
             await this.liquidEngine.parseAndRender(val, {
-              inputs: (config as any).workflowInputs || {},
+              inputs: config.workflowInputs || {},
+              ...(responseSetting && { outputs: dependencyOutputs(_dependencyResults) }),
               env: process.env,
             })
           ).trim();
-        } catch {
+        } catch (error) {
+          // A broken model selector or completion check must not run as literal text.
+          if (responseSetting) throw error;
           return undefined;
         }
       };
@@ -1147,10 +1147,8 @@ export class AICheckProvider extends CheckProvider {
         aiConfig.apiKey = aiAny.apiKey as string;
       }
       if (aiAny.model !== undefined) {
-        const modelVal = (await resolveLiquid(aiAny.model)) ?? String(aiAny.model);
-        if (modelVal) {
-          aiConfig.model = modelVal;
-        }
+        const model = (await resolveLiquid(aiAny.model, true)) ?? String(aiAny.model);
+        if (model) aiConfig.model = model;
       }
       if (aiAny.codex_execution_profile !== undefined) {
         const profile =
@@ -1270,7 +1268,9 @@ export class AICheckProvider extends CheckProvider {
         );
       }
       if (aiAny.completion_prompt !== undefined) {
-        aiConfig.completionPrompt = aiAny.completion_prompt as string;
+        const prompt =
+          (await resolveLiquid(aiAny.completion_prompt, true)) ?? aiAny.completion_prompt;
+        if (prompt) aiConfig.completionPrompt = prompt;
       }
       if (aiAny.headers !== undefined && typeof aiAny.headers === 'object') {
         const headers: Record<string, string> = {};

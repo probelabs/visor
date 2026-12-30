@@ -108,6 +108,12 @@ inputs:
         properties:
           id: { type: string }
           description: { type: string }
+          ai: &responseAI
+            type: object
+            additionalProperties: false
+            properties:
+              model: { type: string, minLength: 1 }
+              completion_prompt: { type: string, minLength: 1 }
           default_skills:
             type: array
             items: { type: string }
@@ -223,6 +229,7 @@ inputs:
           description:
             type: string
             description: When this skill should activate (used by classifier)
+          ai: *responseAI
           requires:
             type: array
             items: { type: string }
@@ -434,6 +441,7 @@ steps:
     schema:
       type: object
       properties:
+        response_ai: *responseAI
         mcp_servers:
           type: object
         knowledge_content:
@@ -577,6 +585,13 @@ steps:
         activatedSkillSet[activatedSkills[i]] = true;
       }
 
+      // Only trusted catalogue entries can select response settings. A skill
+      // loaded solely as a tool dependency must not change the parent agent.
+      const intentAI = intentConfigs.find(item => item.id === intent)?.ai;
+      const responseAI = {};
+      const checks = [];
+      if (intentAI?.completion_prompt) checks.push(intentAI.completion_prompt);
+
       // Build MCP servers, knowledge, and bash config from skills + standalone configs
       const servers = {};
       const knowledgeParts = [];
@@ -605,6 +620,10 @@ steps:
         }
 
         if (isActive && !blocked.includes(skill.id)) {
+          if (skill.ai && (roots.includes(skill.id) || skill.always || !usingSkillsMode)) {
+            if (skill.ai.model && !responseAI.model) responseAI.model = skill.ai.model;
+            if (skill.ai.completion_prompt) checks.push(skill.ai.completion_prompt);
+          }
           log('[build-config] Activating skill:', skill.id, 'hasTools:', !!skill.tools, 'hasKnowledge:', !!skill.knowledge);
 
           // Normalize skill.tools: support both object format and array-of-strings format
@@ -792,6 +811,9 @@ steps:
         }
       }
 
+      if (!responseAI.model && intentAI?.model) responseAI.model = intentAI.model;
+      if (checks.length) responseAI.completion_prompt = checks.join('\n\n');
+
       // Debug: log what servers are being returned
       const serverNames = Object.keys(servers);
       log('[build-config] MCP servers to return:', serverNames.length, 'servers:', serverNames.join(', '));
@@ -800,6 +822,7 @@ steps:
       }
 
       return {
+        response_ai: responseAI,
         activated_skills: activatedSkills,
         mcp_servers: servers,
         knowledge_content: knowledgeParts.join('\n\n'),
@@ -824,6 +847,7 @@ steps:
       - "outputs['build-config'] != null"
     guarantee: "(output?.text ?? '').length > 0"
     ai:
+      model: "{{ outputs['build-config'].response_ai.model }}"
       # ── Timeout Configuration ──────────────────────────────────────────
       # Visor hard kill: 2 hours (safety net, always active)
       timeout: 7200000
@@ -888,6 +912,8 @@ steps:
         - If a PR was already created, NEVER create a second PR for the same changes
         - If the existing PR needs fixes, push additional commits to the SAME PR branch
         - Check the engineer tool output above — if it returned a PR URL, that PR exists
+
+        {{ outputs['build-config'].response_ai.completion_prompt }}
       # Wildcard-with-exclusions pattern: allow everything except tools that
       # the AI tends to misuse instead of skill-specific MCP tools.
       # ProbeAgent resolves "*" and "!" patterns natively.

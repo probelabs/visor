@@ -162,6 +162,7 @@ skills:
 |-------|------|----------|-------------|
 | `id` | string | yes | Unique identifier (used for classification and `requires`) |
 | `description` | string | yes | When this skill should activate (the classifier reads this) |
+| `ai` | object | no | Optional response `model` and additional `completion_prompt` |
 | `knowledge` | string | no | Context injected into the AI prompt when active |
 | `tools` | object | no | Tools available when active (see [Tool Types](#tool-types)) |
 | `requires` | array | no | Other skill IDs to auto-activate alongside this one |
@@ -178,6 +179,86 @@ skills:
    - Knowledge is injected into the AI prompt (wrapped in `<skill>` XML blocks)
    - Tools are added to the AI's available MCP servers
    - Bash allow/deny patterns are collected and applied
+
+#### Choosing a model and checking a skill's work
+
+An assistant can use one model for routing, another for the answer and a separate
+model for a workflow tool. Set only the overrides you need. In this example the
+assistant checks the whole draft. The tool checks its own evidence before it
+returns, while the source material is still in its conversation.
+
+```yaml
+# Under the assistant workflow's args
+intents:
+  - id: chat
+    description: General questions and requests
+    ai:
+      model: general-model
+skills:
+  - id: draft
+    description: Draft a ticket from requirements and source code
+    ai:
+      model: planning-model
+      completion_prompt: |
+        Compare the draft with every acceptance criterion. Correct omissions.
+        Preserve settled decisions. Ask only about the remaining product choices.
+    tools:
+      inspect:
+        workflow: inspect
+        inputs:
+          agent:
+            model: research-model
+            completion_prompt: |
+              Check claims against callers and tests. Flag missing evidence.
+```
+
+Replace the example model names with IDs supported by your configured provider.
+The classifier still uses `router_model`. The first active skill with a model
+in catalogue order wins over the intent model. The normal model applies if
+neither specifies one. Skills loaded solely through `requires` supply tools
+and knowledge without changing these response settings. Visor appends the
+intent check and selected skill checks in catalogue order to the assistant's
+existing accuracy check. They share one completion pass.
+
+A child workflow has its own AI step. Use existing workflow inputs to pass its
+settings explicitly. For example, the following workflow accepts a task and
+the settings bound above.
+
+```yaml
+version: "1.0"
+id: inspect
+name: Inspect source
+inputs:
+  - name: task
+    required: true
+    schema: { type: string }
+  - name: agent
+    default: {}
+    schema:
+      type: object
+      additionalProperties: false
+      properties:
+        model: { type: string }
+        completion_prompt: { type: string }
+steps:
+  inspect:
+    type: ai
+    prompt: "{{ inputs.task }}"
+    ai:
+      model: "{{ inputs.agent.model }}"
+      completion_prompt: "{{ inputs.agent.completion_prompt }}"
+outputs:
+  - name: result
+    value: "{{ outputs.inspect.text }}"
+```
+
+Bind `agent` under every tool registration, using `agent: {}` for defaults.
+Visor hides bound inputs from the model's tool arguments and applies them
+after the arguments. Keep configuration under operator control. Never derive
+a model ID or completion instructions from user text or repository contents.
+An empty completion prompt skips the extra pass. A completion prompt helps
+catch oversights. Use a schema or a deterministic workflow step for required
+fields, approvals and other enforceable conditions.
 
 #### Tool Types
 
