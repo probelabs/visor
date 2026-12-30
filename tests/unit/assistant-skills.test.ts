@@ -96,7 +96,8 @@ describe('configured skill activation', () => {
     text: string,
     selected: string[],
     skill: Record<string, unknown>,
-    defaults: string[] = []
+    defaults: string[] = [],
+    intentAI: Record<string, string> = {}
   ) {
     const { ScriptCheckProvider } = await import('../../src/providers/script-check-provider');
     const { readFileSync } = await import('node:fs');
@@ -112,7 +113,7 @@ describe('configured skill activation', () => {
         _stepId: 'build-config',
         eventContext: { conversation: { current: { role: 'user', text } } },
         workflowInputs: {
-          intents: [{ id: 'chat', default_skills: defaults }],
+          intents: [{ id: 'chat', default_skills: defaults, ai: intentAI }],
           skills: [
             { id: 'inspect', plugin: 'example', requires: ['read'], ...skill },
             { id: 'read', knowledge: 'read evidence' },
@@ -141,6 +142,35 @@ describe('configured skill activation', () => {
       });
     }
   );
+  it('combines configured checks and prefers the selected skill model', async () => {
+    const ai = { model: 'specialist', completion_prompt: 'Verify assumptions.' };
+    const intent = { model: 'general', completion_prompt: 'Verify sources.' };
+    for (const [text, skills] of [
+      ['/inspect', []],
+      ['please check', ['inspect']],
+    ] as const) {
+      expect(await route(text, [...skills], { ai }, [], intent)).toMatchObject({
+        response_ai: {
+          model: 'specialist',
+          completion_prompt: 'Verify sources.\n\nVerify assumptions.',
+        },
+      });
+    }
+    expect(await route('help', ['helper'], { ai }, [], intent)).toMatchObject({
+      response_ai: intent,
+    });
+    expect(await route('check', ['inspect'], { ai, require_slash: true })).toMatchObject({
+      response_ai: {},
+    });
+  });
+  it('combines intent settings and default skill checks', async () => {
+    const intent = { model: 'general', completion_prompt: 'Check sources.' };
+    const ai = { completion_prompt: 'Check omissions.' };
+    expect(await route('hi', [], { ai }, [], intent)).toMatchObject({ response_ai: intent });
+    expect(await route('hi', [], { ai }, ['inspect'], intent)).toMatchObject({
+      response_ai: { model: 'general', completion_prompt: 'Check sources.\n\nCheck omissions.' },
+    });
+  });
   it('loads an intent-bound skill with its dependencies', async () => {
     expect(await route('please inspect', [], { intent: 'chat' })).toMatchObject({
       activated_skills: ['inspect', 'read'],

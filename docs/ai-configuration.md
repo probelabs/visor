@@ -685,7 +685,14 @@ steps:
 
 #### Completion Prompt (`completion_prompt`)
 
-Run a validation or review prompt after the AI completes its primary task:
+Probe runs this check in the same conversation before returning the answer.
+Both `ai.model` and `ai.completion_prompt` support Liquid templates using
+workflow inputs, dependency outputs and environment variables. An empty
+rendered prompt disables the check for that call. See [skill and child workflow
+settings](assistant-workflows.md#choosing-a-model-and-checking-a-skills-work)
+for an example. Use trusted configuration for these settings.
+
+Example of a review after the primary task:
 
 ```yaml
 steps:
