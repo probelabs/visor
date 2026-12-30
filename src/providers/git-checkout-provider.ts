@@ -5,6 +5,7 @@
  * multi-workflow execution.
  */
 
+import type { EngineContext } from '../types/engine';
 import { CheckProvider } from './check-provider.interface';
 import { worktreeManager } from '../utils/worktree-manager';
 import { logger } from '../logger';
@@ -256,6 +257,20 @@ export class GitCheckoutProvider extends CheckProvider {
         logger.debug(`[GitCheckout] Workspace not enabled, skipping addProject`);
       }
 
+      const manager = (context as { _parentContext?: Pick<EngineContext, 'sandboxManager'> })
+        ?._parentContext?.sandboxManager;
+      // Template values may select a repository slug, never a controller path or URL.
+      const trustedSource =
+        checkoutConfig.repository === resolvedRepository ||
+        /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(resolvedRepository);
+      if (
+        manager?.checkouts &&
+        checkoutConfig.checkName &&
+        !checkoutConfig.working_directory &&
+        trustedSource
+      ) {
+        manager.checkouts.record(checkoutConfig.checkName, worktree);
+      }
       logger.info(
         `Successfully checked out ${resolvedRepository}@${resolvedRef} to ${worktree.path}`
       );

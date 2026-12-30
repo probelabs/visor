@@ -1,3 +1,4 @@
+import { currentInteraction } from '../../interactions/run';
 /**
  * LevelDispatch State Handler
  *
@@ -22,6 +23,7 @@ import type {
   GeneratedDispatchGateDecision,
 } from '../../types/engine';
 import { logger } from '../../logger';
+import { requiredSandboxName } from '../../sandbox/required-sandbox';
 import { realpathSync, statSync } from 'fs';
 import { isAbsolute } from 'path';
 import type { ReviewSummary, ReviewIssue } from '../../reviewer';
@@ -3567,6 +3569,9 @@ async function executeSingleCheck(
 
       const sandboxFailure = ((): ManagedRunAcquisitionFailureCode | undefined => {
         try {
+          if (requiredSandboxName(checkId, checkConfig, context.config)) {
+            return 'MANAGED_SANDBOX_UNSUPPORTED';
+          }
           const selectedSandbox = context.sandboxManager?.resolveSandbox(
             checkConfig.sandbox || (checkConfig as { workflowInputs?: { sandbox?: string } }).workflowInputs?.sandbox,
             context.config.sandbox as string | undefined
@@ -3767,15 +3772,19 @@ async function executeSingleCheck(
               }
               return debounceResult.result as ReviewSummary;
             }
-            const res = await executeWithSandboxRouting(
+            const invoke = (cfg: CheckProviderConfig) => executeWithSandboxRouting(
               checkId,
               checkConfig,
               context,
               prInfo,
               providerDependencyResults,
               effectiveTimeout,
-              () => provider.execute(prInfo, providerConfig, providerDependencyResults, executionContext)
+              () => provider.execute(prInfo, cfg, providerDependencyResults, executionContext)
             );
+            const interaction = !dynamic && currentInteraction();
+            const res = interaction
+              ? await interaction.invoke(context, checkId, providerConfig, depResultsObj, invoke)
+              : await invoke(providerConfig);
             try {
               captureCheckOutput(span, (res as any).output);
             } catch {}
@@ -3811,6 +3820,10 @@ async function executeSingleCheck(
       }
     }
 
+    const interaction = currentInteraction();
+    if (interaction?.root === context && interaction.waiting?.step === checkId) {
+      Object.assign(result, { awaitingHumanInput: true });
+    }
     // Special case: human-input style checks that intentionally pause the run
     // (e.g., Slack SocketMode awaiting a reply) surface a marker on the result.
     // When we see this, mark the run state so WavePlanning can terminate cleanly
@@ -3897,7 +3910,11 @@ async function executeSingleCheck(
                 ? buildExactClaimResults(exactClaims)
                 : dependencyResults,
             event: context.event || 'manual',
-            output: enrichedResult.output,
+            // HTTP inputs expose data on the summary, just as in outputs[id].
+            output:
+              checkConfig.type === 'http_input' && enrichedResult.output === undefined
+                ? enrichedResult
+                : enrichedResult.output,
           } as any);
           if (!holds) {
             const issue: ReviewIssue = {
@@ -4139,7 +4156,7 @@ async function executeSingleCheck(
     let wasHalted = false;
     if (managedBinding) {
       managedRoutingDecision = await evaluateManagedRouting(context, state, routingContext);
-    } else {
+    } else if (!(interaction?.root === context && interaction.waiting?.step === checkId)) {
       wasHalted = await handleRouting(context, state, transition, emitEvent, routingContext);
     }
 

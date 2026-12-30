@@ -6,6 +6,14 @@ import type { TaskLiveUpdateSink } from './task-live-updates';
 export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
   readonly kind = 'slack';
   private messageTs?: string;
+  private handedOff = false;
+
+  /** Drain queued writes before the interaction card takes ownership of this message. */
+  async takeProgressMessage(): Promise<string | undefined> {
+    this.handedOff = true;
+    await this.publishQueue.catch(() => null);
+    return this.messageTs;
+  }
   /** Serialize all publish calls to prevent concurrent postMessage races */
   private publishQueue: Promise<{ ref?: Record<string, unknown> } | null> = Promise.resolve(null);
   /** Count consecutive chat.update failures for observability and final-message fallback decisions */
@@ -28,6 +36,7 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
   }
 
   async update(text: string): Promise<{ ref?: Record<string, unknown> } | null> {
+    if (this.handedOff) return null;
     return this.enqueue(text, 'progress');
   }
 
@@ -58,14 +67,20 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
     text: string,
     mode: 'progress' | 'final'
   ): Promise<{ ref?: Record<string, unknown> } | null> {
-    if (this.messageTs) {
+    const formatted = formatSlackText(text);
+    // Long final messages work via postMessage, but Slack can reject the
+    // same update with msg_too_long. Keep the old status until delivery.
+    if (this.messageTs && (mode === 'progress' || formatted.length <= 3900)) {
       logger.debug(
         `[TaskLiveUpdates][Slack] Updating existing message ts=${this.messageTs} in channel=${this.channel}`
       );
       const updated = await this.slack.chat.update({
         channel: this.channel,
         ts: this.messageTs,
-        text: formatSlackText(text),
+        text:
+          mode === 'progress' && formatted.length > 3900
+            ? formatted.slice(0, 3898).replace(/[\uD800-\uDBFF]$/, '') + '…'
+            : formatted,
       });
       if (updated?.ok) {
         this.consecutiveUpdateFailures = 0;
@@ -91,7 +106,7 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
     const posted = await this.slack.chat.postMessage({
       channel: this.channel,
       thread_ts: this.threadTs,
-      text: formatSlackText(text),
+      text: formatted,
     });
     if (posted?.ok && posted.ts) {
       const previousTs = this.messageTs;

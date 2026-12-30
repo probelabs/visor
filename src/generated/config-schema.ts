@@ -713,6 +713,10 @@ export const configSchema = {
     CheckConfig: {
       type: 'object',
       properties: {
+        interaction: {
+          $ref: '#/definitions/InteractionConfig',
+          description: 'Optional interactive checkpoint or result marker.',
+        },
         type: {
           $ref: '#/definitions/ConfigCheckType',
           description: "Type of check to perform (defaults to 'ai' if not specified)",
@@ -1317,7 +1321,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1334,7 +1338,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1418,6 +1422,42 @@ export const configSchema = {
           type: 'string',
           description: 'Sandbox name to use for this check (overrides workspace-level default)',
         },
+        require_sandbox: {
+          type: 'boolean',
+          description:
+            'Require an explicitly configured sandbox for this check and prohibit host fallback.',
+        },
+        sandbox_checkout: {
+          type: 'string',
+          description:
+            'Import a direct git-checkout dependency into /workspace/<step id> before remote execution.',
+        },
+        sandbox_checkpoint: {
+          type: 'object',
+          properties: {
+            source: {
+              type: 'string',
+            },
+            files: {
+              type: 'array',
+              items: {
+                type: 'string',
+              },
+            },
+            ttl: {
+              type: 'number',
+            },
+            version: {
+              type: 'string',
+            },
+          },
+          required: ['source', 'files', 'version'],
+          additionalProperties: false,
+          description: 'Optional named text artifacts on a remote step after checkout.',
+          patternProperties: {
+            '^x-': {},
+          },
+        },
         policy: {
           $ref: '#/definitions/StepPolicyOverride',
           description: 'Per-step policy override (enterprise)',
@@ -1425,6 +1465,146 @@ export const configSchema = {
       },
       additionalProperties: false,
       description: 'Configuration for a single check',
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    InteractionConfig: {
+      type: 'object',
+      properties: {
+        replies: {
+          type: 'string',
+          enum: ['structured', 'conversational'],
+          description:
+            'Slack AI replies. Structured collection remains the default for existing checks.',
+        },
+        enabled: {
+          type: 'boolean',
+        },
+        view_from: {
+          type: 'string',
+          description: 'Read a named layout from the completed step output, e.g. output.view.',
+        },
+        allowed_views: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['progress', 'result', 'findings', 'evidence'],
+          },
+        },
+        update: {
+          type: 'string',
+          enum: ['current', 'new'],
+        },
+        on: {
+          type: 'string',
+          const: 'completed',
+        },
+        fallback: {
+          type: 'string',
+          const: 'text',
+        },
+        timeout: {
+          type: 'number',
+          description: 'Idle time allowed for the checkpoint, in seconds.',
+        },
+        presentation: {
+          type: 'string',
+          enum: ['summary', 'walk'],
+        },
+        questions: {
+          type: 'array',
+          items: {
+            $ref: '#/definitions/InteractionQuestion',
+          },
+        },
+        allow_accept_suggestion: {
+          type: 'boolean',
+          description:
+            'Allow suggestions declared in static questions, never agent-supplied values.',
+        },
+        details_from: {
+          type: 'string',
+          description: 'Read evidence from a dependency declared on this check.',
+        },
+        unattended: {
+          type: 'string',
+          const: 'return_needs_input',
+          description: 'Return a structured needs_input result for unattended runs.',
+        },
+        instructions: {
+          type: 'string',
+          description: 'Additional instructions for AI-generated questions only.',
+        },
+        reactions: {
+          type: 'object',
+          properties: {
+            field: {
+              type: 'string',
+            },
+            map: {
+              $ref: '#/definitions/Record%3Cstring%2Cstring%3E',
+            },
+          },
+          required: ['field', 'map'],
+          additionalProperties: false,
+          description:
+            'Optional mapping from a verified output field to a reaction on the initiating message.',
+          patternProperties: {
+            '^x-': {},
+          },
+        },
+      },
+      required: ['enabled'],
+      additionalProperties: false,
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    InteractionQuestion: {
+      type: 'object',
+      properties: {
+        hint: {
+          type: 'string',
+          description: 'Short plain-text context shown with this question in the card and form.',
+        },
+        id: {
+          type: 'string',
+        },
+        type: {
+          type: 'string',
+          enum: ['single_choice', 'multiple_choice', 'text', 'confirmation'],
+        },
+        label: {
+          type: 'string',
+        },
+        required: {
+          type: 'boolean',
+        },
+        options: {
+          type: 'array',
+          items: {
+            type: 'string',
+          },
+        },
+        allow_custom: {
+          type: 'boolean',
+        },
+        depends_on: {
+          type: 'array',
+          items: {
+            type: 'string',
+          },
+          description: 'IDs of earlier answers which invalidate this answer when changed.',
+        },
+        suggestion: {
+          type: 'string',
+          description: 'Only configured text fields can offer an authored suggestion.',
+        },
+      },
+      required: ['id', 'type', 'label'],
+      additionalProperties: false,
+      description: 'One field in a human checkpoint',
       patternProperties: {
         '^x-': {},
       },
@@ -1687,6 +1867,13 @@ export const configSchema = {
           },
           description:
             'Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array)',
+        },
+        remoteToolTimeoutMs: {
+          type: 'number',
+          description: 'Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.',
+          minimum: 1,
+          maximum: 1500000,
+          multipleOf: 1,
         },
         disableTools: {
           type: 'boolean',
@@ -2300,7 +2487,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2315,14 +2502,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>':
+    'Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>': {
+    'Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>': {
       type: 'object',
       additionalProperties: false,
     },
@@ -3049,6 +3236,34 @@ export const configSchema = {
           description:
             "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)",
         },
+        transport: {
+          anyOf: [
+            {
+              $ref: '#/definitions/SshTransportConfig',
+            },
+            {
+              type: 'object',
+              properties: {
+                type: {
+                  type: 'string',
+                  const: 'socket',
+                },
+                path: {
+                  type: 'string',
+                },
+                target: {
+                  type: 'string',
+                },
+              },
+              required: ['type', 'path', 'target'],
+              additionalProperties: false,
+              patternProperties: {
+                '^x-': {},
+              },
+            },
+          ],
+          description: 'Remote execution is opt-in. SSH is supported only with Bubblewrap.',
+        },
         image: {
           type: 'string',
           description: 'Docker image to use (e.g., "node:20-alpine")',
@@ -3110,6 +3325,67 @@ export const configSchema = {
       },
       additionalProperties: false,
       description: 'Configuration for a single sandbox environment',
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    SshTransportConfig: {
+      type: 'object',
+      properties: {
+        type: {
+          type: 'string',
+          const: 'ssh',
+        },
+        host: {
+          type: 'string',
+          description: 'DNS name or IP address of the remote Linux host.',
+        },
+        user: {
+          type: 'string',
+          description: 'Unprivileged account on the remote host.',
+        },
+        identity_file: {
+          type: 'string',
+          description: 'Absolute path to the client identity on the Visor host.',
+        },
+        known_hosts_file: {
+          type: 'string',
+          description: 'Absolute path to a pinned known_hosts file on the Visor host.',
+        },
+        port: {
+          type: 'number',
+          description: 'SSH server port.',
+          minimum: 1,
+          maximum: 65535,
+          multipleOf: 1,
+        },
+        workspace_root: {
+          type: 'string',
+          description: 'Private parent directory on the remote host for per-run workspaces.',
+        },
+        resource_slice: {
+          type: 'string',
+          description:
+            'Operator-provisioned top-level systemd user slice shared across remote workspaces.',
+        },
+        exclusive: {
+          type: 'boolean',
+          description: 'Refuse overlapping commands sharing this private workspace root.',
+        },
+        source: {
+          type: 'string',
+          description: 'Trusted pre-staged directory on the remote host.',
+        },
+        source_mode: {
+          type: 'string',
+          enum: ['copy', 'readonly'],
+          description:
+            'Copy source into each workspace (default) or mount it read-only at /seed for commands.',
+        },
+      },
+      required: ['type', 'host', 'user', 'identity_file', 'known_hosts_file'],
+      additionalProperties: false,
+      description: 'Fixed SSH destination selected by the operator, never by workflow inputs.',
       patternProperties: {
         '^x-': {},
       },
@@ -3773,6 +4049,11 @@ export const configSchema = {
     StaticCronJob: {
       type: 'object',
       properties: {
+        ask_slack_user: {
+          type: 'string',
+          description:
+            'Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode.',
+        },
         schedule: {
           type: 'string',
           description: 'Cron expression (e.g., "0 9 * * 1" for every Monday at 9am)',

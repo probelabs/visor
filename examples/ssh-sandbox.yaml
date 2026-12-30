@@ -1,0 +1,28 @@
+version: "1.0"
+
+# Replace these values with your dedicated Linux account and local credential mounts.
+sandboxes:
+  linux:
+    engine: bubblewrap
+    network: false
+    transport:
+      type: ssh
+      host: linux.internal.example
+      user: visor
+      identity_file: /run/visor/id_ed25519
+      known_hosts_file: /run/visor/known_hosts
+
+steps:
+  prepare:
+    type: command
+    sandbox: linux
+    exec: uname -s > platform.txt
+  inspect:
+    type: command
+    sandbox: linux
+    depends_on: [prepare]
+    exec: cat platform.txt
+  report:
+    type: command
+    depends_on: [inspect]
+    exec: uname -s

@@ -398,6 +398,13 @@ export interface AIProviderConfig {
   allowEdit?: boolean;
   /** Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array) */
   allowedTools?: string[];
+  /**
+   * Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.
+   * @minimum 1
+   * @maximum 1500000
+   * @multipleOf 1
+   */
+  remoteToolTimeoutMs?: number;
   /** Disable all tools for raw AI mode (alternative to allowedTools: []) */
   disableTools?: boolean;
   /** Enable bash command execution (shorthand for bashConfig.enabled) */
@@ -593,9 +600,53 @@ export interface SubgraphConfig {
 }
 
 /**
- * Configuration for a single check
+ * One field in a human checkpoint
  */
+export interface InteractionQuestion {
+  /** Short plain-text context shown with this question in the card and form. */
+  hint?: string;
+  id: string;
+  type: 'single_choice' | 'multiple_choice' | 'text' | 'confirmation';
+  label: string;
+  required?: boolean;
+  options?: string[];
+  allow_custom?: boolean;
+  /** IDs of earlier answers which invalidate this answer when changed. */
+  depends_on?: string[];
+  /** Only configured text fields can offer an authored suggestion. */
+  suggestion?: string;
+}
+
+export interface InteractionConfig {
+  /** Slack AI replies. Structured collection remains the default for existing checks. */
+  replies?: 'structured' | 'conversational';
+  enabled: boolean;
+  /** Read a named layout from the completed step output, e.g. output.view. */
+  view_from?: string;
+  allowed_views?: ('progress' | 'result' | 'findings' | 'evidence')[];
+  update?: 'current' | 'new';
+  on?: 'completed';
+  fallback?: 'text';
+  /** Idle time allowed for the checkpoint, in seconds. */
+  timeout?: number;
+  presentation?: 'summary' | 'walk';
+  questions?: InteractionQuestion[];
+  /** Allow suggestions declared in static questions, never agent-supplied values. */
+  allow_accept_suggestion?: boolean;
+  /** Read evidence from a dependency declared on this check. */
+  details_from?: string;
+  /** Return a structured needs_input result for unattended runs. */
+  unattended?: 'return_needs_input';
+  /** Additional instructions for AI-generated questions only. */
+  instructions?: string;
+  /** Optional mapping from a verified output field to a reaction on the initiating message. */
+  reactions?: { field: string; map: Record<string, string> };
+}
+
+/** Configuration for a single check */
 export interface CheckConfig {
+  /** Optional interactive checkpoint or result marker. */
+  interaction?: InteractionConfig;
   /** Type of check to perform (defaults to 'ai' if not specified) */
   type?: ConfigCheckType;
   /** AI prompt for the check - can be inline string or file path (auto-detected) - required for AI checks */
@@ -966,6 +1017,12 @@ export interface CheckConfig {
   persist_worktree?: boolean;
   /** Sandbox name to use for this check (overrides workspace-level default) */
   sandbox?: string;
+  /** Require an explicitly configured sandbox for this check and prohibit host fallback. */
+  require_sandbox?: boolean;
+  /** Import a direct git-checkout dependency into /workspace/<step id> before remote execution. */
+  sandbox_checkout?: string;
+  /** Optional named text artifacts on a remote step after checkout. */
+  sandbox_checkpoint?: { source: string; files: string[]; ttl?: number; version: string };
   /** Per-step policy override (enterprise) */
   policy?: StepPolicyOverride;
 }
@@ -1551,6 +1608,8 @@ export interface SlackMessageTrigger {
  * These are always executed by the scheduler daemon
  */
 export interface StaticCronJob {
+  /** Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode. */
+  ask_slack_user?: string;
   /** Cron expression (e.g., "0 9 * * 1" for every Monday at 9am) */
   schedule: string;
   /** Workflow/check ID to run. Omit to treat inputs.text as a user message through the full pipeline. */

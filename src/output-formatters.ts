@@ -12,6 +12,11 @@ import { FailureConditionResult } from './types/config';
 import { extractTextFromJson } from './utils/json-text-extractor';
 
 export interface AnalysisResult {
+  needs_input?: {
+    step: string;
+    form: import('./interactions/questions').QuestionSet;
+    summary?: string;
+  };
   repositoryInfo: GitRepositoryInfo;
   reviewSummary: ReviewSummary;
   executionTime: number;

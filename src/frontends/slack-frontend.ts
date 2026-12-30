@@ -1,3 +1,5 @@
+import { ResultCards } from '../slack/result-card';
+import { currentInteraction } from '../interactions/run';
 /**
  * Slack Frontend for Visor workflows.
  *
@@ -61,6 +63,8 @@ export class SlackFrontend implements Frontend {
   private doneName: string = 'thumbsup';
   private errorNotified: boolean = false;
   private executionFailed = false;
+  private awaitingInput = false;
+  private mappedOutcome = false;
   private pendingReplies = new Set<Promise<void>>();
   private incompleteWorkflows = new Set<string>();
   private cachedTraceInfo: { traceId: string; spanId: string } | null = null;
@@ -114,15 +118,74 @@ export class SlackFrontend implements Frontend {
       }
     } catch {}
 
+    const cards = new ResultCards();
     // Listen to check lifecycle; we only post on completion/error (no queued placeholders)
     this.subs.push(
       bus.on('CheckCompleted', async (env: any) => {
         const ev = (env && env.payload) || env;
+        if (currentInteraction()?.waiting?.step === ev.checkId && ev.result?.awaitingHumanInput) {
+          this.awaitingInput = true;
+          return;
+        }
+        const mapping = (ctx.config as import('../types/config').VisorConfig)?.checks?.[ev.checkId]
+          ?.interaction;
+        if (
+          mapping?.enabled &&
+          mapping.reactions &&
+          (
+            (ctx.config as import('../types/config').VisorConfig)?.slack as {
+              reactions?: { enabled?: boolean };
+            }
+          )?.reactions?.enabled !== false
+        ) {
+          this.mappedOutcome = true;
+          const { field, map } = mapping.reactions;
+          const outcome = ev.result?.output?.[field];
+          const origin = this.getInboundSlackPayload(ctx)?.event;
+          if (
+            typeof outcome === 'string' &&
+            Object.hasOwn(map, outcome) &&
+            /^[a-z0-9_+-]{1,64}$/.test(map[outcome]) &&
+            !ev.result?.issues?.length &&
+            ev.result?.output?.success !== false &&
+            origin?.channel &&
+            origin.ts
+          ) {
+            const request = this.getSlack(ctx)?.reactions?.add?.({
+              channel: origin.channel,
+              timestamp: origin.thread_ts || origin.ts,
+              name: map[outcome],
+            });
+            if (request) {
+              const pending = Promise.resolve(request)
+                .then(() => {})
+                .catch(() => ctx.logger.warn('[slack-frontend] outcome reaction failed'));
+              this.pendingReplies.add(pending);
+              void pending.finally(() => this.pendingReplies.delete(pending));
+            }
+          }
+        }
         // Record the outcome before any async posts, including live-update mode.
         if (executionFailureMessage(ev.result?.issues)) this.executionFailed = true;
         if ((ctx.config as any)?.checks?.[ev.checkId]?.type === 'workflow') {
           if (ev.result?.output?.success === false) this.incompleteWorkflows.add(ev.checkId);
           else this.incompleteWorkflows.delete(ev.checkId);
+        }
+        if (mapping?.enabled && mapping.view_from) {
+          const origin = this.getInboundSlackPayload(ctx)?.event;
+          const client = this.getSlack(ctx);
+          if (client && origin?.channel && origin.ts) {
+            const pending = cards
+              .publish(client, origin.channel, origin.thread_ts || origin.ts, mapping, ev.result)
+              .catch(() => {
+                ctx.logger.warn('[slack-frontend] Could not deliver workflow summary');
+              });
+            this.pendingReplies.add(pending);
+            await pending;
+            this.pendingReplies.delete(pending);
+            await this.maybePostExecutionFailure(ctx, ev.checkId, ev.result).catch(() => {});
+            return;
+          }
         }
         // For chat-style AI checks, post direct replies into the Slack thread
         const reply = this.maybePostDirectReply(ctx, ev.checkId, ev.result).catch(() => {});
@@ -509,7 +572,14 @@ export class SlackFrontend implements Frontend {
           name: this.ackName,
         });
       } catch {}
-      if (this.executionFailed || this.errorNotified || this.incompleteWorkflows.size) return;
+      if (
+        this.mappedOutcome ||
+        this.awaitingInput ||
+        this.executionFailed ||
+        this.errorNotified ||
+        this.incompleteWorkflows.size
+      )
+        return;
       await slack.reactions.add({
         channel: this.ackRef.channel,
         timestamp: this.ackRef.ts,

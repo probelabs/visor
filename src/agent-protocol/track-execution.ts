@@ -178,6 +178,8 @@ export type TaskSource =
   | 'test';
 
 export interface TrackExecutionOptions {
+  resumeTaskId?: string;
+  onInputRequired?: () => Promise<boolean>;
   taskStore: TaskStore;
   source: TaskSource;
   workflowId?: string;
@@ -224,21 +226,27 @@ export async function trackExecution<T>(
   const traceFile =
     source === 'scheduler' ? undefined : process.env.VISOR_FALLBACK_TRACE_FILE || undefined;
 
-  const task = taskStore.createTask({
-    contextId: crypto.randomUUID(),
-    requestMessage,
-    workflowId,
-    requestMetadata: {
-      source,
-      instance_id: getInstanceId(),
-      visor_version: process.env.VISOR_VERSION || getPackageVersion(),
-      ...(process.env.VISOR_COMMIT_SHORT ? { visor_commit: process.env.VISOR_COMMIT_SHORT } : {}),
-      trace_id: activeTaskTraceId(),
-      ...(traceFile ? { trace_file: traceFile } : {}),
-      ...metadata,
-    },
-  });
+  const task = opts.resumeTaskId
+    ? taskStore.getTask(opts.resumeTaskId)
+    : taskStore.createTask({
+        contextId: crypto.randomUUID(),
+        requestMessage,
+        workflowId,
+        requestMetadata: {
+          source,
+          instance_id: getInstanceId(),
+          visor_version: process.env.VISOR_VERSION || getPackageVersion(),
+          ...(process.env.VISOR_COMMIT_SHORT
+            ? { visor_commit: process.env.VISOR_COMMIT_SHORT }
+            : {}),
+          trace_id: activeTaskTraceId(),
+          ...(traceFile ? { trace_file: traceFile } : {}),
+          ...metadata,
+        },
+      });
 
+  if (!task || (opts.resumeTaskId && task.status.state !== 'input_required'))
+    throw Error('Task is not waiting for input');
   const instanceId = getInstanceId();
   return await logger.withTaskContext(task.id, async () => {
     taskStore.updateTaskState(task.id, 'working');
@@ -368,6 +376,15 @@ export async function trackExecution<T>(
         return { task, result };
       }
 
+      if (await opts.onInputRequired?.()) {
+        await liveUpdateManager?.pause('Waiting for your response in this thread.');
+        return { task, result };
+      }
+      if ((result as any)?.needs_input?.form && summary) {
+        taskStore.updateTaskState(task.id, 'input_required');
+        await liveUpdateManager?.pause('Workflow paused for input.');
+        return { task, result };
+      }
       // Extract response text via multi-pass extraction.
       let responseText = 'Execution completed';
       try {

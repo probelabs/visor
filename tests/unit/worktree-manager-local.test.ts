@@ -5,6 +5,9 @@ import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
 import { WorktreeManager } from '../../src/utils/worktree-manager';
 
+// Exercise real Git/child processes, including their lifetime on timeout.
+jest.unmock('child_process');
+
 jest.setTimeout(30_000);
 
 function createCommittedRepository(
@@ -46,6 +49,76 @@ describe('WorktreeManager local sources and persistence', () => {
 
   afterEach(() => {
     fs.rmSync(basePath, { recursive: true, force: true });
+  });
+
+  it('keeps pinned revisions shallow across cold, warm and reused worktrees without changing full history', async () => {
+    const source = createCommittedRepository();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+    const next = (message: string) => {
+      git(source.root, 'commit', '--allow-empty', '--no-gpg-sign', '-qm', message);
+      return git(source.root, 'rev-parse', 'HEAD');
+    };
+    try {
+      const parent = next('parent');
+      const pinned = next('pin');
+      const tip = next('tip');
+      const checkout = (fetchDepth: number, sessionId = 'one', ref = pinned) =>
+        manager.createWorktree(source.root, source.root, ref, {
+          fetchDepth,
+          sessionId,
+          cacheStrategy: 'background',
+          refreshInterval: '5m',
+        });
+
+      const full = await checkout(0);
+      const cold = await checkout(1);
+      expect(cold.path).not.toBe(full.path);
+      expect(git(cold.path, 'rev-list', '--all')).toBe(pinned);
+      const [warm, concurrent] = await Promise.all([
+        checkout(1, 'two', tip),
+        checkout(1, 'three', parent),
+      ]);
+      expect(concurrent.commit).toBe(parent);
+      const reused = await checkout(1);
+      expect(reused.path).toBe(cold.path);
+      for (const run of [cold, warm, concurrent, reused]) {
+        expect(git(run.path, 'rev-parse', 'HEAD')).toBe(run.commit);
+        expect(git(run.path, 'rev-parse', '--is-shallow-repository')).toBe('true');
+        expect(git(run.path, 'rev-list', '--count', 'HEAD')).toBe('1');
+      }
+      expect(warm.commit).toBe(tip);
+      expect(reused.commit).toBe(pinned);
+      const two = await checkout(2);
+      expect(git(two.path, 'rev-list', '--count', 'HEAD')).toBe('2');
+      expect(git(full.path, 'rev-list', '--count', 'HEAD')).toBe('3');
+      expect(git(full.path, 'rev-parse', '--is-shallow-repository')).toBe('false');
+      const missing = checkout(1, 'missing', 'a'.repeat(40));
+      const after = checkout(1, 'after', tip);
+      await expect(missing).rejects.toThrow('unavailable');
+      expect((await after).commit).toBe(tip);
+    } finally {
+      source.cleanup();
+    }
+  });
+
+  it('refreshes a branch at the configured depth even without background snapshots', async () => {
+    const source = createCommittedRepository();
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+    try {
+      const branch = git(source.root, 'branch', '--show-current');
+      const checkout = () =>
+        manager.createWorktree(source.root, source.root, branch, { fetchDepth: 1 });
+      const first = await checkout();
+      git(source.root, 'commit', '--allow-empty', '--no-gpg-sign', '-qm', 'next');
+      const second = await checkout();
+      expect(second.path).toBe(first.path);
+      expect(second.commit).toBe(git(source.root, 'rev-parse', 'HEAD'));
+      expect(git(second.path, 'rev-list', '--count', 'HEAD')).toBe('1');
+    } finally {
+      source.cleanup();
+    }
   });
 
   it('isolates published snapshots without fetching or rewriting the previous worktree', async () => {

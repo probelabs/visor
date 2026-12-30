@@ -106,6 +106,21 @@ describe('scheduler result tracking', () => {
     }
   });
 
+  it('suppresses repeat scheduled seconds after fast jobs finish', async () => {
+    const { scheduler } = setup([]);
+    scheduler.visorConfig.scheduler = { recover_missed_ticks: true };
+    scheduler.runningTicks = new Set();
+    const execute = jest.fn().mockResolvedValue(undefined);
+    const tick = scheduler.tickHandler('a', execute);
+    await tick(new Date(1210));
+    await tick(new Date(1230));
+    expect(execute).toHaveBeenCalledTimes(1);
+    await scheduler.tickHandler('b', execute)(new Date(1230));
+    await tick(new Date(2050));
+    await tick('manual');
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
   it('coalesces late callbacks per job and releases the slot even on failure', async () => {
     const { scheduler } = setup([]);
     scheduler.visorConfig.scheduler = { recover_missed_ticks: true };

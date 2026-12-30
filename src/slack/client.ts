@@ -49,18 +49,30 @@ export class SlackClient {
     },
   };
 
+  async openModal(trigger_id: string, view: unknown): Promise<void> {
+    const res = (await this.api('views.open', { trigger_id, view })) as { ok: boolean };
+    if (!res.ok) throw Error('Could not open Slack modal');
+  }
+
   public readonly chat = {
     postMessage: async ({
       channel,
       text,
       thread_ts,
+      blocks,
     }: {
       channel: string;
       text: string;
       thread_ts?: string;
+      blocks?: unknown[];
     }) => {
       try {
-        const resp: any = await this.api('chat.postMessage', { channel, text, thread_ts });
+        const resp: any = await this.api('chat.postMessage', {
+          channel,
+          text,
+          thread_ts,
+          ...(blocks ? { blocks, unfurl_links: false, unfurl_media: false } : {}),
+        });
         if (!resp || resp.ok !== true) {
           const err = (resp && resp.error) || 'unknown_error';
           const warnings = Array.isArray(resp?.response_metadata?.warnings)
@@ -102,9 +114,24 @@ export class SlackClient {
         };
       }
     },
-    update: async ({ channel, ts, text }: { channel: string; ts: string; text: string }) => {
+    update: async ({
+      channel,
+      ts,
+      text,
+      blocks,
+    }: {
+      channel: string;
+      ts: string;
+      text: string;
+      blocks?: unknown[];
+    }) => {
       try {
-        const resp: any = await this.api('chat.update', { channel, ts, text });
+        const resp: any = await this.api('chat.update', {
+          channel,
+          ts,
+          text,
+          ...(blocks ? { blocks } : {}),
+        });
         if (!resp || resp.ok !== true) {
           const err = (resp && resp.error) || 'unknown_error';
           const warnings = Array.isArray(resp?.response_metadata?.warnings)
@@ -166,12 +193,14 @@ export class SlackClient {
       return 'UNKNOWN_BOT';
     }
     // Cache bot_id (different from user_id) for self-message detection on bot_message events
+    this.workspaceId = resp.team_id;
     if (resp.bot_id) this._botId = String(resp.bot_id);
     return String(resp.user_id);
   }
 
   /** The bot's bot_id (from auth.test), used to detect own bot_message events */
   _botId?: string;
+  workspaceId?: string;
 
   /**
    * Fetch user info from Slack API.
@@ -181,6 +210,7 @@ export class SlackClient {
     ok: boolean;
     user?: {
       id: string;
+      team_id?: string;
       name?: string; // username
       real_name?: string; // full name
       email?: string; // requires users:read.email scope
@@ -194,7 +224,8 @@ export class SlackClient {
     };
   }> {
     try {
-      const resp: any = await this.api('users.info', { user: userId });
+      // Slack returns user_not_found when this method gets a JSON POST body.
+      const resp: any = await this.apiForm('users.info', { user: userId });
       if (!resp || resp.ok !== true || !resp.user) {
         return { ok: false };
       }
@@ -202,6 +233,7 @@ export class SlackClient {
         ok: true,
         user: {
           id: resp.user.id,
+          team_id: resp.user.team_id,
           name: resp.user.name,
           real_name: resp.user.real_name || resp.user.profile?.real_name,
           email: resp.user.profile?.email,

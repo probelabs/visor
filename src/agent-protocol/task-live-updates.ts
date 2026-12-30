@@ -144,7 +144,7 @@ export interface TaskLiveUpdateContext {
   sink: TaskLiveUpdateSink;
   config: RequiredTaskLiveUpdatesConfig;
   onPostedRef?: (ref: Record<string, unknown>) => void;
-  appendHistory?: (text: string, stage: 'started' | 'progress' | 'completed' | 'failed') => void;
+  appendHistory?: (text: string, stage: 'started' | 'progress' | 'input_required' | 'completed' | 'failed') => void;
 }
 
 export interface RequiredTaskLiveUpdatesConfig {
@@ -256,6 +256,23 @@ export class TaskLiveUpdateManager {
     }, DEFAULT_TASK_LIVE_UPDATE_FIRST_UPDATE_DELAY_SECONDS * 1000);
     if (typeof (this.firstTickTimer as any)?.unref === 'function') {
       (this.firstTickTimer as any).unref();
+    }
+  }
+
+  async pause(text: string): Promise<void> {
+    if (this.completed) return;
+    this.completed = true;
+    this.stop();
+    await this.waitForInflightSinkPublishes();
+    try {
+      // The interaction card has already been delivered. Only edit an existing
+      // progress message, so short tasks do not post a second waiting notice.
+      if (this.lastPostedMessage) {
+        this.recordSinkRef(await this.ctx.sink.update(this.decorateText(text)));
+      }
+      this.ctx.appendHistory?.(text, 'input_required');
+    } catch {
+      logger.warn('[TaskLiveUpdates] Could not update the waiting status');
     }
   }
 

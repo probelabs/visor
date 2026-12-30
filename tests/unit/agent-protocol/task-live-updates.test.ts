@@ -207,6 +207,41 @@ describe('task-live-updates', () => {
     expect(sink.complete).toHaveBeenCalledWith('Final answer');
   });
 
+  it.each([true, false])('pauses without announcing success (progress posted %s)', async progress => {
+    jest.useFakeTimers();
+    const sink = {
+      kind: 'test',
+      start: jest.fn(async () => null),
+      update: jest.fn(async () => null),
+      complete: jest.fn(async () => null),
+      fail: jest.fn(async () => null),
+    };
+    const appendHistory = jest.fn();
+    const manager = new TaskLiveUpdateManager(
+      {
+        taskId: 'waiting',
+        requestText: 'Draft',
+        traceRef: '/tmp/trace.ndjson',
+        sink,
+        appendHistory,
+        config: resolveTaskLiveUpdatesConfig(true)!,
+      },
+      {
+        serializeTrace: jest.fn(async () => 'trace'),
+        extractSkillMetadata: jest.fn(async () => undefined),
+        summarizeProgress: jest.fn(async () => 'Reading'),
+      }
+    );
+    await manager.start();
+    if (progress) await manager.tick();
+    await manager.pause('Waiting');
+    await manager.complete('Stale');
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(sink.update).toHaveBeenCalledTimes(progress ? 2 : 0);
+    expect(sink.complete).not.toHaveBeenCalled();
+    expect(appendHistory).toHaveBeenLastCalledWith('Waiting', 'input_required');
+  });
+
   it('suppresses a generic completion fallback when work finishes before the first tick', async () => {
     jest.useFakeTimers();
 

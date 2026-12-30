@@ -4,6 +4,7 @@ Visor provides bidirectional Slack integration through Socket Mode, enabling int
 
 ## Table of Contents
 
+- [Ask for decisions and resume a task](interactions.md)
 - [Overview](#overview)
 - [Prerequisites](#prerequisites)
 - [Configuration](#configuration)

@@ -6,6 +6,7 @@ import type { Activity, ConversationReference } from 'botbuilder';
 import type { NormalizedMessage, ConversationContext } from '../types/bot';
 
 export interface TeamsMessageInfo {
+  submission?: Record<string, unknown> & { visor: { id: string; rev: number; op: string } };
   activityId: string;
   conversationId: string;
   conversationType: 'personal' | 'groupChat' | 'channel';
@@ -90,7 +91,15 @@ export class TeamsAdapter {
       }
     }
 
-    if (!text) return null;
+    const a = activity.value?.visor;
+    if (
+      a &&
+      (typeof a.id !== 'string' ||
+        !Number.isSafeInteger(a.rev) ||
+        !['edit', 'confirm', 'stop', 'review'].includes(a.op))
+    )
+      return null;
+    if (!text && !a) return null;
 
     const conversationType =
       (activity.conversation?.conversationType as 'personal' | 'groupChat' | 'channel') ||
@@ -101,6 +110,7 @@ export class TeamsAdapter {
     ) as ConversationReference;
 
     return {
+      ...(a ? { submission: activity.value } : {}),
       activityId: activity.id || '',
       conversationId: activity.conversation?.id || '',
       conversationType,

@@ -667,6 +667,10 @@ export declare const configSchema: {
         readonly CheckConfig: {
             readonly type: "object";
             readonly properties: {
+                readonly interaction: {
+                    readonly $ref: "#/definitions/InteractionConfig";
+                    readonly description: "Optional interactive checkpoint or result marker.";
+                };
                 readonly type: {
                     readonly $ref: "#/definitions/ConfigCheckType";
                     readonly description: "Type of check to perform (defaults to 'ai' if not specified)";
@@ -1211,7 +1215,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1227,7 +1231,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1307,6 +1311,40 @@ export declare const configSchema: {
                     readonly type: "string";
                     readonly description: "Sandbox name to use for this check (overrides workspace-level default)";
                 };
+                readonly require_sandbox: {
+                    readonly type: "boolean";
+                    readonly description: "Require an explicitly configured sandbox for this check and prohibit host fallback.";
+                };
+                readonly sandbox_checkout: {
+                    readonly type: "string";
+                    readonly description: "Import a direct git-checkout dependency into /workspace/<step id> before remote execution.";
+                };
+                readonly sandbox_checkpoint: {
+                    readonly type: "object";
+                    readonly properties: {
+                        readonly source: {
+                            readonly type: "string";
+                        };
+                        readonly files: {
+                            readonly type: "array";
+                            readonly items: {
+                                readonly type: "string";
+                            };
+                        };
+                        readonly ttl: {
+                            readonly type: "number";
+                        };
+                        readonly version: {
+                            readonly type: "string";
+                        };
+                    };
+                    readonly required: readonly ["source", "files", "version"];
+                    readonly additionalProperties: false;
+                    readonly description: "Optional named text artifacts on a remote step after checkout.";
+                    readonly patternProperties: {
+                        readonly '^x-': {};
+                    };
+                };
                 readonly policy: {
                     readonly $ref: "#/definitions/StepPolicyOverride";
                     readonly description: "Per-step policy override (enterprise)";
@@ -1314,6 +1352,143 @@ export declare const configSchema: {
             };
             readonly additionalProperties: false;
             readonly description: "Configuration for a single check";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly InteractionConfig: {
+            readonly type: "object";
+            readonly properties: {
+                readonly replies: {
+                    readonly type: "string";
+                    readonly enum: readonly ["structured", "conversational"];
+                    readonly description: "Slack AI replies. Structured collection remains the default for existing checks.";
+                };
+                readonly enabled: {
+                    readonly type: "boolean";
+                };
+                readonly view_from: {
+                    readonly type: "string";
+                    readonly description: "Read a named layout from the completed step output, e.g. output.view.";
+                };
+                readonly allowed_views: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                        readonly enum: readonly ["progress", "result", "findings", "evidence"];
+                    };
+                };
+                readonly update: {
+                    readonly type: "string";
+                    readonly enum: readonly ["current", "new"];
+                };
+                readonly on: {
+                    readonly type: "string";
+                    readonly const: "completed";
+                };
+                readonly fallback: {
+                    readonly type: "string";
+                    readonly const: "text";
+                };
+                readonly timeout: {
+                    readonly type: "number";
+                    readonly description: "Idle time allowed for the checkpoint, in seconds.";
+                };
+                readonly presentation: {
+                    readonly type: "string";
+                    readonly enum: readonly ["summary", "walk"];
+                };
+                readonly questions: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly $ref: "#/definitions/InteractionQuestion";
+                    };
+                };
+                readonly allow_accept_suggestion: {
+                    readonly type: "boolean";
+                    readonly description: "Allow suggestions declared in static questions, never agent-supplied values.";
+                };
+                readonly details_from: {
+                    readonly type: "string";
+                    readonly description: "Read evidence from a dependency declared on this check.";
+                };
+                readonly unattended: {
+                    readonly type: "string";
+                    readonly const: "return_needs_input";
+                    readonly description: "Return a structured needs_input result for unattended runs.";
+                };
+                readonly instructions: {
+                    readonly type: "string";
+                    readonly description: "Additional instructions for AI-generated questions only.";
+                };
+                readonly reactions: {
+                    readonly type: "object";
+                    readonly properties: {
+                        readonly field: {
+                            readonly type: "string";
+                        };
+                        readonly map: {
+                            readonly $ref: "#/definitions/Record%3Cstring%2Cstring%3E";
+                        };
+                    };
+                    readonly required: readonly ["field", "map"];
+                    readonly additionalProperties: false;
+                    readonly description: "Optional mapping from a verified output field to a reaction on the initiating message.";
+                    readonly patternProperties: {
+                        readonly '^x-': {};
+                    };
+                };
+            };
+            readonly required: readonly ["enabled"];
+            readonly additionalProperties: false;
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly InteractionQuestion: {
+            readonly type: "object";
+            readonly properties: {
+                readonly hint: {
+                    readonly type: "string";
+                    readonly description: "Short plain-text context shown with this question in the card and form.";
+                };
+                readonly id: {
+                    readonly type: "string";
+                };
+                readonly type: {
+                    readonly type: "string";
+                    readonly enum: readonly ["single_choice", "multiple_choice", "text", "confirmation"];
+                };
+                readonly label: {
+                    readonly type: "string";
+                };
+                readonly required: {
+                    readonly type: "boolean";
+                };
+                readonly options: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                    };
+                };
+                readonly allow_custom: {
+                    readonly type: "boolean";
+                };
+                readonly depends_on: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "string";
+                    };
+                    readonly description: "IDs of earlier answers which invalidate this answer when changed.";
+                };
+                readonly suggestion: {
+                    readonly type: "string";
+                    readonly description: "Only configured text fields can offer an authored suggestion.";
+                };
+            };
+            readonly required: readonly ["id", "type", "label"];
+            readonly additionalProperties: false;
+            readonly description: "One field in a human checkpoint";
             readonly patternProperties: {
                 readonly '^x-': {};
             };
@@ -1525,6 +1700,13 @@ export declare const configSchema: {
                         readonly type: "string";
                     };
                     readonly description: "Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array)";
+                };
+                readonly remoteToolTimeoutMs: {
+                    readonly type: "number";
+                    readonly description: "Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.";
+                    readonly minimum: 1;
+                    readonly maximum: 1500000;
+                    readonly multipleOf: 1;
                 };
                 readonly disableTools: {
                     readonly type: "boolean";
@@ -2114,7 +2296,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2129,13 +2311,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-19334-36068-src_types_config.ts-0-69157>': {
+        readonly 'Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };
@@ -2839,6 +3021,31 @@ export declare const configSchema: {
                     readonly enum: readonly ["docker", "bubblewrap", "seatbelt"];
                     readonly description: "Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec)";
                 };
+                readonly transport: {
+                    readonly anyOf: readonly [{
+                        readonly $ref: "#/definitions/SshTransportConfig";
+                    }, {
+                        readonly type: "object";
+                        readonly properties: {
+                            readonly type: {
+                                readonly type: "string";
+                                readonly const: "socket";
+                            };
+                            readonly path: {
+                                readonly type: "string";
+                            };
+                            readonly target: {
+                                readonly type: "string";
+                            };
+                        };
+                        readonly required: readonly ["type", "path", "target"];
+                        readonly additionalProperties: false;
+                        readonly patternProperties: {
+                            readonly '^x-': {};
+                        };
+                    }];
+                    readonly description: "Remote execution is opt-in. SSH is supported only with Bubblewrap.";
+                };
                 readonly image: {
                     readonly type: "string";
                     readonly description: "Docker image to use (e.g., \"node:20-alpine\")";
@@ -2900,6 +3107,65 @@ export declare const configSchema: {
             };
             readonly additionalProperties: false;
             readonly description: "Configuration for a single sandbox environment";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly SshTransportConfig: {
+            readonly type: "object";
+            readonly properties: {
+                readonly type: {
+                    readonly type: "string";
+                    readonly const: "ssh";
+                };
+                readonly host: {
+                    readonly type: "string";
+                    readonly description: "DNS name or IP address of the remote Linux host.";
+                };
+                readonly user: {
+                    readonly type: "string";
+                    readonly description: "Unprivileged account on the remote host.";
+                };
+                readonly identity_file: {
+                    readonly type: "string";
+                    readonly description: "Absolute path to the client identity on the Visor host.";
+                };
+                readonly known_hosts_file: {
+                    readonly type: "string";
+                    readonly description: "Absolute path to a pinned known_hosts file on the Visor host.";
+                };
+                readonly port: {
+                    readonly type: "number";
+                    readonly description: "SSH server port.";
+                    readonly minimum: 1;
+                    readonly maximum: 65535;
+                    readonly multipleOf: 1;
+                };
+                readonly workspace_root: {
+                    readonly type: "string";
+                    readonly description: "Private parent directory on the remote host for per-run workspaces.";
+                };
+                readonly resource_slice: {
+                    readonly type: "string";
+                    readonly description: "Operator-provisioned top-level systemd user slice shared across remote workspaces.";
+                };
+                readonly exclusive: {
+                    readonly type: "boolean";
+                    readonly description: "Refuse overlapping commands sharing this private workspace root.";
+                };
+                readonly source: {
+                    readonly type: "string";
+                    readonly description: "Trusted pre-staged directory on the remote host.";
+                };
+                readonly source_mode: {
+                    readonly type: "string";
+                    readonly enum: readonly ["copy", "readonly"];
+                    readonly description: "Copy source into each workspace (default) or mount it read-only at /seed for commands.";
+                };
+            };
+            readonly required: readonly ["type", "host", "user", "identity_file", "known_hosts_file"];
+            readonly additionalProperties: false;
+            readonly description: "Fixed SSH destination selected by the operator, never by workflow inputs.";
             readonly patternProperties: {
                 readonly '^x-': {};
             };
@@ -3554,6 +3820,10 @@ export declare const configSchema: {
         readonly StaticCronJob: {
             readonly type: "object";
             readonly properties: {
+                readonly ask_slack_user: {
+                    readonly type: "string";
+                    readonly description: "Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode.";
+                };
                 readonly schedule: {
                     readonly type: "string";
                     readonly description: "Cron expression (e.g., \"0 9 * * 1\" for every Monday at 9am)";

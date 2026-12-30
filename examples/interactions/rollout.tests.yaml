@@ -1,0 +1,52 @@
+# Run with visor test --config examples/interactions/rollout.tests.yaml
+version: "1.0"
+checks:
+  scope:
+    type: human-input
+    prompt: Choose a rollout
+    interaction:
+      enabled: true
+      questions:
+        - { id: approach, type: single_choice, label: Which rollout?, options: [Gradual, Immediate] }
+        - { id: reason, type: text, label: Why this rollout? }
+  finish:
+    type: script
+    depends_on: [scope]
+    content: |
+      const answer = outputs.scope.answers;
+      return {text: answer.approach + ' because ' + answer.reason, verdict: answer.approach};
+    interaction:
+      enabled: true
+      reactions:
+        field: verdict
+        map: { Gradual: seedling, Immediate: rocket }
+tests:
+  cases:
+    - name: choose-restart-then-answer
+      slack_scenario:
+        - mention: Plan the rollout
+          expect: {state: input_required, added: [eyes], removed: [eyes], buttons: ["A. Gradual", "Answer in form", Stop]}
+        - click: A. Gradual
+          expect: {state: input_required, text: Gradual}
+        - restart: true
+          expect: {state: input_required, added: []}
+        - reply: we need feedback
+          expect: {buttons: [Confirm answers]}
+        - click: Confirm answers
+          expect: {state: completed, result: Gradual because we need feedback, added: [seedling]}
+    - name: answer-in-a-form
+      slack_scenario:
+        - mention: Plan the rollout
+          expect: {state: input_required}
+        - click: Answer in form
+          expect: {fields: [approach, reason]}
+        - submit: {approach: Immediate, reason: everyone is ready}
+          expect: {buttons: [Confirm answers]}
+        - click: Confirm answers
+          expect: {state: completed, result: Immediate because everyone is ready, added: [rocket]}
+    - name: stop-before-decision
+      slack_scenario:
+        - mention: Plan the rollout
+          expect: {state: input_required}
+        - click: Stop
+          expect: {state: canceled, added: []}

@@ -35,6 +35,9 @@ import type {
 } from './governed-graph-terminal-receipt';
 
 export { StateMachineExecutionEngine };
+export { SshSandbox } from './sandbox/ssh-sandbox';
+export { connectRemoteTools } from './sandbox/remote-ai-tools';
+export type { SandboxConfig, SandboxExecOptions, SandboxExecResult } from './sandbox/types';
 export type { VisorConfig, TagFilter, HumanInputRequest, ExecutionContext };
 export type { GeneratedDispatchGate, GeneratedDispatchGateDecision };
 export type {

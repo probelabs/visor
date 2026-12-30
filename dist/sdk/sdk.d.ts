@@ -1,4 +1,7 @@
+import * as node_stream from 'node:stream';
+import { Readable } from 'node:stream';
 import * as _octokit_rest from '@octokit/rest';
+import { ProbeAgentOptions } from '@probelabs/probe';
 
 interface PRDiff {
     filename: string;
@@ -36,6 +39,80 @@ interface PRInfo {
     labels?: string[];
 }
 
+interface SkillBundle {
+    root: string;
+    sha256: string;
+    activate?: string;
+    allow: string[];
+    resources: string[];
+}
+
+declare function responseRecoveryOptions(value: unknown, canRecover?: () => boolean): {
+    instruction: string;
+    readOnlyTools: string[];
+    canRecover: (() => boolean) | undefined;
+    validate(raw: string): boolean;
+} | undefined;
+
+interface AIReviewConfig {
+    /** Resolved by the host policy, never copied from YAML. */
+    skillBundle?: SkillBundle;
+    requireSkillToolSuccess?: boolean;
+    apiKey?: string;
+    model?: string;
+    timeout?: number;
+    /** Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000. */
+    remoteToolTimeoutMs?: number;
+    maxIterations?: number;
+    provider?: 'google' | 'anthropic' | 'openai' | 'bedrock' | 'mock' | 'claude-code' | 'codex';
+    /** Closed Probe/Codex execution profile for ordinary governed AI work. */
+    codexExecutionProfile?: 'luna-xhigh-readonly-v1' | 'luna-xhigh-isolated-writer-v1';
+    /** Explicit opt-in Probe transport selected by native onboarding. */
+    governedCodexTransport?: 'exec-jsonl-default-auth-v1';
+    /** Absolute caller-selected Codex executable for the selected transport. */
+    codexBin?: string;
+    /** Caller-supplied SHA-256 (bare or sha256:-prefixed). */
+    codexSha256?: string;
+    /** Internal provenance selector bound by AICheckProvider from a git-checkout dependency. */
+    codexWorkingDirectoryFrom?: string;
+    debug?: boolean;
+    tools?: Array<{
+        name: string;
+        [key: string]: unknown;
+    }>;
+    mcpServers?: Record<string, McpServerConfig>;
+    enableDelegate?: boolean;
+    enableTasks?: boolean;
+    enableExecutePlan?: boolean;
+    promptType?: string;
+    systemPrompt?: string;
+    customPrompt?: string;
+    retry?: AIRetryConfig;
+    fallback?: AIFallbackConfig;
+    allowEdit?: boolean;
+    allowedTools?: string[];
+    disableTools?: boolean;
+    allowBash?: boolean;
+    bashConfig?: BashConfig;
+    search_delegate_provider?: string;
+    search_delegate_model?: string;
+    path?: string;
+    cwd?: string;
+    workspacePath?: string;
+    allowedFolders?: string[];
+    completionPrompt?: string;
+    responseRecovery?: ReturnType<typeof responseRecoveryOptions>;
+    /** Shared concurrency limiter for global AI call gating */
+    concurrencyLimiter?: any;
+    aiTimeout?: number;
+    timeoutBehavior?: 'graceful' | 'negotiated';
+    negotiatedTimeoutBudget?: number;
+    negotiatedTimeoutMaxRequests?: number;
+    negotiatedTimeoutMaxPerRequest?: number;
+    gracefulStopDeadline?: number;
+    /** Custom headers to include in AI provider HTTP requests (e.g., for API gateway session tracking). */
+    headers?: Record<string, string>;
+}
 interface AIDebugInfo {
     /** The prompt sent to the AI */
     prompt: string;
@@ -154,10 +231,6 @@ interface StepPolicyOverride {
 }
 
 /**
- * Types for sandbox execution environments (Docker and Bubblewrap)
- */
-
-/**
  * Cache configuration for sandbox volumes
  */
 interface SandboxCacheConfig {
@@ -192,12 +265,47 @@ interface SandboxBindPath {
     /** Mount as read-only (default: true) */
     read_only?: boolean;
 }
+/** Fixed SSH destination selected by the operator, never by workflow inputs. */
+interface SshTransportConfig {
+    type: 'ssh';
+    /** DNS name or IP address of the remote Linux host. */
+    host: string;
+    /** Unprivileged account on the remote host. */
+    user: string;
+    /** Absolute path to the client identity on the Visor host. */
+    identity_file: string;
+    /** Absolute path to a pinned known_hosts file on the Visor host. */
+    known_hosts_file: string;
+    /**
+     * SSH server port.
+     * @minimum 1
+     * @maximum 65535
+     * @multipleOf 1
+     */
+    port?: number;
+    /** Private parent directory on the remote host for per-run workspaces. */
+    workspace_root?: string;
+    /** Operator-provisioned top-level systemd user slice shared across remote workspaces. */
+    resource_slice?: string;
+    /** Refuse overlapping commands sharing this private workspace root. */
+    exclusive?: boolean;
+    /** Trusted pre-staged directory on the remote host. */
+    source?: string;
+    /** Copy source into each workspace (default) or mount it read-only at /seed for commands. */
+    source_mode?: 'copy' | 'readonly';
+}
 /**
  * Configuration for a single sandbox environment
  */
 interface SandboxConfig {
     /** Sandbox engine type: 'docker' (default), 'bubblewrap' (Linux namespaces), or 'seatbelt' (macOS sandbox-exec) */
     engine?: 'docker' | 'bubblewrap' | 'seatbelt';
+    /** Remote execution is opt-in. SSH is supported only with Bubblewrap. */
+    transport?: SshTransportConfig | {
+        type: 'socket';
+        path: string;
+        target: string;
+    };
     /** Docker image to use (e.g., "node:20-alpine") */
     image?: string;
     /** Path to Dockerfile (relative to config file or absolute) */
@@ -224,6 +332,49 @@ interface SandboxConfig {
     cache?: SandboxCacheConfig;
     /** Additional host paths to bind-mount into the sandbox */
     bind_paths?: SandboxBindPath[];
+}
+/**
+ * Options for executing a command inside a sandbox
+ */
+interface SandboxExecOptions {
+    /** Optional client-side cancellation for SSH execution */
+    signal?: AbortSignal;
+    /** Command to execute */
+    command: string;
+    /** Environment variables to set */
+    env: Record<string, string>;
+    /** Timeout in milliseconds */
+    timeoutMs: number;
+    /** Maximum output buffer size in bytes */
+    maxBuffer: number;
+}
+/**
+ * Result of a command executed inside a sandbox
+ */
+interface SandboxExecResult {
+    /** Standard output */
+    stdout: string;
+    /** Standard error */
+    stderr: string;
+    /** Exit code of the command */
+    exitCode: number;
+}
+/**
+ * A running sandbox instance
+ */
+interface SandboxInstance {
+    /** Sandbox name (matches key in sandboxes config) */
+    name: string;
+    /** Sandbox configuration */
+    config: SandboxConfig;
+    /** Execute a command inside the sandbox */
+    exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+    /** Wait for a slot before starting a time-limited or streaming producer. */
+    waitForSlot?(): Promise<void>;
+    /** Stream a source archive into a new directory in this sandbox. */
+    importArchive?(source: node_stream.Readable, directory: string): Promise<void>;
+    /** Stop and remove the sandbox container */
+    stop(): Promise<void>;
 }
 
 interface AgentSkill {
@@ -637,6 +788,13 @@ interface AIProviderConfig {
     allowEdit?: boolean;
     /** Filter allowed tools - supports whitelist, exclusion (!prefix), or raw AI mode (empty array) */
     allowedTools?: string[];
+    /**
+     * Per-command limit for SSH AI tools in milliseconds. Defaults to 55,000.
+     * @minimum 1
+     * @maximum 1500000
+     * @multipleOf 1
+     */
+    remoteToolTimeoutMs?: number;
     /** Disable all tools for raw AI mode (alternative to allowedTools: []) */
     disableTools?: boolean;
     /** Enable bash command execution (shorthand for bashConfig.enabled) */
@@ -816,9 +974,54 @@ interface SubgraphConfig {
     checks: Record<string, CheckConfig>;
 }
 /**
- * Configuration for a single check
+ * One field in a human checkpoint
  */
+interface InteractionQuestion {
+    /** Short plain-text context shown with this question in the card and form. */
+    hint?: string;
+    id: string;
+    type: 'single_choice' | 'multiple_choice' | 'text' | 'confirmation';
+    label: string;
+    required?: boolean;
+    options?: string[];
+    allow_custom?: boolean;
+    /** IDs of earlier answers which invalidate this answer when changed. */
+    depends_on?: string[];
+    /** Only configured text fields can offer an authored suggestion. */
+    suggestion?: string;
+}
+interface InteractionConfig {
+    /** Slack AI replies. Structured collection remains the default for existing checks. */
+    replies?: 'structured' | 'conversational';
+    enabled: boolean;
+    /** Read a named layout from the completed step output, e.g. output.view. */
+    view_from?: string;
+    allowed_views?: ('progress' | 'result' | 'findings' | 'evidence')[];
+    update?: 'current' | 'new';
+    on?: 'completed';
+    fallback?: 'text';
+    /** Idle time allowed for the checkpoint, in seconds. */
+    timeout?: number;
+    presentation?: 'summary' | 'walk';
+    questions?: InteractionQuestion[];
+    /** Allow suggestions declared in static questions, never agent-supplied values. */
+    allow_accept_suggestion?: boolean;
+    /** Read evidence from a dependency declared on this check. */
+    details_from?: string;
+    /** Return a structured needs_input result for unattended runs. */
+    unattended?: 'return_needs_input';
+    /** Additional instructions for AI-generated questions only. */
+    instructions?: string;
+    /** Optional mapping from a verified output field to a reaction on the initiating message. */
+    reactions?: {
+        field: string;
+        map: Record<string, string>;
+    };
+}
+/** Configuration for a single check */
 interface CheckConfig {
+    /** Optional interactive checkpoint or result marker. */
+    interaction?: InteractionConfig;
     /** Type of check to perform (defaults to 'ai' if not specified) */
     type?: ConfigCheckType;
     /** AI prompt for the check - can be inline string or file path (auto-detected) - required for AI checks */
@@ -1188,6 +1391,17 @@ interface CheckConfig {
     persist_worktree?: boolean;
     /** Sandbox name to use for this check (overrides workspace-level default) */
     sandbox?: string;
+    /** Require an explicitly configured sandbox for this check and prohibit host fallback. */
+    require_sandbox?: boolean;
+    /** Import a direct git-checkout dependency into /workspace/<step id> before remote execution. */
+    sandbox_checkout?: string;
+    /** Optional named text artifacts on a remote step after checkout. */
+    sandbox_checkpoint?: {
+        source: string;
+        files: string[];
+        ttl?: number;
+        version: string;
+    };
     /** Per-step policy override (enterprise) */
     policy?: StepPolicyOverride;
 }
@@ -1706,6 +1920,8 @@ interface SlackMessageTrigger {
  * These are always executed by the scheduler daemon
  */
 interface StaticCronJob {
+    /** Static Slack user ID for decisions during this named workflow. Requires Slack Socket Mode. */
+    ask_slack_user?: string;
     /** Cron expression (e.g., "0 9 * * 1" for every Monday at 9am) */
     schedule: string;
     /** Workflow/check ID to run. Omit to treat inputs.text as a user message through the full pipeline. */
@@ -2882,6 +3098,12 @@ interface GraphJournalCheckpointV1 {
     };
 }
 
+interface QuestionSet {
+    title: string;
+    questions: InteractionQuestion[];
+    evidence?: string;
+}
+
 interface GitFileChange {
     filename: string;
     status: 'added' | 'removed' | 'modified' | 'renamed';
@@ -2908,6 +3130,11 @@ interface GitRepositoryInfo {
 }
 
 interface AnalysisResult {
+    needs_input?: {
+        step: string;
+        form: QuestionSet;
+        summary?: string;
+    };
     repositoryInfo: GitRepositoryInfo;
     reviewSummary: ReviewSummary;
     executionTime: number;
@@ -3374,6 +3601,39 @@ declare class StateMachineExecutionEngine {
     private truncate;
 }
 
+declare class SshSandbox implements SandboxInstance {
+    readonly name: string;
+    readonly config: SandboxConfig;
+    private readonly target;
+    private readonly dir;
+    private readonly scope;
+    private ready?;
+    private stopped;
+    private pending;
+    constructor(name: string, config: SandboxConfig);
+    private connect;
+    private checkIdentity;
+    /** Aggregate cgroup v2 counters. Sampling never creates a workspace. */
+    sampleResources(): Promise<{
+        cpuUsec: number;
+        memoryBytes: number;
+        tasks: number;
+    }>;
+    private checkSource;
+    private prepare;
+    private setupNamespace;
+    /** Import one uncompressed source snapshot before running workspace commands. */
+    importArchive(source: Readable, directory: string): Promise<void>;
+    exec(options: SandboxExecOptions): Promise<SandboxExecResult>;
+    stop(): Promise<void>;
+}
+
+declare function connectRemoteTools(sandbox: Pick<SandboxInstance, 'exec'>, config: AIReviewConfig, options: ProbeAgentOptions): Promise<{
+    verifyProvider: (agent: unknown) => void;
+    verify(agent: unknown): void;
+    close(): Promise<void>;
+}>;
+
 interface VisorOptions {
     cwd?: string;
     debug?: boolean;
@@ -3411,4 +3671,4 @@ declare function resolveChecks(checkIds: string[], config: VisorConfig | undefin
  */
 declare function runChecks(opts?: RunOptions): Promise<AnalysisResult>;
 
-export { type ExecutionContext, type ExpansionCoverageProjection, type GeneratedDispatchGate, type GeneratedDispatchGateDecision, type GovernedGraphAnyTerminalReceipt, type GovernedGraphAnyTerminalReceiptDraft, type GovernedGraphComponentTerminalReceiptEntry, type GovernedGraphDiscoveryTerminalReceiptEntry, type GovernedGraphMultiTerminalReceipt, type GovernedGraphMultiTerminalReceiptDraft, type GovernedGraphTerminalReceipt, type GovernedGraphTerminalReceiptDraft, type GraphCheckpointContinuationInput, type GraphCheckpointContinuationResult, type GraphCheckpointResumeInput, type GraphCheckpointResumeResult, type GraphJournalCheckpointV1, type HumanInputRequest, type InstanceClaimProjection, type InstanceProjection, type ProofCurrentCatalogCheckpointInput, type ProofCurrentCatalogCheckpointResult, type RunOptions, StateMachineExecutionEngine, type TagFilter, type VisorConfig, type VisorOptions, loadConfig, resolveChecks, runChecks };
+export { type ExecutionContext, type ExpansionCoverageProjection, type GeneratedDispatchGate, type GeneratedDispatchGateDecision, type GovernedGraphAnyTerminalReceipt, type GovernedGraphAnyTerminalReceiptDraft, type GovernedGraphComponentTerminalReceiptEntry, type GovernedGraphDiscoveryTerminalReceiptEntry, type GovernedGraphMultiTerminalReceipt, type GovernedGraphMultiTerminalReceiptDraft, type GovernedGraphTerminalReceipt, type GovernedGraphTerminalReceiptDraft, type GraphCheckpointContinuationInput, type GraphCheckpointContinuationResult, type GraphCheckpointResumeInput, type GraphCheckpointResumeResult, type GraphJournalCheckpointV1, type HumanInputRequest, type InstanceClaimProjection, type InstanceProjection, type ProofCurrentCatalogCheckpointInput, type ProofCurrentCatalogCheckpointResult, type RunOptions, type SandboxConfig, type SandboxExecOptions, type SandboxExecResult, SshSandbox, StateMachineExecutionEngine, type TagFilter, type VisorConfig, type VisorOptions, connectRemoteTools, loadConfig, resolveChecks, runChecks };

@@ -9,6 +9,9 @@ import { logger } from '../logger';
 import type { Runner } from '../runners/runner';
 import type { VisorConfig } from '../types/config';
 import { StateMachineExecutionEngine } from '../state-machine-execution-engine';
+import { TeamsInteractions } from './interactions';
+import { InteractionRun, interactionHash } from '../interactions/run';
+import type { Pending } from '../interactions/store';
 import { TeamsClient } from './client';
 import { TeamsAdapter, type TeamsMessageInfo } from './adapter';
 import { startPeriodicStorageCleanup } from '../utils/worktree-cleanup';
@@ -74,7 +77,28 @@ export class TeamsWebhookRunner implements Runner {
     this.cfg = cfg;
   }
 
+  private decisions?: TeamsInteractions;
+  private sweep?: ReturnType<typeof setInterval>;
+  private hostForDecisions() {
+    if (!Object.values(this.cfg.checks || {}).some(c => c.interaction?.enabled)) return;
+    if (!this.taskStore) throw Error('Teams questions require task tracking');
+    return (this.decisions ??= new TeamsInteractions(
+      this.taskStore,
+      this.client,
+      msg => !this.userAllowlist.size || this.userAllowlist.has(msg.from.id),
+      () => interactionHash(this.cfg),
+      p => this.handleMessageInner(p.teams!, p)
+    ));
+  }
   async start(): Promise<void> {
+    const decisions = this.hostForDecisions();
+    if (decisions) {
+      const maintain = () =>
+        decisions.maintain().catch(() => logger.warn('[Teams] Interaction cleanup failed'));
+      void maintain();
+      this.sweep = setInterval(maintain, 60000);
+      this.sweep.unref();
+    }
     const botAdapter = this.client.getAdapter();
 
     // Error handler for the adapter
@@ -133,6 +157,7 @@ export class TeamsWebhookRunner implements Runner {
     return new Promise<void>(resolve => {
       this.server!.listen(this.port, this.host, () => {
         logger.info(`[TeamsWebhook] Server listening on ${this.host}:${this.port}`);
+        if (this.sweep) clearInterval(this.sweep);
         this.storageCleanupStop?.();
         this.storageCleanupStop = startPeriodicStorageCleanup('TeamsWebhook');
         resolve();
@@ -141,6 +166,7 @@ export class TeamsWebhookRunner implements Runner {
   }
 
   async stopListening(): Promise<void> {
+    if (this.sweep) clearInterval(this.sweep);
     this.storageCleanupStop?.();
     this.storageCleanupStop = undefined;
     if (this.server) {
@@ -155,6 +181,7 @@ export class TeamsWebhookRunner implements Runner {
   }
 
   async drain(timeoutMs = 0): Promise<void> {
+    if (this.sweep) clearInterval(this.sweep);
     this.storageCleanupStop?.();
     this.storageCleanupStop = undefined;
     if (this.server) {
@@ -195,21 +222,26 @@ export class TeamsWebhookRunner implements Runner {
     }
   }
 
-  private async handleMessageInner(msg: TeamsMessageInfo): Promise<void> {
+  private async handleMessageInner(msg: TeamsMessageInfo, resumed?: Pending): Promise<void> {
     // 1. Skip empty text
-    if (!msg.text) return;
+    if (!msg.text && !msg.submission) return;
 
     // 2. Skip bot's own messages
     if (this.adapter.isFromBot(msg)) return;
 
     // 3. Deduplication
-    if (this.isDuplicate(msg.activityId)) return;
+    if (!resumed && this.isDuplicate(msg.activityId)) return;
 
     // 4. User allowlist check
     if (this.userAllowlist.size > 0 && !this.userAllowlist.has(msg.from.id)) {
       return;
     }
 
+    const host = this.hostForDecisions();
+    if (!resumed && host && (await host.receive(msg))) return;
+    if (msg.submission) return;
+    const run = host ? new InteractionRun(resumed) : undefined;
+    const configHash = interactionHash(this.cfg);
     // 5. Build conversation context
     const conversation = this.adapter.buildConversationContext(msg);
 
@@ -288,6 +320,12 @@ export class TeamsWebhookRunner implements Runner {
           {
             taskStore: this.taskStore,
             source: 'teams',
+            resumeTaskId: resumed?.taskId,
+            onInputRequired: async () => {
+              if (!host || !run?.waiting) return false;
+              await host.open(run, msg, configHash);
+              return true;
+            },
             workflowId: allChecks.join(','),
             configPath: this.configPath,
             messageText: String(msg.text || 'Teams message'),
@@ -307,7 +345,7 @@ export class TeamsWebhookRunner implements Runner {
                 : undefined,
             },
           },
-          execFn
+          run ? () => run.run(execFn) : execFn
         );
       } else {
         await execFn();

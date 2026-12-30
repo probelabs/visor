@@ -60,6 +60,7 @@ export class TeamsClient {
   async sendMessage(opts: {
     conversationReference: ConversationReference;
     text: string;
+    card?: Record<string, unknown>;
     replyToActivityId?: string;
   }): Promise<TeamsSendResult> {
     const chunks = chunkText(opts.text, 28000);
@@ -72,6 +73,10 @@ export class TeamsClient {
           opts.conversationReference,
           async (turnContext: TurnContext) => {
             const activity = MessageFactory.text(chunk);
+            if (opts.card)
+              activity.attachments = [
+                { contentType: 'application/vnd.microsoft.card.adaptive', content: opts.card },
+              ];
             if (opts.replyToActivityId) {
               activity.replyToId = opts.replyToActivityId;
             }
@@ -98,6 +103,7 @@ export class TeamsClient {
     conversationReference: ConversationReference;
     activityId: string;
     text: string;
+    card?: Record<string, unknown>;
   }): Promise<TeamsSendResult> {
     const chunks = chunkText(opts.text, 28000);
     if (chunks.length > 1) {
@@ -110,6 +116,10 @@ export class TeamsClient {
         opts.conversationReference,
         async (turnContext: TurnContext) => {
           const activity = MessageFactory.text(chunks[0] || '');
+          if (opts.card)
+            activity.attachments = [
+              { contentType: 'application/vnd.microsoft.card.adaptive', content: opts.card },
+            ];
           activity.id = opts.activityId;
           await turnContext.updateActivity(activity);
         }

@@ -45,6 +45,248 @@ steps:
     exec: npm run build
 ```
 
+## Run selected steps on a Linux machine over SSH
+
+Add `transport` to a named Bubblewrap sandbox. Select it with the usual `sandbox: linux` on each remote step. The [example](../examples/ssh-sandbox.yaml) creates a file on Linux, reads it from a second step and then runs the last step locally. The SSH host needs no Visor, Probe or model credentials.
+
+```yaml
+sandboxes:
+  linux:
+    engine: bubblewrap
+    network: false
+    transport:
+      type: ssh
+      host: linux.internal.example
+      user: visor
+      identity_file: /run/visor/id_ed25519
+      known_hosts_file: /run/visor/known_hosts
+      source: /srv/approved/project
+steps:
+  build:
+    type: command
+    sandbox: linux
+    exec: go build ./...
+```
+
+1. Use a dedicated non-root Linux account. Install Bash, Bubblewrap, GNU coreutils and flock. Enable unprivileged user namespaces and install the build tools on that host. Keep other users' data and host credentials off this machine. Set resource limits on the account. Bubblewrap shares the host kernel.
+2. On the Visor side install OpenSSH at `/usr/bin/ssh`. Mount an unencrypted identity file readable only by the service account and a known-hosts file verified through a trusted channel. Use fixed absolute paths. The client ignores SSH config, agents and forwards. Set `port` for a nonstandard SSH port and use the matching `[host]:port` known-hosts entry.
+3. Try `visor --config examples/ssh-sandbox.yaml --check report` after replacing its sample connection details. The first two steps should run on Linux. A bad pin, failed connection or unavailable sandbox must fail the remote step. Visor never retries it locally.
+
+Each run gets a new workspace and home per named sandbox. Each command gets new namespaces and temporary storage. A workspace starts empty unless `source` names a trusted, pre-staged directory on the **remote** host. By default (`source_mode: copy`), Visor copies it once, including untracked files. Exclude secrets. Use `sandbox_checkout` below to upload a Git snapshot. There is no automatic cache synchronization or download. Use `workspace_root` to select an existing private disk directory owned by the SSH account (0700) instead of /tmp. `read_only: true` makes the workspace mount read-only.
+
+For large, shared build dependencies set `source: /srv/approved/dependencies` and
+`source_mode: readonly` under `transport`. Commands see that directory at
+`/seed` through a read-only mount. The workspace starts empty and can still
+receive a Git checkout. The archive importer cannot see `/seed`.
+Keep the source and its parent directories under trusted operator control.
+Use an absolute directory path without symlinks, separate from the workspace
+root (neither may contain the other). Every job on this target can read the
+entire directory. Keep it free of secrets and stable during builds.
+
+Set `transport.exclusive: true` with a private `workspace_root` to run one command at a time across callers. A competing command returns exit status 75. Keep services that must share a lifetime in one command. The lock covers execution only. Each command still runs in a fresh namespace.
+
+Network access defaults to off for SSH. Enabling it shares the remote host network, including its local services. Command steps forward no inherited environment and reject `env`. Templates and transforms run on the controller. Only use trusted workflows and never interpolate untrusted text directly into shell commands. Do not mount the host Docker socket. A lost connection can leave a scratch directory on the server. Use a host retention policy for abandoned workspaces.
+
+### Keep the SSH key in a separate container
+
+Direct SSH is the simplest choice when every process in your runner may use
+the worker account. If the runner has other tools with local shell access,
+put the SSH settings and key in a second container running the same Visor build.
+
+1. Save just the `sandboxes` section of the SSH example above as
+   `/etc/visor/targets.yaml` in that container. Keep `network: false`.
+2. Share a private directory between the two containers. Run both under the
+   same UID and mount the directory read-only in the client.
+3. Start `visor sandbox-server --config /etc/visor/targets.yaml --socket /run/visor/worker.sock`.
+4. In the client's workflow, replace the SSH definition with the following.
+
+```yaml
+sandboxes:
+  linux:
+    engine: bubblewrap
+    network: false
+    transport: {type: socket, path: /run/visor/worker.sock, target: linux}
+```
+
+Any process with socket access can run arbitrary commands inside the configured
+offline sandboxes. Keep the socket away from untrusted clients. The server owns
+the SSH destination, host pin, identity and workspace root. It does not
+authenticate end users or authorize repository selection. Enforce those
+policies before dispatch.
+
+### Run concurrent workspaces on one host
+
+By default the server accepts one workspace and returns a busy error to the
+next caller. To share a worker, add this section alongside `sandboxes` in
+the server's trusted YAML. The example assumes an existing target named `linux`.
+
+```yaml
+sandbox_server:
+  max_concurrent: 4
+  target_limits: {linux: 2}
+  max_queue: 8
+  queue_timeout_ms: 180000
+```
+
+This server can host four workspaces in total, including up to two for
+`linux`. Other targets share the remaining capacity. Omit `target_limits`
+to share all slots. Remove `transport.exclusive: true` before enabling
+parallel workspaces. Use a single server per worker to enforce one total.
+
+- Each connection owns a fresh workspace and home. Commands within one
+  workspace run in order. Waiting clients hold no remote workspace.
+- The oldest eligible request goes next. A full queue returns a busy error.
+  A timeout or disconnect drops the request. No command is replayed.
+- A slot stays occupied through cleanup. If cleanup fails only that slot
+  remains unavailable. Inspect the worker before restarting the server.
+- Limits are 1–128 active workspaces and 0–1024 waiting. Waiting defaults
+  to 120 seconds when enabled and supports up to 900 seconds. Include
+  queue time in workflow deadlines.
+
+For CPU and memory limits set `resources: {cpu: 2, memory: 4g}` alongside
+`engine` on an SSH target in the server file. Set both values. Memory uses
+MiB (`m`) or GiB (`g`). This requires a Linux host with a working systemd
+user manager and delegated CPU, memory and PID controllers. Visor launches
+each operation in a transient scope with those ceilings and a 512-task
+limit. Cleanup runs independently. Leave room for the OS and account for
+disk space separately. Bubblewrap isolates files and networking but all
+jobs share the host kernel and disk capacity.
+
+For a shared budget, create a systemd user slice on the worker, enable it
+and set `transport.resource_slice: visor.slice` on each SSH target using
+that slice. Configure the aggregate memory and process limits in the unit.
+Omit `resources` to let jobs share CPU and memory dynamically. A missing
+unit prevents execution. Cleanup runs outside the slice.
+
+With `VISOR_TELEMETRY_ENABLED=true` on the sandbox server, configure the
+usual Visor trace exporter to collect `visor.sandbox.pool` spans. Monitor
+`sandbox.event` and `sandbox.result` together. Admissions report queue wait
+in milliseconds. Finished events report workspace lifetime including
+cleanup. A nonzero command exit is counted separately since a workflow
+can recover from it. Occupancy is sampled on changes and every 15 seconds.
+During active work the server samples each configured slice once per
+interval. CPU cores are calculated between successive samples. Missing
+samples do not imply zero utilization. Pool spans include target names,
+counts, timings and resource measurements. Keep target names non-sensitive.
+
+### Stage a Git checkout for remote commands or AI
+
+Keep the `linux` sandbox above, remove `transport.source` and `transport.source_mode` unless using a read-only seed, and install GNU tar on the remote host. To build a repository selected by the workflow, use these steps.
+
+```yaml
+steps:
+  source:
+    type: git-checkout
+    repository: example/project
+    ref: main
+  prepare:
+    type: command
+    depends_on: [source]
+    sandbox: linux
+    sandbox_checkout: source
+    exec: cd /workspace/source && go build ./...
+  inspect:
+    type: ai
+    depends_on: [prepare]
+    sandbox: linux
+    ai:
+      provider: openai
+      allowedTools: [remote_read]
+    prompt: Read source/go.mod with remote_read and summarize its requirements.
+```
+
+The controller checks out the repository, verifies HEAD still matches the resolved commit and streams `git archive` to `/workspace/source`. The archive excludes Git metadata, uncommitted changes and untracked files. It honors `export-ignore` and does not populate submodules. Keep secrets out of committed files. Builds run offline, so preinstall or vendor dependencies.
+
+Set `sandbox_checkout` **once**, on the first command or AI step that needs the source. Subsequent steps reuse that named sandbox. The target must be writable, offline and able to import archives. An existing destination fails the import.
+
+Use a literal step ID and a direct `git-checkout` dependency in the same workflow. A path returned by a child workflow, a mock, a custom `working_directory` or a `forEach` checkout cannot supply the snapshot. If the repository comes from a Liquid expression, select an `owner/repo` slug from an operator-approved list. Keep repository and ref selection under trusted workflow control.
+
+### Stream source with the SDK
+
+Use `SshSandbox.importArchive(stream, directory)` before the first job command when
+the controller already has a trusted source snapshot. The Linux account needs
+GNU tar, GNU findutils and GNU coreutils. Use a writable sandbox with networking
+off. Each import gets its own offline Bubblewrap namespace and an empty staging
+directory. Only that directory is mounted writable from the host.
+
+```ts
+import { createReadStream } from 'node:fs';
+import { SshSandbox } from '@probelabs/visor/sdk';
+
+const sandbox = new SshSandbox('build', config.sandboxes.linux);
+try {
+  // Prepare the snapshot with git archive --format=tar <reviewed-commit>.
+  await sandbox.importArchive(createReadStream('project.tar'), 'project');
+  const result = await sandbox.exec({
+    command: 'cd project && go test ./...',
+    env: {}, timeoutMs: 600000, maxBuffer: 1024 * 1024
+  });
+  if (result.exitCode !== 0) throw new Error('Remote tests failed');
+} finally {
+  await sandbox.stop();
+}
+```
+
+Send a single uncompressed tar of up to 512 MiB per call. Choose a new directory
+name of up to 128 ASCII letters, digits, periods, underscores or hyphens starting
+with a letter or digit. Name each repository separately. Extraction preserves
+executable bits and permits regular files, directories and relative symbolic
+links inside that repository. An existing destination or any failed import
+discards the whole job. Exclude credentials and check the exit status of any
+archive producer before starting work. Keep host retention in place for a
+lost connection.
+
+### Let Probe use the remote workspace
+
+The model runs on the controller. For an AI step select the same sandbox and an explicit API provider. Allow just the tools needed. For example, after the `prepare` step in the example use
+
+```yaml
+  explain:
+    type: ai
+    sandbox: linux
+    depends_on: [prepare]
+    ai:
+      provider: openai
+      allowedTools: [remote_read]
+    prompt: Read platform.txt with remote_read and report the OS.
+```
+
+Add `remote_write` and `allowEdit: true` to write files. `remote_shell` also needs `allowBash: true` and allows arbitrary shell commands in the sandbox. These steps cannot reuse a local agent session or add local tools, other MCP servers or delegation. Keep orchestration in the parent. A failed transport invalidates the AI result even if the model tries to report success.
+
+For longer builds, set `ai.remoteToolTimeoutMs` on the SSH AI step or pass
+`remoteToolTimeoutMs` in the SDK's `AIReviewConfig`. For example,
+`remoteToolTimeoutMs: 1200000` allows 20 minutes per remote command. The
+default is 55 seconds. The value must be a whole number from 1 to 1,500,000
+milliseconds (25 minutes). Tool arguments cannot extend it.
+
+Visor gives the MCP client five additional minutes for queueing, workspace
+setup and returning the result. This keeps the client timeout within Probe's
+default 30-minute maximum. A lower `MCP_MAX_TIMEOUT` or a shorter enclosing
+step timeout can still interrupt a call. Run long commands sequentially on
+exclusive workspaces.
+
+## Require sandboxed execution for a step
+
+Set `require_sandbox: true` on the step that runs a provider. Pin a literal `sandbox` on that step or in the workspace default, and set `engine` explicitly on the named sandbox. The step selection takes precedence. Workflow inputs cannot redirect a required step.
+
+```yaml
+sandboxes:
+  build:
+    engine: bubblewrap
+    network: false
+
+steps:
+  compile:
+    type: command
+    sandbox: build
+    require_sandbox: true
+    exec: go build ./...
+```
+
+A missing manager, unresolved name or unavailable engine fails the check without a host retry. Legacy workflow execution, direct `on_init` step invocations and managed providers without sandbox support reject required steps. Existing checks omit this flag by default and keep their current routing.
+
+The requirement covers the selected provider invocation. Configure each step that needs isolation. Keep workflow definitions, hooks, mounts and environment settings under operator control. The flag alone does not isolate host-side orchestration or change an engine's network and filesystem permissions.
+
 ## Configuration
 
 ### Common Options
@@ -373,7 +615,7 @@ No temp files are written and no global git config is modified, so credentials w
 
 ## Environment Variable Filtering
 
-Before commands execute in any sandbox engine, environment variables pass through `filterEnvForSandbox()` from `src/sandbox/env-filter.ts`. This applies glob-based patterns from `env_passthrough` config and a built-in passthrough list (`PATH`, `HOME`, `USER`, `CI`, `NODE_ENV`, `LANG`).
+SSH starts with an empty environment and rejects environment forwarding. For local engines, environment variables pass through `filterEnvForSandbox()` from `src/sandbox/env-filter.ts`. This applies glob-based patterns from `env_passthrough` config and a built-in passthrough list (`PATH`, `HOME`, `USER`, `CI`, `NODE_ENV`, `LANG`).
 
 Only filtered variables are passed into the sandbox:
 - **Bubblewrap**: Via `--setenv KEY VALUE` args

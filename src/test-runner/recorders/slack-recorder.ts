@@ -14,6 +14,11 @@ export class RecordingSlack {
   public readonly calls: SlackRecordedCall[] = [];
 
   public readonly chat: any;
+  readonly reactions;
+  readonly openModal;
+  async getUserInfo() {
+    return { ok: true, user: { name: 'tester' } };
+  }
 
   constructor() {
     const makeMethod =
@@ -29,6 +34,9 @@ export class RecordingSlack {
         }
         return { ok: true };
       };
+    this.reactions = { add: makeMethod('reactions.add'), remove: makeMethod('reactions.remove') };
+    this.openModal = (trigger_id: string, view: unknown) =>
+      makeMethod('views.open')({ trigger_id, view });
     this.chat = new Proxy(
       {},
       {
