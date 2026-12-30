@@ -3272,7 +3272,7 @@ var require_package = __commonJS({
   "package.json"(exports2, module2) {
     module2.exports = {
       name: "@probelabs/visor",
-      version: "0.1.222",
+      version: "0.1.223",
       main: "dist/index.js",
       bin: {
         visor: "./dist/index.js"
@@ -21974,16 +21974,16 @@ var init_check_runner = __esm({
             "visor.check.name": checkName
           },
           async () => {
-            const dependencyOutputs = {};
+            const dependencyOutputs2 = {};
             if (dependencyResults) {
               for (const [key, value] of dependencyResults) {
-                dependencyOutputs[key] = value;
+                dependencyOutputs2[key] = value;
               }
             }
             const payload = {
               check: checkConfig,
               prInfo: serializePRInfo(prInfo),
-              dependencyOutputs: Object.keys(dependencyOutputs).length > 0 ? dependencyOutputs : void 0
+              dependencyOutputs: Object.keys(dependencyOutputs2).length > 0 ? dependencyOutputs2 : void 0
             };
             const env = filterEnvForSandbox(
               checkConfig.env,
@@ -48704,6 +48704,14 @@ var init_tool_resolver = __esm({
 });
 
 // src/providers/ai-check-provider.ts
+function dependencyOutputs(results) {
+  return Object.fromEntries(
+    Array.from(results ?? [], ([name, result]) => {
+      const { output } = result;
+      return [name, output === void 0 ? result : output];
+    })
+  );
+}
 function gitOutput(worktreePath, args) {
   return (0, import_child_process9.execFileSync)("git", ["-C", worktreePath, ...args], {
     encoding: "utf8",
@@ -49190,15 +49198,7 @@ var init_ai_check_provider = __esm({
           })(),
           // Previous check outputs (dependency results)
           // Expose raw output directly if available, otherwise expose the result as-is
-          outputs: dependencyResults ? Object.fromEntries(
-            Array.from(dependencyResults.entries()).map(([checkName, result]) => [
-              checkName,
-              (() => {
-                const summary = result;
-                return summary.output !== void 0 ? summary.output : summary;
-              })()
-            ])
-          ) : {},
+          outputs: dependencyOutputs(dependencyResults),
           // Alias for consistency with other providers
           outputs_history: (() => {
             const hist = {};
@@ -49325,15 +49325,7 @@ var init_ai_check_provider = __esm({
           },
           files: prInfo.files || [],
           description: prInfo.body || "",
-          outputs: dependencyResults ? Object.fromEntries(
-            Array.from(dependencyResults.entries()).map(([checkName, result]) => [
-              checkName,
-              (() => {
-                const summary = result;
-                return summary.output !== void 0 ? summary.output : summary;
-              })()
-            ])
-          ) : {},
+          outputs: dependencyOutputs(dependencyResults),
           outputs_history: (() => {
             const hist = {};
             if (outputHistory) {
@@ -49444,14 +49436,17 @@ ${preview}`);
         }
         if (config.ai) {
           const aiAny2 = config.ai;
-          const resolveLiquid = async (val) => {
-            if (typeof val !== "string" || !val.includes("{{")) return void 0;
+          const resolveLiquid = async (val, responseSetting = false) => {
+            if (typeof val !== "string" || !(val.includes("{{") || responseSetting && val.includes("{%")))
+              return void 0;
             try {
               return (await this.liquidEngine.parseAndRender(val, {
                 inputs: config.workflowInputs || {},
+                ...responseSetting && { outputs: dependencyOutputs(_dependencyResults) },
                 env: process.env
               })).trim();
-            } catch {
+            } catch (error) {
+              if (responseSetting) throw error;
               return void 0;
             }
           };
@@ -49466,10 +49461,8 @@ ${preview}`);
             aiConfig.apiKey = aiAny2.apiKey;
           }
           if (aiAny2.model !== void 0) {
-            const modelVal = await resolveLiquid(aiAny2.model) ?? String(aiAny2.model);
-            if (modelVal) {
-              aiConfig.model = modelVal;
-            }
+            const model = await resolveLiquid(aiAny2.model, true) ?? String(aiAny2.model);
+            if (model) aiConfig.model = model;
           }
           if (aiAny2.codex_execution_profile !== void 0) {
             const profile = await resolveLiquid(aiAny2.codex_execution_profile) ?? String(aiAny2.codex_execution_profile);
@@ -49573,7 +49566,8 @@ ${preview}`);
             );
           }
           if (aiAny2.completion_prompt !== void 0) {
-            aiConfig.completionPrompt = aiAny2.completion_prompt;
+            const prompt = await resolveLiquid(aiAny2.completion_prompt, true) ?? aiAny2.completion_prompt;
+            if (prompt) aiConfig.completionPrompt = prompt;
           }
           if (aiAny2.headers !== void 0 && typeof aiAny2.headers === "object") {
             const headers = {};
