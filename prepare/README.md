@@ -33,4 +33,17 @@ steps:
 
 The proxy profile requires an HTTPS Bedrock endpoint. Set the preparation inputs `bedrock-proxy` and `proxy-secret` to use a custom alias and secret name. Google and OpenAI support custom HTTPS endpoints via `VISOR_GOOGLE_API_URL` and `VISOR_OPENAI_API_URL`. Fireworks uses its OpenAI-compatible endpoint. Managed reviews disable provider fallback and require an explicit model and key. They fail on unrecovered API or review output errors.
 
-Use on pull_request, issues and issue_comment events. The action permits owners, members and collaborators. It checks the PR source and author for both PR events and PR comments, and skips Dependabot. The default GitHub token needs pull request read access for the comment lookup. Gate every step that receives credentials with the allowed output. Restrict branch write access to trusted contributors because they can modify workflow files and checked-out code.
+Use on pull_request, issues and issue_comment events. The action permits owners, members and collaborators. When GitHub does not report the PR author as one of these, for example because their organization membership is private, it accepts an author with write access to the repository. A skipped pull request gets a "Not reviewed" warning on the run. It checks the PR source and author for both PR events and PR comments, and skips Dependabot. The default GitHub token needs pull request read access for the comment lookup. Gate every step that receives credentials with the allowed output. Restrict branch write access to trusted contributors because they can modify workflow files and checked-out code.
+
+### Comparing earlier reviews
+
+Reviews start independently by default. To include the last bot review, set
+`VISOR_PREVIOUS_FINDINGS: 'true'` in the environment of the **review** step.
+Visor reads every page of PR discussion, sends at most 100 recent replies and
+limits earlier findings to 20,000 characters. Section timestamps and commit IDs
+distinguish carried-over findings from a later edit to the thread. Older comments
+may lack that metadata. The comparison is advisory. Check repeated findings
+and missed regressions before enabling it across repositories.
+
+Invalid review output uses Visor's existing isolated, evidence-checked recovery
+when available. A check never reruns the entire review to repair its output.

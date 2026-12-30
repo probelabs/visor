@@ -176,6 +176,19 @@ describe('PRAnalyzer', () => {
   });
 
   describe('fetchPRComments', () => {
+    it('includes recent replies after page one and keeps their edit time', async () => {
+      const list = mockOctokit.rest.issues.listComments;
+      list
+        .mockResolvedValueOnce({
+          data: Array.from({ length: 100 }, (_, id) => ({ id })),
+          headers: { link: '<https://api.github.com/next>; rel="next"' },
+        })
+        .mockResolvedValueOnce({ data: [{ id: 100, body: 'latest reply', updated_at: 'today' }] });
+      const comments = await analyzer.fetchPRComments('owner', 'repo', 1);
+      expect(comments).toHaveLength(101);
+      expect(comments[100]).toMatchObject({ body: 'latest reply', updatedAt: 'today' });
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, per_page: 100 }));
+    });
     test('should fetch PR comments', async () => {
       const mockCommentsData = {
         data: [
@@ -221,6 +234,7 @@ describe('PRAnalyzer', () => {
         owner: 'owner',
         repo: 'repo',
         issue_number: 1,
+        per_page: 100,
       });
     });
 

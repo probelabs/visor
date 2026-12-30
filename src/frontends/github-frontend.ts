@@ -1,6 +1,7 @@
 import type { Frontend, FrontendContext } from './host';
 import { logger } from '../logger';
 import { extractTextFromJson } from '../utils/json-text-extractor';
+import { describeReviewerFailure } from '../utils/review-options';
 
 /**
  * Skeleton GitHub frontend.
@@ -117,7 +118,9 @@ export class GitHubFrontend implements Frontend {
               ev.checkId,
               failureResults,
               issues,
-              undefined,
+              failureResults.some((r: any) => r && r.failed)
+                ? describeReviewerFailure(issues)
+                : undefined,
               undefined,
               pr!,
               headSha!
@@ -236,7 +239,7 @@ export class GitHubFrontend implements Frontend {
 
   private async buildFullBody(ctx: FrontendContext, group: string): Promise<string> {
     const header = this.renderThreadHeader(ctx, group);
-    const sections = this.renderSections(ctx, group);
+    const sections = Array.from(this.renderSections(ctx, group).values()).join('\n\n');
     return `${header}
 
 ${sections}
@@ -263,19 +266,17 @@ ${sections}
     return `<!-- visor:thread=${JSON.stringify(header)} -->`;
   }
 
-  private renderSections(ctx: FrontendContext, group: string): string {
-    const lines: string[] = [];
+  private renderSections(ctx: FrontendContext, group: string): Map<string, string> {
+    const sections = new Map<string, string>();
     const groupMap = this.stepStatusByGroup.get(group) || new Map<string, SectionState>();
     for (const [checkId, st] of groupMap.entries()) {
-      const start = `<!-- visor:section=${JSON.stringify({ id: checkId, revision: this.revision })} -->`;
+      const start = `<!-- visor:section=${JSON.stringify({ id: checkId, revision: this.revision, headSha: ctx.run.headSha, generatedAt: st.lastUpdated })} -->`;
       const end = `<!-- visor:section-end id="${checkId}" -->`;
       const body =
         st.content && st.content.toString().trim().length > 0 ? st.content.toString().trim() : '';
-      lines.push(`${start}
-${body}
-${end}`);
+      sections.set(checkId, `${start}\n${body}\n${end}`);
     }
-    return lines.join('\\n\\n');
+    return sections;
   }
 
   /**
@@ -458,23 +459,13 @@ ${end}`);
       revision: this.revision,
       group,
     } as any;
-    if (changedIds) {
-      const ids = Array.isArray(changedIds) ? changedIds : [changedIds];
-      const fresh = this.renderSections(ctx, group);
-      for (const id of ids) {
-        const block = this.extractSectionById(fresh, id);
-        if (block) doc.sections.set(id, block);
-      }
-    } else {
-      // Add any missing new sections; leave others untouched to preserve text
-      const fresh = this.renderSections(ctx, group);
-      const map = this.stepStatusByGroup.get(group) || new Map<string, SectionState>();
-      for (const [checkId] of map.entries()) {
-        if (!doc.sections.has(checkId)) {
-          const block = this.extractSectionById(fresh, checkId);
-          if (block) doc.sections.set(checkId, block);
-        }
-      }
+    // Replace exactly the requested blocks. Matching a later end marker in
+    // concatenated text can also copy earlier sections under the new head.
+    const updated = changedIds
+      ? new Set(Array.isArray(changedIds) ? changedIds : [changedIds])
+      : undefined;
+    for (const [id, block] of this.renderSections(ctx, group)) {
+      if (updated ? updated.has(id) : !doc.sections.has(id)) doc.sections.set(id, block);
     }
     return this.serializeSections(doc);
   }
@@ -529,7 +520,12 @@ ${end}`);
       const s = startRe.exec(body);
       if (!s) break;
       const metaRaw = safeParse(s[1]);
-      const meta = safePick(metaRaw, { id: 'string', revision: 'number' }) || { id: '' };
+      const meta = safePick(metaRaw, {
+        id: 'string',
+        revision: 'number',
+        headSha: 'string',
+        generatedAt: 'string',
+      }) || { id: '' };
       const startIdx = startRe.lastIndex;
       endRe.lastIndex = startIdx;
       const e = endRe.exec(body);
@@ -552,19 +548,6 @@ ${end}`);
     const blocks = Array.from(doc.sections.values()).join('\n\n');
     const key = (doc.header && (doc.header as any).key) || '';
     return `${header}\n\n${blocks}\n\n<!-- visor:thread-end key="${key}" -->`;
-  }
-
-  private extractSectionById(rendered: string, id: string): string | undefined {
-    const rx = new RegExp(
-      `<!--\\s*visor:section=(\\{[\\s\\S]*?\\})\\s*-->[\\s\\S]*?<!--\\s*visor:section-end\\s+id=\\"${this.escapeRegExp(id)}\\"\\s*-->`,
-      'm'
-    );
-    const m = rx.exec(rendered);
-    return m ? m[0] : undefined;
-  }
-
-  private escapeRegExp(s: string): string {
-    return s.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&');
   }
 
   private getGroupForCheck(ctx: FrontendContext, checkId: string): string {

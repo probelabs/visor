@@ -41,7 +41,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { z } from 'zod';
+import { z } from 'zod/v4';
 import { runChecks } from './sdk';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -654,6 +654,28 @@ function readBody(req: http.IncomingMessage): Promise<Record<string, unknown> | 
   });
 }
 
+async function registerWorkflowTools(
+  server: McpServer,
+  options: McpServerOptions,
+  resolvedWorkflowPath?: string
+): Promise<void> {
+  const toolName = options.toolName || 'run_workflow';
+  const description = options.toolDescription || RUN_WORKFLOW_DESCRIPTION;
+  if (options.asyncMode) {
+    const taskStore = await getOrCreateTaskStore(options);
+    const longPollMs = options.longPollTimeout ? options.longPollTimeout * 1000 : undefined;
+    await registerAsyncJobTools(server, resolvedWorkflowPath, toolName, taskStore, longPollMs);
+  } else if (resolvedWorkflowPath) {
+    server.registerTool(toolName, { description, inputSchema: FixedWorkflowSchema.shape }, args =>
+      executeFixedWorkflow(args, resolvedWorkflowPath)
+    );
+  } else {
+    server.registerTool(toolName, { description, inputSchema: RunWorkflowSchema.shape }, args =>
+      executeWorkflow(args)
+    );
+  }
+}
+
 /**
  * Handle returned by createHttpMcpServer for non-blocking lifecycle management.
  */
@@ -680,38 +702,7 @@ export async function createHttpMcpServer(options: McpServerOptions): Promise<Mc
     { capabilities: { tools: {} } }
   );
 
-  const toolName = options.toolName || 'run_workflow';
-  const toolDescription = options.toolDescription || RUN_WORKFLOW_DESCRIPTION;
-
-  if (options.asyncMode) {
-    const taskStore = await getOrCreateTaskStore(options);
-    const longPollMs = options.longPollTimeout ? options.longPollTimeout * 1000 : undefined;
-    await registerAsyncJobTools(server, resolvedWorkflowPath, toolName, taskStore, longPollMs);
-  } else if (resolvedWorkflowPath) {
-    (server as any).tool(
-      toolName,
-      toolDescription,
-      {
-        message: FixedWorkflowSchema.shape.message,
-        checks: FixedWorkflowSchema.shape.checks,
-        format: FixedWorkflowSchema.shape.format,
-      },
-      async (args: any) => executeFixedWorkflow(args as FixedWorkflowArgs, resolvedWorkflowPath!)
-    );
-  } else {
-    (server as any).tool(
-      toolName,
-      toolDescription,
-      {
-        workflow: RunWorkflowSchema.shape.workflow,
-        message: RunWorkflowSchema.shape.message,
-        checks: RunWorkflowSchema.shape.checks,
-        format: RunWorkflowSchema.shape.format,
-      },
-      async (args: any) => executeWorkflow(args as RunWorkflowArgs)
-    );
-  }
-
+  await registerWorkflowTools(server, options, resolvedWorkflowPath);
   return startHttpMcpServerInternal(server, options);
 }
 
@@ -914,50 +905,14 @@ export async function startMcpServer(options: McpServerOptions = {}): Promise<vo
       }
     );
 
-    // Determine tool name and description
-    const toolName = options.toolName || 'run_workflow';
-    const toolDescription = options.toolDescription || RUN_WORKFLOW_DESCRIPTION;
-
-    // Register tools based on mode
+    await registerWorkflowTools(server, options, resolvedWorkflowPath);
     if (options.asyncMode) {
-      const taskStore = await getOrCreateTaskStore(options);
-      const longPollMs = options.longPollTimeout ? options.longPollTimeout * 1000 : undefined;
-      await registerAsyncJobTools(server, resolvedWorkflowPath, toolName, taskStore, longPollMs);
       console.error(
         `Visor MCP server started in async mode${resolvedWorkflowPath ? ` with fixed workflow: ${resolvedWorkflowPath}` : ''}`
       );
     } else if (resolvedWorkflowPath) {
-      // Fixed workflow mode - tool without workflow parameter
-      server.tool(
-        toolName,
-        toolDescription,
-        {
-          message: FixedWorkflowSchema.shape.message,
-          checks: FixedWorkflowSchema.shape.checks,
-          format: FixedWorkflowSchema.shape.format,
-        },
-        async args => {
-          return executeFixedWorkflow(args as FixedWorkflowArgs, resolvedWorkflowPath!);
-        }
-      );
-
       console.error(`Visor MCP server started with fixed workflow: ${resolvedWorkflowPath}`);
     } else {
-      // Generic mode - workflow is a tool parameter
-      server.tool(
-        toolName,
-        toolDescription,
-        {
-          workflow: RunWorkflowSchema.shape.workflow,
-          message: RunWorkflowSchema.shape.message,
-          checks: RunWorkflowSchema.shape.checks,
-          format: RunWorkflowSchema.shape.format,
-        },
-        async args => {
-          return executeWorkflow(args as RunWorkflowArgs);
-        }
-      );
-
       console.error('Visor MCP server started');
     }
 

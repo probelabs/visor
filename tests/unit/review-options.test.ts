@@ -1,4 +1,8 @@
-import { assertReviewResults, localSearchTools } from '../../src/utils/review-options';
+import {
+  assertReviewResults,
+  describeReviewerFailure,
+  localSearchTools,
+} from '../../src/utils/review-options';
 
 describe('review options', () => {
   it('preserves tool restrictions when delegation is disabled', () => {
@@ -49,5 +53,25 @@ describe('strict action terminal outcomes', () => {
         [{ kind: 'exception', checkName: 'security', message: 'private' }]
       )
     ).toThrow(/failed for security$/);
+  });
+});
+
+describe('reviewer failures', () => {
+  const broken = {
+    ruleId: 'contract/schema_validation_failed',
+    severity: 'error',
+    message: 'Output schema validation failed',
+  };
+  it.each([broken, { ...broken, ruleId: 'quality/system/ai-execution-error' }])(
+    'describes $ruleId as a failed review',
+    issue => {
+      expect(describeReviewerFailure([issue])).toContain('not a finding about the code');
+    }
+  );
+  it('keeps real findings as findings', () => {
+    const real = { ruleId: 'security/xss', severity: 'error', message: 'XSS' };
+    expect(describeReviewerFailure([])).toBeUndefined();
+    expect(describeReviewerFailure([real])).toBeUndefined();
+    expect(describeReviewerFailure([broken, real])).toBeUndefined();
   });
 });
