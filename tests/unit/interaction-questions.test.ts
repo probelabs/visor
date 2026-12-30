@@ -1,6 +1,7 @@
 import { decision, missing, reply, setAnswer } from '../../src/interactions/questions';
 import { card, modal, submitForm } from '../../src/slack/interaction-blocks';
 import { InteractionRun } from '../../src/interactions/run';
+import { teamsQuestion } from '../../src/teams/interactions';
 import type { Pending } from '../../src/interactions/store';
 
 const form = {
@@ -35,6 +36,8 @@ function fixture() {
 }
 test.each([
   { ...form, questions: [] },
+  { ...form, questions: [{ ...form.questions[0], hint: '   ' }] },
+  { ...form, questions: [{ ...form.questions[0], hint: 'x'.repeat(151) }] },
   { ...form, questions: Array(9).fill(form.questions[0]) },
   { ...form, questions: [form.questions[0], form.questions[0]] },
   { ...form, callback: 'run' },
@@ -100,4 +103,69 @@ test('strip metadata and keep original AI schema intact', async () => {
   expect(schema.properties).not.toHaveProperty('interaction');
   expect(result.output).toEqual({ value: 'original' });
   expect(run.waiting?.step).toBe('draft');
+});
+
+test('one AI decision list supplies the same explanations and choices to every surface', async () => {
+  const run = new InteractionRun();
+  const ctx: any = { config: { checks: { plan: { interaction: { enabled: true } } } } };
+  run.plan(ctx);
+  const questions = [
+    {
+      id: 'scope',
+      type: 'single_choice',
+      label: 'Where?',
+      hint: 'Existing clients rely on the old format.',
+      options: ['Everywhere', 'New fields only', 'Leave as is'],
+    },
+    {
+      id: 'names',
+      type: 'text',
+      label: 'Which names?',
+      hint: 'The client team reviews these later.',
+    },
+    {
+      id: 'sync',
+      type: 'single_choice',
+      label: 'How to sync?',
+      hint: 'Managed entries can be stale.',
+      options: ['Reject', 'Ignore', 'Report'],
+    },
+  ];
+  await run.invoke(ctx, 'plan', { type: 'ai' }, {}, async config => {
+    expect(config.schema).toHaveProperty(
+      'properties.interaction.properties.questions.items.properties.hint.maxLength',
+      150
+    );
+    return {
+      issues: [],
+      output: { text: 'Provisional plan', interaction: { title: 'Decisions', questions } },
+    };
+  });
+  const p = { ...fixture(), ...run.waiting! };
+  const slack = card(p);
+  const inputs = modal(p).blocks;
+  const teams = teamsQuestion(p);
+  const fields = teams.card.body.filter(item => item.type.startsWith('Input.'));
+  expect(fields).toHaveLength(3);
+  expect(inputs).toHaveLength(3);
+  questions.forEach(({ id, label, hint, options }, index) => {
+    expect(slack.text).toContain(hint);
+    expect(slack.blocks).toContainEqual(
+      expect.objectContaining({
+        text: expect.objectContaining({ text: index + 1 + '. ' + label + '\n' + hint }),
+      })
+    );
+    expect(inputs[index]).toMatchObject({
+      block_id: id,
+      label: { text: label },
+      hint: { type: 'plain_text', text: hint },
+    });
+    expect(teams.text).toContain(hint);
+    expect(fields[index]).toMatchObject({ id: 'q_' + id, label: label + '\n' + hint });
+    for (const opt of options || []) {
+      expect(JSON.stringify(slack.blocks)).toContain(opt);
+      expect(JSON.stringify(inputs[index])).toContain(opt);
+      expect(JSON.stringify(fields[index])).toContain(opt);
+    }
+  });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@probelabs/visor",
-  "version": "0.1.221",
+  "version": "0.1.222",
   "main": "dist/index.js",
   "bin": {
     "visor": "./dist/index.js"

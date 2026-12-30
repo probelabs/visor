@@ -28,6 +28,8 @@ export const questionSchema = {
     title: { type: 'string', minLength: 1, maxLength: 150 },
     evidence: { type: 'string', maxLength: 2400 },
     questions: {
+      description:
+        'One field per unresolved decision the requester can make now. Keep final approval for a later turn if answers would change the draft.',
       type: 'array',
       minItems: 1,
       maxItems: 8,
@@ -38,6 +40,13 @@ export const questionSchema = {
         properties: {
           id: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,31}$' },
           label: { type: 'string', minLength: 1, maxLength: 150 },
+          hint: {
+            type: 'string',
+            description:
+              'Optional short explanation of why this decision matters. Put the actual choices in options.',
+            minLength: 1,
+            maxLength: 150,
+          },
           type: {
             type: 'string',
             enum: ['text', 'single_choice', 'multiple_choice', 'confirmation'],
@@ -51,6 +60,8 @@ export const questionSchema = {
           required: { type: 'boolean' },
           allow_custom: { type: 'boolean' },
           options: {
+            description:
+              'Preserve each distinct alternative, including narrower scopes. Never replace an option with a deferral.',
             type: 'array',
             minItems: 1,
             maxItems: 10,
@@ -72,6 +83,7 @@ export function decision(data: unknown, cfg: InteractionConfig): Decision {
     const choice = q.type.endsWith('_choice');
     if (
       !q.label.trim() ||
+      (q.hint !== undefined && !q.hint.trim()) ||
       ids.has(q.id) ||
       q.depends_on?.some(id => !ids.has(id)) ||
       q.id in Object.prototype ||

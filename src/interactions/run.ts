@@ -148,6 +148,7 @@ export class InteractionRun {
             cfg.questions.map(async ({ suggestion: _suggestion, ...q }) => ({
               ...q,
               label: await render(q.label),
+              ...(q.hint !== undefined ? { hint: await render(q.hint) } : {}),
             }))
           )
         : [{ type: 'text', id: 'answer', label: title }];
@@ -212,8 +213,9 @@ export class InteractionRun {
       : '';
     const prompt =
       String(config.prompt || config.focus || '') +
-      '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. Keep option labels under 22 characters where possible. Use plain text, paragraphs and bullets in Slack drafts. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. Do not repeat the questions there. The interface already includes a Stop control to cancel the task. Do not add a stop option to exit. Only include choices that return answers to the workflow. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
-      '\n' +
+      '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. Keep option labels under 22 characters where possible. Use plain text, paragraphs and bullets in Slack drafts. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. The interface already includes a Stop control to cancel the task. Do not add a stop option to exit. Only include choices that return answers to the workflow. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
+      '\nUse interaction.questions as the single list of open decisions. Give each independent decision the requester can make now its own field. If there are more than eight, ask in batches. Keep all distinct alternatives, including narrower scopes. Do not invent options or substitute "decide later". Use a text field for an open-ended proposal such as a name, with examples in its hint. Put short explanations in the field hint. Do not write a second question list in text or evidence. Describe checks owned by others as dependencies.' +
+      '\nBefore returning, check every decision in the draft against the fields. Ask only for what remains after applying replies. If answers would change the draft, keep it provisional and omit approval or save choices. Present the revised draft for separate confirmation when required. Never offer actions outside the workflow permissions.\n' +
       (cfg.instructions || '') +
       (cfg.replies === 'conversational'
         ? '\nLead with a brief recommendation. Keep background in evidence. Ask only for unresolved decisions that change the result. An ordinary replyText can clarify, answer several questions or correct earlier choices. Preserve the other decisions. Answer follow-up questions before asking again. A reply is not authorization to act. Ask for explicit approval separately using confirmation.'
