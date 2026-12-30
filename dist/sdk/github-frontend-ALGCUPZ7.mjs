@@ -3,9 +3,13 @@ import {
   init_json_text_extractor
 } from "./chunk-H5BOW5CR.mjs";
 import {
+  describeReviewerFailure,
+  init_review_options
+} from "./chunk-DNGJUOP3.mjs";
+import {
   failure_condition_evaluator_exports,
   init_failure_condition_evaluator
-} from "./chunk-TDHGPCQZ.mjs";
+} from "./chunk-I32WEN4P.mjs";
 import "./chunk-25IC7KXZ.mjs";
 import "./chunk-LW3INISN.mjs";
 import "./chunk-4MHHELVZ.mjs";
@@ -13,11 +17,11 @@ import {
   init_logger,
   logger
 } from "./chunk-6E625R3C.mjs";
-import "./chunk-S5LWNRCD.mjs";
+import "./chunk-CK2PU3LG.mjs";
 import {
   generateShortHumanId,
   init_human_id
-} from "./chunk-HEOEOXSW.mjs";
+} from "./chunk-VMVFGSTR.mjs";
 import "./chunk-JQACZZRU.mjs";
 import "./chunk-B2OUZAWY.mjs";
 import {
@@ -821,6 +825,7 @@ var init_github_frontend = __esm({
   "src/frontends/github-frontend.ts"() {
     init_logger();
     init_json_text_extractor();
+    init_review_options();
     GitHubFrontend = class {
       name = "github";
       subs = [];
@@ -902,7 +907,7 @@ var init_github_frontend = __esm({
                   ev.checkId,
                   failureResults,
                   issues,
-                  void 0,
+                  failureResults.some((r) => r && r.failed) ? describeReviewerFailure(issues) : void 0,
                   void 0,
                   pr,
                   headSha
@@ -1003,7 +1008,7 @@ var init_github_frontend = __esm({
       }
       async buildFullBody(ctx, group) {
         const header = this.renderThreadHeader(ctx, group);
-        const sections = this.renderSections(ctx, group);
+        const sections = Array.from(this.renderSections(ctx, group).values()).join("\n\n");
         return `${header}
 
 ${sections}
@@ -1026,17 +1031,17 @@ ${sections}
         return `<!-- visor:thread=${JSON.stringify(header)} -->`;
       }
       renderSections(ctx, group) {
-        const lines = [];
+        const sections = /* @__PURE__ */ new Map();
         const groupMap = this.stepStatusByGroup.get(group) || /* @__PURE__ */ new Map();
         for (const [checkId, st] of groupMap.entries()) {
-          const start = `<!-- visor:section=${JSON.stringify({ id: checkId, revision: this.revision })} -->`;
+          const start = `<!-- visor:section=${JSON.stringify({ id: checkId, revision: this.revision, headSha: ctx.run.headSha, generatedAt: st.lastUpdated })} -->`;
           const end = `<!-- visor:section-end id="${checkId}" -->`;
           const body = st.content && st.content.toString().trim().length > 0 ? st.content.toString().trim() : "";
-          lines.push(`${start}
+          sections.set(checkId, `${start}
 ${body}
 ${end}`);
         }
-        return lines.join("\\n\\n");
+        return sections;
       }
       /**
        * Acquires a mutex lock for the given group and executes the update.
@@ -1172,22 +1177,9 @@ ${end}`);
           revision: this.revision,
           group
         };
-        if (changedIds) {
-          const ids = Array.isArray(changedIds) ? changedIds : [changedIds];
-          const fresh = this.renderSections(ctx, group);
-          for (const id of ids) {
-            const block = this.extractSectionById(fresh, id);
-            if (block) doc.sections.set(id, block);
-          }
-        } else {
-          const fresh = this.renderSections(ctx, group);
-          const map = this.stepStatusByGroup.get(group) || /* @__PURE__ */ new Map();
-          for (const [checkId] of map.entries()) {
-            if (!doc.sections.has(checkId)) {
-              const block = this.extractSectionById(fresh, checkId);
-              if (block) doc.sections.set(checkId, block);
-            }
-          }
+        const updated = changedIds ? new Set(Array.isArray(changedIds) ? changedIds : [changedIds]) : void 0;
+        for (const [id, block] of this.renderSections(ctx, group)) {
+          if (updated ? updated.has(id) : !doc.sections.has(id)) doc.sections.set(id, block);
         }
         return this.serializeSections(doc);
       }
@@ -1237,7 +1229,12 @@ ${end}`);
           const s = startRe.exec(body);
           if (!s) break;
           const metaRaw = safeParse(s[1]);
-          const meta = safePick(metaRaw, { id: "string", revision: "number" }) || { id: "" };
+          const meta = safePick(metaRaw, {
+            id: "string",
+            revision: "number",
+            headSha: "string",
+            generatedAt: "string"
+          }) || { id: "" };
           const startIdx = startRe.lastIndex;
           endRe.lastIndex = startIdx;
           const e = endRe.exec(body);
@@ -1262,17 +1259,6 @@ ${content}
 ${blocks}
 
 <!-- visor:thread-end key="${key}" -->`;
-      }
-      extractSectionById(rendered, id) {
-        const rx = new RegExp(
-          `<!--\\s*visor:section=(\\{[\\s\\S]*?\\})\\s*-->[\\s\\S]*?<!--\\s*visor:section-end\\s+id=\\"${this.escapeRegExp(id)}\\"\\s*-->`,
-          "m"
-        );
-        const m = rx.exec(rendered);
-        return m ? m[0] : void 0;
-      }
-      escapeRegExp(s) {
-        return s.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
       }
       getGroupForCheck(ctx, checkId) {
         try {
@@ -1391,4 +1377,4 @@ init_github_frontend();
 export {
   GitHubFrontend
 };
-//# sourceMappingURL=github-frontend-PHM6ZE5V.mjs.map
+//# sourceMappingURL=github-frontend-ALGCUPZ7.mjs.map

@@ -316,7 +316,8 @@ var require_package = __commonJS({
         "simple-git": "^3.28.0",
         svix: "^1.84.1",
         uuid: "^11.1.0",
-        ws: "^8.18.3"
+        ws: "^8.18.3",
+        zod: "^3.25.76"
       },
       optionalDependencies: {
         "@anthropic/claude-code-sdk": "npm:null@*",
@@ -391,4 +392,4 @@ export {
   init_instance_id,
   require_package
 };
-//# sourceMappingURL=chunk-HEOEOXSW.mjs.map
+//# sourceMappingURL=chunk-VMVFGSTR.mjs.map
