@@ -33,7 +33,7 @@ import {
 } from "./chunk-6E625R3C.mjs";
 import {
   init_trace_helpers
-} from "./chunk-TBXP77Y2.mjs";
+} from "./chunk-S5LWNRCD.mjs";
 import {
   __esm,
   __export,
@@ -2234,7 +2234,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2250,7 +2250,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -2470,6 +2470,10 @@ var init_config_schema = __esm({
         InteractionQuestion: {
           type: "object",
           properties: {
+            hint: {
+              type: "string",
+              description: "Short plain-text context shown with this question in the card and form."
+            },
             id: {
               type: "string"
             },
@@ -3366,7 +3370,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3381,13 +3385,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576>>": {
+        "Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576>": {
+        "Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>": {
           type: "object",
           additionalProperties: false
         },
@@ -7346,4 +7350,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-6MNDMTAQ.mjs.map
+//# sourceMappingURL=chunk-X222GOPU.mjs.map

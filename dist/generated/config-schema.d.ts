@@ -1215,7 +1215,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1231,7 +1231,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1448,6 +1448,10 @@ export declare const configSchema: {
         readonly InteractionQuestion: {
             readonly type: "object";
             readonly properties: {
+                readonly hint: {
+                    readonly type: "string";
+                    readonly description: "Short plain-text context shown with this question in the card and form.";
+                };
                 readonly id: {
                     readonly type: "string";
                 };
@@ -2292,7 +2296,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2307,13 +2311,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576>': {
+        readonly 'Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

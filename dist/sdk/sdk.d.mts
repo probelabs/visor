@@ -977,6 +977,8 @@ interface SubgraphConfig {
  * One field in a human checkpoint
  */
 interface InteractionQuestion {
+    /** Short plain-text context shown with this question in the card and form. */
+    hint?: string;
     id: string;
     type: 'single_choice' | 'multiple_choice' | 'text' | 'confirmation';
     label: string;

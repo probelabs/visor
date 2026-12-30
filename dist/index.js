@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-process.env.VISOR_VERSION = '0.1.221';
+process.env.VISOR_VERSION = '0.1.222';
 process.env.PROBE_VERSION = '0.6.0-rc356';
 process.env.VISOR_COMMIT_SHA = 'unknown';
 process.env.VISOR_COMMIT_SHORT = 'unknown';
@@ -20897,7 +20897,7 @@ async function getVercelRequestId() {
 }
 
 // src/version.ts
-var VERSION =  true ? "3.0.260" : 0;
+var VERSION =  true ? "3.0.261" : 0;
 
 // src/gateway-provider.ts
 var AI_GATEWAY_PROTOCOL_VERSION = "0.0.1";
@@ -21255,7 +21255,12 @@ var googleTranscriptionModelOptions = (0, import_provider_utils2.lazySchema)(
        *   disfluency removal, inline self-corrections, structured formatting
        *   (lists, numbers, dates, paragraph breaks), and grammar/casing polish.
        */
-      mode: import_v42.z.enum(["SMART", "VERBATIM"]).optional()
+      mode: import_v42.z.enum(["SMART", "VERBATIM"]).optional(),
+      /**
+       * Whether the server should persist the interaction. Defaults to `true`
+       * on the server.
+       */
+      store: import_v42.z.boolean().optional()
     })
   )
 );
@@ -21301,7 +21306,8 @@ var GoogleTranscriptionModel = class {
           mime_type: options.mediaType
         }
       ],
-      ...transcriptionConfig != null ? { generation_config: { transcription_config: transcriptionConfig } } : {}
+      ...transcriptionConfig != null ? { generation_config: { transcription_config: transcriptionConfig } } : {},
+      ...(googleOptions == null ? void 0 : googleOptions.store) != null ? { store: googleOptions.store } : {}
     };
     const {
       value: response,
@@ -21417,7 +21423,7 @@ var googleFilesUrlPattern = /^https:\/\/generativelanguage\.googleapis\.com\/v1b
 var import_provider_utils26 = __nccwpck_require__(67216);
 
 // src/version.ts
-var VERSION =  true ? "3.0.156" : 0;
+var VERSION =  true ? "3.0.157" : 0;
 
 // src/google-generative-ai-embedding-model.ts
 var import_provider2 = __nccwpck_require__(48468);
@@ -69519,7 +69525,7 @@ function detectMediaType({
 var import_provider_utils3 = __nccwpck_require__(67216);
 
 // src/version.ts
-var VERSION =  true ? "6.0.355" : 0;
+var VERSION =  true ? "6.0.356" : 0;
 
 // src/util/download/download.ts
 var download = async ({
@@ -348916,7 +348922,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -348932,7 +348938,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -349152,6 +349158,10 @@ exports.configSchema = {
         InteractionQuestion: {
             type: 'object',
             properties: {
+                hint: {
+                    type: 'string',
+                    description: 'Short plain-text context shown with this question in the card and form.',
+                },
                 id: {
                     type: 'string',
                 },
@@ -350048,7 +350058,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -350063,13 +350073,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576>>': {
+        'Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-21122-38360-src_types_config.ts-0-71576>': {
+        'Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -356998,6 +357008,7 @@ exports.questionSchema = {
         title: { type: 'string', minLength: 1, maxLength: 150 },
         evidence: { type: 'string', maxLength: 2400 },
         questions: {
+            description: 'One field per unresolved decision the requester can make now. Keep final approval for a later turn if answers would change the draft.',
             type: 'array',
             minItems: 1,
             maxItems: 8,
@@ -357008,6 +357019,12 @@ exports.questionSchema = {
                 properties: {
                     id: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,31}$' },
                     label: { type: 'string', minLength: 1, maxLength: 150 },
+                    hint: {
+                        type: 'string',
+                        description: 'Optional short explanation of why this decision matters. Put the actual choices in options.',
+                        minLength: 1,
+                        maxLength: 150,
+                    },
                     type: {
                         type: 'string',
                         enum: ['text', 'single_choice', 'multiple_choice', 'confirmation'],
@@ -357021,6 +357038,7 @@ exports.questionSchema = {
                     required: { type: 'boolean' },
                     allow_custom: { type: 'boolean' },
                     options: {
+                        description: 'Preserve each distinct alternative, including narrower scopes. Never replace an option with a deferral.',
                         type: 'array',
                         minItems: 1,
                         maxItems: 10,
@@ -357043,6 +357061,7 @@ function decision(data, cfg) {
     for (const q of form.questions) {
         const choice = q.type.endsWith('_choice');
         if (!q.label.trim() ||
+            (q.hint !== undefined && !q.hint.trim()) ||
             ids.has(q.id) ||
             q.depends_on?.some(id => !ids.has(id)) ||
             q.id in Object.prototype ||
@@ -357330,6 +357349,7 @@ class InteractionRun {
                 ? await Promise.all(cfg.questions.map(async ({ suggestion: _suggestion, ...q }) => ({
                     ...q,
                     label: await render(q.label),
+                    ...(q.hint !== undefined ? { hint: await render(q.hint) } : {}),
                 })))
                 : [{ type: 'text', id: 'answer', label: title }];
             let evidence;
@@ -357390,8 +357410,9 @@ class InteractionRun {
             }).replace(/\{(?=[{%])/g, '\\u007b')
             : '';
         const prompt = String(config.prompt || config.focus || '') +
-            '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. Keep option labels under 22 characters where possible. Use plain text, paragraphs and bullets in Slack drafts. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. Do not repeat the questions there. The interface already includes a Stop control to cancel the task. Do not add a stop option to exit. Only include choices that return answers to the workflow. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
-            '\n' +
+            '\nThis conversation supports native human questions. For a required human checkpoint, stop before dependent work. Return an interaction object with title and 1–8 questions. Use short stable field ids, choices for known options, and a separate required reason field when needed. Use options only for single_choice or multiple_choice. Only single_choice supports allow_custom. Keep option labels under 22 characters where possible. Use plain text, paragraphs and bullets in Slack drafts. For a yes/no decision use confirmation without options. A confirmation answer of No means decline. Use text for a concise summary including prior decisions and evidence. For a long draft include all material terms in text and put extra detail in evidence. The interface already includes a Stop control to cancel the task. Do not add a stop option to exit. Only include choices that return answers to the workflow. Do not print resume commands. Omit interaction when finished. Never decide for the requester.' +
+            '\nUse interaction.questions as the single list of open decisions. Give each independent decision the requester can make now its own field. If there are more than eight, ask in batches. Keep all distinct alternatives, including narrower scopes. Do not invent options or substitute "decide later". Use a text field for an open-ended proposal such as a name, with examples in its hint. Put short explanations in the field hint. Do not write a second question list in text or evidence. Describe checks owned by others as dependencies.' +
+            '\nBefore returning, check every decision in the draft against the fields. Ask only for what remains after applying replies. If answers would change the draft, keep it provisional and omit approval or save choices. Present the revised draft for separate confirmation when required. Never offer actions outside the workflow permissions.\n' +
             (cfg.instructions || '') +
             (cfg.replies === 'conversational'
                 ? '\nLead with a brief recommendation. Keep background in evidence. Ask only for unresolved decisions that change the result. An ordinary replyText can clarify, answer several questions or correct earlier choices. Preserve the other decisions. Answer follow-up questions before asking again. A reply is not authorization to act. Ask for explicit approval separately using confirmation.'
@@ -393246,7 +393267,8 @@ function renderCard(p, compact) {
         const selected = d.answers[q.id];
         const prompt = (d.form.questions.length > 1 ? d.form.questions.indexOf(q) + 1 + '. ' : '') +
             q.label +
-            (q.required === false ? ' (optional)' : '');
+            (q.required === false ? ' (optional)' : '') +
+            (q.hint ? '\n' + q.hint : '');
         const label = selected ? prompt + '\n✓ ' + selected : prompt;
         blocks.push(section(label));
         const suggestion = d.suggestions?.[q.id];
@@ -393330,6 +393352,7 @@ function renderCard(p, compact) {
         ...visible.map(q => q.id +
             ': ' +
             q.label +
+            (q.hint ? '\n' + q.hint : '') +
             '\n' +
             (d.answers[q.id] ||
                 (0, questions_1.choices)(q)
@@ -393380,6 +393403,7 @@ function modal(p) {
             type: 'input',
             block_id: q.id,
             label: plain(q.label),
+            ...(q.hint ? { hint: plain(q.hint) } : {}),
             optional: q.required === false,
             element: { ...element, action_id: 'value' },
         });
@@ -419070,10 +419094,11 @@ const confirm = (p) => 'confirm ' + p.id.slice(0, 8) + '-' + p.rev;
 const plain = (v) => v.replace(/[<>*_~\[\]`]/g, ' ');
 function teamsQuestion(p) {
     const d = p.decision;
+    const label = (q) => q.hint ? q.label + '\n' + plain(q.hint) : q.label;
     const fields = d.form.questions.map(q => {
         const items = (0, questions_1.choices)(q);
         const selected = d.answers[q.id]?.split('\n') || [];
-        const common = { id: 'q_' + q.id, label: q.label };
+        const common = { id: 'q_' + q.id, label: label(q) };
         if (!items.length || q.allow_custom)
             return {
                 ...common,
@@ -419092,7 +419117,7 @@ function teamsQuestion(p) {
     });
     const lines = d.form.questions.map(q => q.id +
         ' — ' +
-        q.label +
+        label(q) +
         ' ' +
         (0, questions_1.choices)(q).join(' / ') +
         (d.answers[q.id] ? ' → ' + d.answers[q.id] : ''));
@@ -752241,7 +752266,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.221","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","marked":"^13.0.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.222","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc356","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^6.0.347","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","marked":"^13.0.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ })
 
