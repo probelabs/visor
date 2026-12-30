@@ -270,7 +270,7 @@ ${sections}
     const lines: string[] = [];
     const groupMap = this.stepStatusByGroup.get(group) || new Map<string, SectionState>();
     for (const [checkId, st] of groupMap.entries()) {
-      const start = `<!-- visor:section=${JSON.stringify({ id: checkId, revision: this.revision })} -->`;
+      const start = `<!-- visor:section=${JSON.stringify({ id: checkId, revision: this.revision, headSha: ctx.run.headSha, generatedAt: st.lastUpdated })} -->`;
       const end = `<!-- visor:section-end id="${checkId}" -->`;
       const body =
         st.content && st.content.toString().trim().length > 0 ? st.content.toString().trim() : '';
@@ -532,7 +532,12 @@ ${end}`);
       const s = startRe.exec(body);
       if (!s) break;
       const metaRaw = safeParse(s[1]);
-      const meta = safePick(metaRaw, { id: 'string', revision: 'number' }) || { id: '' };
+      const meta = safePick(metaRaw, {
+        id: 'string',
+        revision: 'number',
+        headSha: 'string',
+        generatedAt: 'string',
+      }) || { id: '' };
       const startIdx = startRe.lastIndex;
       endRe.lastIndex = startIdx;
       const e = endRe.exec(body);

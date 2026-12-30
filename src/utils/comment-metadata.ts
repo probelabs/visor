@@ -74,15 +74,25 @@ export function extractPreviousFindings(
   if (!latest?.body) return undefined;
 
   // A comment can keep superseded blocks. Use the newest revision of each section.
-  const sections = new Map<string, { revision: number; content: string }>();
+  const thread = parseVisorThreadMetadata(latest.body);
+  const sections = new Map<
+    string,
+    { revision: number; content: string; head: string; generated: string }
+  >();
   const sectionRe =
     /<!--\s*visor:section=(\{[\s\S]*?\})\s*-->([\s\S]*?)<!--\s*visor:section-end\s+id="[^"]*"\s*-->/g;
   for (const [, header, content] of latest.body.matchAll(sectionRe)) {
     try {
-      const { id, revision = 0 } = JSON.parse(header);
+      const { id, revision = 0, headSha, generatedAt } = JSON.parse(header);
+      if (typeof id !== 'string' || !Number.isSafeInteger(revision)) continue;
       const known = sections.get(id);
       if (!known || revision >= known.revision) {
-        sections.set(id, { revision, content: content.trim() });
+        sections.set(id, {
+          revision,
+          content: content.trim(),
+          head: typeof headSha === 'string' ? headSha : 'unknown',
+          generated: typeof generatedAt === 'string' ? generatedAt : 'unknown',
+        });
       }
     } catch {
       // Skip a section whose header cannot be read.
@@ -90,7 +100,25 @@ export function extractPreviousFindings(
   }
   const text = [...sections]
     .filter(([, s]) => s.content)
-    .map(([id, s]) => `[${id}]\n${s.content}`)
+    .map(
+      ([id, s]) =>
+        `revision=${s.revision} head=${s.head} generated=${s.generated}\n[${id}]\n${s.content}`
+    )
     .join('\n\n');
-  return text ? text.slice(0, MAX_PREVIOUS_FINDINGS_CHARS) : undefined;
+  if (!text) return undefined;
+  // The thread may have moved to another commit since an individual section was written.
+  const context =
+    JSON.stringify({
+      thread: thread?.key,
+      revision: thread?.revision,
+      generatedAt: thread?.generatedAt,
+      createdAt: latest.createdAt,
+      updatedAt: latest.updatedAt,
+    }) +
+    '\n' +
+    text;
+  const marker = '\n[truncated]';
+  return context.length <= MAX_PREVIOUS_FINDINGS_CHARS
+    ? context
+    : context.slice(0, MAX_PREVIOUS_FINDINGS_CHARS - marker.length) + marker;
 }

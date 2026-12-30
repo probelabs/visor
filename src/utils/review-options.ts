@@ -63,9 +63,3 @@ export function describeReviewerFailure(
   }
   return `The review did not complete. This is not a finding about the code. ${blocking[0].message || ''}`.trim();
 }
-
-/** True when a code review answered without the required list of issues. */
-export function isInvalidReviewOutput(schema: unknown, result: { output?: unknown }): boolean {
-  if (schema !== 'code-review' || result.output === undefined) return false;
-  return !Array.isArray((result.output as { issues?: unknown } | null)?.issues);
-}

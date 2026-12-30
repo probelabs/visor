@@ -247,23 +247,30 @@ export class PRAnalyzer {
     return prInfo;
   }
 
-  async fetchPRComments(owner: string, repo: string, prNumber: number) {
-    const { data: comments } = await this.withRetry(() =>
-      this.octokit.rest.issues.listComments({
-        owner,
-        repo,
-        issue_number: prNumber,
-        per_page: 100,
-      })
-    );
-
-    return comments.map(comment => ({
-      id: comment.id,
-      author: comment.user?.login || 'unknown',
-      body: comment.body || '',
-      createdAt: comment.created_at,
-      updatedAt: comment.updated_at,
-    }));
+  async fetchPRComments(owner: string, repo: string, prNumber: number): Promise<PRComment[]> {
+    const comments: PRComment[] = [];
+    // Follow GitHub's next link, retrying only the failed page.
+    for (let page = 1; ; page++) {
+      const response = await this.withRetry(() =>
+        this.octokit.rest.issues.listComments({
+          owner,
+          repo,
+          issue_number: prNumber,
+          per_page: 100,
+          ...(page > 1 ? { page } : {}),
+        })
+      );
+      for (const comment of response.data) {
+        comments.push({
+          id: comment.id,
+          author: comment.user?.login || 'unknown',
+          body: comment.body || '',
+          createdAt: comment.created_at,
+          updatedAt: comment.updated_at,
+        });
+      }
+      if (!response.headers?.link?.includes('rel="next"')) return comments;
+    }
   }
 
   private async withRetry<T>(operation: () => Promise<T>): Promise<T> {

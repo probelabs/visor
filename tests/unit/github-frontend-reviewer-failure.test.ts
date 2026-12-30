@@ -65,3 +65,39 @@ describe('GitHubFrontend reviewer failures', () => {
     expect(run.output.title).toContain('Check Failed');
   });
 });
+
+it('retains the original head and time when a different section is updated', async () => {
+  const frontend = new GitHubFrontend() as any;
+  const ctx = { run: { repo: { owner: 'team', name: 'project' }, pr: 1, headSha: 'abc1234' } };
+  frontend.upsertSectionState('review', 'quality', {
+    content: 'first',
+    lastUpdated: '2026-12-01T12:00:00Z',
+  });
+  const body = await frontend.buildFullBody(ctx, 'review');
+  ctx.run.headSha = 'def5678';
+  frontend.upsertSectionState('review', 'performance', {
+    content: 'second',
+    lastUpdated: '2026-12-02T12:00:00Z',
+  });
+  const updated = await frontend.mergeIntoExistingBody(
+    ctx,
+    { findVisorComment: async () => ({ body }) },
+    'review',
+    'performance'
+  );
+  const sections = Array.from(String(updated).matchAll(/<!-- visor:section=(.+?) -->/g), m =>
+    JSON.parse(m[1])
+  );
+  expect(sections).toEqual([
+    expect.objectContaining({
+      id: 'quality',
+      headSha: 'abc1234',
+      generatedAt: '2026-12-01T12:00:00Z',
+    }),
+    expect.objectContaining({
+      id: 'performance',
+      headSha: 'def5678',
+      generatedAt: '2026-12-02T12:00:00Z',
+    }),
+  ]);
+});

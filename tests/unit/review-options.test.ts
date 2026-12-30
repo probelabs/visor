@@ -1,7 +1,6 @@
 import {
   assertReviewResults,
   describeReviewerFailure,
-  isInvalidReviewOutput,
   localSearchTools,
 } from '../../src/utils/review-options';
 
@@ -74,14 +73,5 @@ describe('reviewer failures', () => {
     expect(describeReviewerFailure([])).toBeUndefined();
     expect(describeReviewerFailure([real])).toBeUndefined();
     expect(describeReviewerFailure([broken, real])).toBeUndefined();
-  });
-  it('recognizes output without a list of issues', () => {
-    expect(isInvalidReviewOutput('code-review', { output: { text: 'I found nothing' } })).toBe(
-      true
-    );
-    expect(isInvalidReviewOutput('code-review', { output: null })).toBe(true);
-    expect(isInvalidReviewOutput('code-review', { output: { issues: [] } })).toBe(false);
-    expect(isInvalidReviewOutput('code-review', {})).toBe(false);
-    expect(isInvalidReviewOutput('overview', { output: { text: 'ok' } })).toBe(false);
   });
 });

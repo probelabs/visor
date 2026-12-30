@@ -149,6 +149,18 @@ describe('extractPreviousFindings', () => {
     ).toBeUndefined();
   });
 
+  it('keeps the original provenance of a section carried over to a new head', () => {
+    const prior = section('quality', 3, 'still open').replace(
+      '"revision":3',
+      '"revision":3,"headSha":"abc1234","generatedAt":"2026-12-01T12:00:00Z"'
+    );
+    const text = extractPreviousFindings([
+      { author: 'visor[bot]', body: review(prior).replace('@abc', '@def5678') },
+    ]);
+    expect(text).toContain('head=abc1234');
+    expect(text).toContain('2026-12-01T12:00:00Z');
+    expect(text).toContain('revision=3');
+  });
   it('limits the size', () => {
     const body = review(section('quality', 1, 'x'.repeat(50000)));
     expect(extractPreviousFindings([{ author: 'visor[bot]', body }])).toHaveLength(20000);
