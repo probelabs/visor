@@ -1,7 +1,9 @@
 import { remoteSandbox } from './sandbox/remote-context';
 import { connectRemoteTools } from './sandbox/remote-ai-tools';
 import { guardSkillTools } from './policy/skill-policy';
-import { recoverReview } from './utils/recover-review';
+import { startReviewMetrics } from './utils/review-diagnostics';
+import { recoverReview, reviewAnswerOptions } from './utils/recover-review';
+import { reviewSampling } from './utils/review-profile';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
 import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
@@ -2668,7 +2670,16 @@ ${this.escapeXml(processedFallbackDiff)}
     // Wire agent timeout events to the extender so withTimeout tracks extensions
     this.wireTimeoutEvents(agent, extender);
 
+    // Cloned sessions share history, but have their own model calls and tool timings.
+    const metrics = startReviewMetrics(_checkName || 'unknown', this.config.concurrencyLimiter);
+    const runtime = agent as any;
+    const previousDiagnostics = runtime.diagnostics;
+    const previousLimiter = runtime.concurrencyLimiter;
     try {
+      if (metrics) {
+        runtime.diagnostics = metrics.diagnostics;
+        if (metrics.limiter) runtime.concurrencyLimiter = metrics.limiter;
+      }
       log('🚀 Calling existing ProbeAgent with answer()...');
 
       // Load and pass the actual schema content if provided (skip for plain schema)
@@ -2697,7 +2708,7 @@ ${this.escapeXml(processedFallbackDiff)}
       // Pass schema in options object with 'schema' property
       const schemaOptions = schemaString
         ? {
-            schema: schemaString,
+            ...reviewAnswerOptions(effectiveSchema, schemaString),
             ...(this.config.responseRecovery
               ? { responseRecovery: this.config.responseRecovery }
               : {}),
@@ -3045,6 +3056,12 @@ ${'='.repeat(60)}
       throw new Error(
         `ProbeAgent session reuse failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+    } finally {
+      if (metrics) {
+        runtime.diagnostics = previousDiagnostics;
+        runtime.concurrencyLimiter = previousLimiter;
+        metrics.finish();
+      }
     }
   }
 
@@ -3110,6 +3127,7 @@ ${'='.repeat(60)}
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     };
 
+    const metrics = startReviewMetrics(_checkName || 'unknown', this.config.concurrencyLimiter);
     try {
       // Generated graph nodes can execute the same check concurrently in a
       // single millisecond. Keep their debug artifacts distinct without
@@ -3372,8 +3390,9 @@ If you receive a message that the time limit has been reached or your operation 
       }
 
       // Pass shared concurrency limiter for global AI call gating
+      if (metrics) Object.assign(options, { diagnostics: metrics.diagnostics });
       if (this.config.concurrencyLimiter) {
-        (options as any).concurrencyLimiter = this.config.concurrencyLimiter;
+        (options as any).concurrencyLimiter = metrics?.limiter ?? this.config.concurrencyLimiter;
       }
 
       // Propagate workspace / allowed folders to ProbeAgent so that tools
@@ -3544,6 +3563,11 @@ If you receive a message that the time limit has been reached or your operation 
         Object.assign(options, { skillBundle: this.config.skillBundle, searchDelegate: false });
       }
       if (remote) remoteTools = await connectRemoteTools(remote, this.config, options);
+      const sampling = reviewSampling(process.env, options.model ?? process.env.MODEL_NAME);
+      Object.assign(options, sampling);
+      if (Object.keys(sampling).length) {
+        console.log('[ReviewSampling] ' + JSON.stringify(sampling));
+      }
       const agent = new ProbeAgent(options) as TracedProbeAgent;
       const verifySkillTools =
         this.config.skillBundle && this.config.requireSkillToolSuccess
@@ -3592,7 +3616,7 @@ If you receive a message that the time limit has been reached or your operation 
       // Pass schema in options object with 'schema' property
       const schemaOptions = schemaString
         ? {
-            schema: schemaString,
+            ...reviewAnswerOptions(effectiveSchema, schemaString),
             ...(this.config.responseRecovery
               ? { responseRecovery: this.config.responseRecovery }
               : {}),
@@ -3967,6 +3991,7 @@ ${'='.repeat(60)}
       console.error('❌ ProbeAgent failed:', error);
       throw new Error(formatUserFacingExecutionError(error));
     } finally {
+      metrics?.finish();
       // Restore original environment variables
       Object.keys(originalEnv).forEach(key => {
         if (originalEnv[key] === undefined) {

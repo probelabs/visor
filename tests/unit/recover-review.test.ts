@@ -1,4 +1,8 @@
-import { recoverReview } from '../../src/utils/recover-review';
+import {
+  recoverReview,
+  reviewLengthRecovery,
+  reviewAnswerOptions,
+} from '../../src/utils/recover-review';
 import type { ProbeAgent } from '@probelabs/probe';
 
 const schema = JSON.stringify(require('../../output/code-review/schema.json'));
@@ -137,4 +141,38 @@ it('rebuilds session context only on malformed answers and includes the clean-re
   expect(child.answer).toHaveBeenCalledWith(
     expect.stringContaining('"required":["reviewEvidence"]')
   );
+});
+
+describe('length recovery validation', () => {
+  const policy = reviewLengthRecovery(schema);
+  it('requires supporting evidence on a clean replacement', () => {
+    expect(policy.validate(checked, '')).toBe(empty);
+    expect(policy.validate(finding, '')).toBe(finding);
+  });
+  it.each([
+    empty,
+    '{}',
+    'no',
+    '{"incomplete":true}',
+    '{"issues":[],"incomplete":true,"reviewEvidence":"x"}',
+    '{"issues":[],"reviewEvidence":" "}',
+    '{"issues":[{}]}',
+  ])('rejects incomplete recovery %#', response => {
+    expect(policy.validate(response, '')).toBeUndefined();
+  });
+  it('does not discard evidence of an interrupted finding', () => {
+    expect(policy.validate(checked, '{"issues":[{"file":"a')).toBeUndefined();
+    expect(policy.validate(finding, '{"ruleId":"a","ruleId":"b"')).toBeUndefined();
+  });
+});
+
+it('limits the recovery policy to overview and review contracts', () => {
+  expect(reviewAnswerOptions('custom', schema)).toEqual({ schema });
+  expect(reviewAnswerOptions('code-review', schema)?.lengthRecovery).toBeDefined();
+  const overview = reviewAnswerOptions(
+    'overview',
+    JSON.stringify(require('../../output/overview/schema.json'))
+  )?.lengthRecovery!;
+  expect(overview.validate('{"text":"Checked diff"}', '')).toBe('{"text":"Checked diff"}');
+  expect(overview.validate('{"text":""}', '')).toBeUndefined();
 });

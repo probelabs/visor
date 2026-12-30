@@ -226,7 +226,10 @@ describe('AIReviewService Session Reuse', () => {
       expect(existingAgent.answer).toHaveBeenCalledWith(
         expect.stringContaining('Test prompt'),
         undefined,
-        { schema: '{"type": "object"}' }
+        {
+          schema: '{"type": "object"}',
+          lengthRecovery: { instruction: expect.any(String), validate: expect.any(Function) },
+        }
       );
 
       expect(result.issues).toHaveLength(1);

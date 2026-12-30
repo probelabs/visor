@@ -2,6 +2,7 @@
  * GitHub Check Service for creating and managing check runs based on failure conditions
  */
 
+import { onInterrupt, offInterrupt } from './utils/signal-cleanup';
 import { Octokit } from '@octokit/rest';
 import { FailureConditionResult } from './types/config';
 import { ReviewIssue } from './reviewer';
@@ -88,6 +89,22 @@ export class GitHubCheckService {
           : undefined,
       });
 
+      if (process.env.GITHUB_ACTIONS === 'true' && process.env['INPUT_REVIEW-PROFILE']) {
+        // Only checks created by this exact invocation. Never list or cancel
+        // checks by name, since another review may share both the SHA and name.
+        const check_run_id = response.data.id;
+        onInterrupt('check:' + check_run_id, () =>
+          this.octokit.rest.checks.update({
+            owner: options.owner,
+            repo: options.repo,
+            check_run_id,
+            status: 'completed',
+            conclusion: 'cancelled',
+            completed_at: new Date().toISOString(),
+            output: { title: options.name, summary: 'Review interrupted before completion.' },
+          })
+        );
+      }
       return {
         id: response.data.id,
         url: response.data.html_url || '',
@@ -180,6 +197,7 @@ export class GitHubCheckService {
       }
 
       const annotations = this.convertIssuesToAnnotations(filteredIssues);
+      offInterrupt('check:' + check_run_id);
 
       await this.octokit.rest.checks.update({
         owner,
@@ -211,6 +229,25 @@ export class GitHubCheckService {
     reviewIssues: ReviewIssue[],
     executionError?: string
   ): { conclusion: CheckRunConclusion; summary: CheckRunSummary } {
+    // The engine can surface a provider error as a synthetic issue instead of
+    // a thrown exception. Neither path is a completed code review.
+    const cutoff = 'Incomplete response: output limit reached';
+    if (
+      executionError?.includes(cutoff) ||
+      reviewIssues.some(
+        issue => issue.file === 'system' && issue.line === 0 && issue.message?.includes(cutoff)
+      )
+    ) {
+      return {
+        conclusion: 'failure',
+        summary: {
+          title: 'Review incomplete',
+          summary:
+            'The model reached its output limit. No complete, validated review was available.',
+          text: 'Please rerun the review. This result cannot establish whether the change has issues.',
+        },
+      };
+    }
     // Handle execution errors first
     if (executionError) {
       return {
