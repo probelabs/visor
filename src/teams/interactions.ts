@@ -20,10 +20,12 @@ const confirm = (p: Pending) => 'confirm ' + p.id.slice(0, 8) + '-' + p.rev;
 const plain = (v: string) => v.replace(/[<>*_~\[\]`]/g, ' ');
 export function teamsQuestion(p: Pending) {
   const d = p.decision;
+  const label = (q: (typeof d.form.questions)[number]) =>
+    q.hint ? q.label + '\n' + plain(q.hint) : q.label;
   const fields = d.form.questions.map(q => {
     const items = choices(q);
     const selected = d.answers[q.id]?.split('\n') || [];
-    const common = { id: 'q_' + q.id, label: q.label };
+    const common = { id: 'q_' + q.id, label: label(q) };
     if (!items.length || q.allow_custom)
       return {
         ...common,
@@ -44,7 +46,7 @@ export function teamsQuestion(p: Pending) {
     q =>
       q.id +
       ' — ' +
-      q.label +
+      label(q) +
       ' ' +
       choices(q).join(' / ') +
       (d.answers[q.id] ? ' → ' + d.answers[q.id] : '')

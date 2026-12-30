@@ -29,7 +29,7 @@ The assistant can ask for input from any active skill. No extra model call is re
   "interaction": {
     "title": "Which scope should the draft cover?",
     "questions": [
-      {"id":"scope","label":"Choose a scope","type":"single_choice","options":["Project","Organization"],"allow_custom":true},
+      {"id":"scope","label":"Choose a scope","hint":"The wider scope changes defaults for every project.","type":"single_choice","options":["Project","Organization"],"allow_custom":true},
       {"id":"reason","label":"What is the deciding factor?","type":"text"}
     ]
   }
@@ -37,6 +37,12 @@ The assistant can ask for input from any active skill. No extra model call is re
 ```
 
 Reply `A because existing teams rely on the defaults` or choose **Answer in form**. Review the values and click **Confirm answers** or send the exact confirmation text on the card. You can also choose **Stop**. Editing the answers makes old buttons and forms stale. A casual “yes” cannot submit the form.
+
+### Keep decisions and controls together
+
+Visor adds the optional `interaction` property to the AI output schema before generation. The model returns the draft and questions in the same response. Slack builds the card and modal from the same `questions` array. Visor validates the fields but cannot tell whether the model omitted a decision mentioned only in prose.
+
+Put each decision the requester owns in its own field. Use `hint` for a short explanation (up to 150 characters) and `options` for the actual choices. Mention another team's sign-off as a dependency in the draft. When the answers change the draft, show the revised wording before asking for final approval. A confirmation alone grants no permission to publish.
 
 ## Let a Slack conversation continue naturally
 

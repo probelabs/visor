@@ -81,7 +81,8 @@ function renderCard(p: Pending, compact: boolean): { blocks: unknown[]; text: st
     const prompt =
       (d.form.questions.length > 1 ? d.form.questions.indexOf(q) + 1 + '. ' : '') +
       q.label +
-      (q.required === false ? ' (optional)' : '');
+      (q.required === false ? ' (optional)' : '') +
+      (q.hint ? '\n' + q.hint : '');
     const label = selected ? prompt + '\n✓ ' + selected : prompt;
     blocks.push(section(label));
     const suggestion = d.suggestions?.[q.id];
@@ -176,6 +177,7 @@ function renderCard(p: Pending, compact: boolean): { blocks: unknown[]; text: st
         q.id +
         ': ' +
         q.label +
+        (q.hint ? '\n' + q.hint : '') +
         '\n' +
         (d.answers[q.id] ||
           choices(q)
@@ -225,6 +227,7 @@ export function modal(p: Pending) {
       type: 'input',
       block_id: q.id,
       label: plain(q.label),
+      ...(q.hint ? { hint: plain(q.hint) } : {}),
       optional: q.required === false,
       element: { ...element, action_id: 'value' },
     });
