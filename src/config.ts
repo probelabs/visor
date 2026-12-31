@@ -21,6 +21,8 @@ import { ConfigMerger } from './utils/config-merger';
 import { requiredSandboxName } from './sandbox/required-sandbox';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
+import { validateDecisionStep } from './config/decision';
+import { validateRouterConfig } from './decisions/router';
 import { validateRemoteSandbox } from './sandbox/ssh-config';
 import { validateJsSyntax } from './utils/sandbox';
 import { compileClaimPlan } from './state-machine/graph/claim-plan';
@@ -51,6 +53,7 @@ export const VALID_EVENT_TRIGGERS: readonly EventTrigger[] = [
 export class ConfigManager {
   private validCheckTypes: ConfigCheckType[] = [
     'ai',
+    'decision',
     'claude-code',
     'mcp',
     'command',
@@ -1330,6 +1333,44 @@ export class ConfigManager {
       });
     }
 
+    if (
+      checkConfig.type === 'workflow' &&
+      (checkConfig.workflow === 'assistant' || checkConfig.workflow === 'intent-router')
+    ) {
+      const source = checkConfig.args ? 'args' : 'workflow_inputs';
+      const router = checkConfig[source]?.router;
+      // Forwarded inputs are validated after workflow expressions are resolved.
+      const dynamic =
+        (typeof router === 'string' && (router.includes('{{') || router.includes('{%'))) ||
+        (router !== null &&
+          typeof router === 'object' &&
+          Object.keys(router).length === 1 &&
+          'expression' in router &&
+          typeof router.expression === 'string');
+      if (router !== undefined && !dynamic) {
+        try {
+          validateRouterConfig(router);
+        } catch (error) {
+          const field = `checks.${checkName}.${source}.router`;
+          errors.push({
+            field,
+            message: `Invalid ${field}: ${error instanceof Error ? error.message : 'Invalid router configuration'}`,
+          });
+        }
+      }
+    }
+
+    if (checkConfig.type === 'decision') {
+      try {
+        validateDecisionStep(checkConfig);
+      } catch (error) {
+        errors.push({
+          field: `checks.${checkName}`,
+          message: error instanceof Error ? error.message : 'Invalid decision check',
+        });
+      }
+    }
+
     // Only AI checks require prompts
     if (checkConfig.type === 'ai' && !checkConfig.prompt) {
       errors.push({
@@ -1375,6 +1416,7 @@ export class ConfigManager {
         // 2) Post-run contract for output-producing providers
         const outputProviders = new Set([
           'ai',
+          'decision',
           'script',
           'command',
           'http',

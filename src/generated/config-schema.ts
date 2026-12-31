@@ -721,6 +721,31 @@ export const configSchema = {
           $ref: '#/definitions/ConfigCheckType',
           description: "Type of check to perform (defaults to 'ai' if not specified)",
         },
+        decision: {
+          $ref: '#/definitions/DecisionConfig',
+          description:
+            'Native decision model settings. Secrets are referenced by environment variable name.',
+        },
+        input: {
+          anyOf: [
+            {
+              type: 'string',
+            },
+            {
+              $ref: '#/definitions/Record%3Cstring%2Cunknown%3E',
+            },
+            {
+              type: 'array',
+              items: {},
+            },
+          ],
+          description:
+            'Shared decision input. Only these fields are included in the model request.',
+        },
+        questions: {
+          $ref: '#/definitions/Record%3Cstring%2CDecisionQuestion%3E',
+          description: 'Named, independent decisions to evaluate together.',
+        },
         prompt: {
           type: 'string',
           description:
@@ -1321,7 +1346,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1338,7 +1363,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1613,6 +1638,7 @@ export const configSchema = {
       type: 'string',
       enum: [
         'ai',
+        'decision',
         'command',
         'script',
         'http',
@@ -1637,6 +1663,59 @@ export const configSchema = {
         'proof-project-reconcile',
       ],
       description: 'Valid check types in configuration',
+    },
+    DecisionConfig: {
+      type: 'object',
+      properties: {
+        provider: {
+          type: 'string',
+          enum: ['google', 'fireworks', 'typesafe'],
+        },
+        model: {
+          type: 'string',
+        },
+        endpoint_env: {
+          type: 'string',
+          description: 'Name of a host environment variable containing the full decision endpoint.',
+        },
+        api_key_env: {
+          type: 'string',
+        },
+        timeout_ms: {
+          type: 'number',
+        },
+      },
+      required: ['provider', 'model'],
+      additionalProperties: false,
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    'Record<string,DecisionQuestion>': {
+      type: 'object',
+      additionalProperties: {
+        $ref: '#/definitions/DecisionQuestion',
+      },
+    },
+    DecisionQuestion: {
+      type: 'object',
+      properties: {
+        type: {
+          type: 'string',
+          enum: ['boolean', 'choice'],
+        },
+        instructions: {
+          type: 'string',
+        },
+        options: {
+          $ref: '#/definitions/Record%3Cstring%2Cstring%3E',
+        },
+      },
+      required: ['type', 'instructions'],
+      additionalProperties: false,
+      patternProperties: {
+        '^x-': {},
+      },
     },
     'Record<string,McpServerConfig>': {
       type: 'object',
@@ -1733,6 +1812,11 @@ export const configSchema = {
     AIProviderConfig: {
       type: 'object',
       properties: {
+        intent_router: {
+          type: 'boolean',
+          description:
+            "Use the intent-router workflow's optional decision classifier before this LLM step.",
+        },
         skill: {
           type: 'string',
           description: 'Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY.',
@@ -2487,7 +2571,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2502,14 +2586,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>':
+    'Record<string,Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>': {
+    'Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>': {
       type: 'object',
       additionalProperties: false,
     },

@@ -1,4 +1,5 @@
 import { CheckProvider } from './check-provider.interface';
+import { DecisionCheckProvider } from './decision-check-provider';
 import { AICheckProvider } from './ai-check-provider';
 import { HttpCheckProvider } from './http-check-provider';
 import { HttpInputProvider } from './http-input-provider';
@@ -85,6 +86,7 @@ export class CheckProviderRegistry {
   private registerDefaultProviders(): void {
     // Register all built-in providers
     this.register(new AICheckProvider());
+    this.register(new DecisionCheckProvider());
     this.register(new CommandCheckProvider());
     this.register(new ScriptCheckProvider());
     this.register(new HttpCheckProvider());

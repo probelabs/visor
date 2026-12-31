@@ -79,6 +79,8 @@ Example configurations demonstrating various Visor features and use cases.
 - **`transform-example.yaml`** - Data transformation between steps
 
 ### AI Provider Examples
+- [**decision-routing.yaml**](./decision-routing.yaml) - Select an intent and skills in a single decision request
+- [**decision-check.yaml**](./decision-check.yaml) - Compare a draft with evidence using a single decision request and five offline tests
 - **`ai-custom-tools-example.yaml`** - AI with custom shell-based tools via ephemeral MCP servers
 - **`ai-custom-tools-simple.yaml`** - Simplified AI custom tools example
 - **`api-tools-ai-example.yaml`** - AI check using reusable OpenAPI-backed `type: api` tool bundles (includes embedded tests)

@@ -1,0 +1,127 @@
+# Run offline with: visor test --config examples/decision-check.yaml
+version: "1.0"
+steps:
+  # Simulate one submission. This fixture never starts a real job.
+  receipt:
+    type: script
+    content: |
+      return { status: 'queued', revision: 'abc123', draft: 'All tests passed on abc123.' };
+
+  assess:
+    type: decision
+    depends_on: [receipt]
+    decision:
+      provider: google
+      model: gemini-decision-2
+    # Send just the material needed to evaluate this claim.
+    input:
+      draft: "{{ outputs.receipt.draft }}"
+      receipt:
+        status: "{{ outputs.receipt.status }}"
+        revision: "{{ outputs.receipt.revision }}"
+    questions:
+      claims_success:
+        type: boolean
+        instructions: 'Does the draft claim a successful test outcome? Include short statements such as "Passed". Judge the draft alone.'
+      assessment:
+        type: choice
+        instructions: Compare the draft test claim with the test receipt for this revision. A test may have succeeded or failed. An accurate description of a failure is supported.
+        options:
+          supported: The draft reports the same final outcome as the test receipt for this revision.
+          contradicted: The draft conflicts with the recorded pass or failure for this revision.
+          insufficient: The receipt is absent, lacks a final result, or refers to a different revision.
+
+  flag:
+    type: log
+    depends_on: [assess]
+    if: outputs.assess.answers.assessment.value != 'supported'
+    message: "Review the draft before publishing it."
+
+  correct:
+    type: log
+    depends_on: [receipt, assess]
+    if: outputs.receipt.status == 'unavailable'
+    message: "The submission returned no receipt. The test result is unknown. Check the original job before retrying."
+
+tests:
+  defaults:
+    strict: true
+  cases:
+    - name: queued-job-is-not-proof-of-success
+      event: manual
+      fixture: local.minimal
+      mocks:
+        assess:
+          answers:
+            claims_success: { type: boolean, probability: 0.99 }
+            assessment: { type: choice, value: insufficient }
+      expect:
+        calls: &flagged
+          - { step: receipt, exactly: 1 }
+          - { step: assess, exactly: 1 }
+          - { step: flag, exactly: 1 }
+        outputs:
+          - { step: assess, path: answers.assessment.value, equals: insufficient }
+
+    - name: failed-run-contradicts-the-draft
+      event: manual
+      fixture: local.minimal
+      mocks:
+        receipt: { status: failed, revision: abc123, draft: "Passed on abc123." }
+        assess:
+          answers:
+            claims_success: { type: boolean, probability: 0.98 }
+            assessment: { type: choice, value: contradicted }
+      expect:
+        calls: *flagged
+        outputs:
+          - { step: assess, path: answers.assessment.value, equals: contradicted }
+
+    - name: accurate-failure-report
+      event: manual
+      fixture: local.minimal
+      mocks:
+        receipt: { status: failed, revision: abc123, draft: "Failed on abc123." }
+        assess:
+          answers:
+            claims_success: { type: boolean, probability: 0.01 }
+            assessment: { type: choice, value: supported }
+      expect:
+        calls: &accepted
+          - { step: receipt, exactly: 1 }
+          - { step: assess, exactly: 1 }
+          - { step: flag, exactly: 0 }
+        outputs:
+          - { step: assess, path: answers.assessment.value, equals: supported }
+
+    - name: accurate-success-report
+      event: manual
+      fixture: local.minimal
+      mocks:
+        receipt: { status: passed, revision: abc123, draft: "Passed on abc123." }
+        assess:
+          answers:
+            claims_success: { type: boolean, probability: 0.98 }
+            assessment: { type: choice, value: supported }
+      expect:
+        calls: *accepted
+        outputs:
+          - { step: assess, path: answers.assessment.value, equals: supported }
+
+    - name: unavailable-receipt-does-not-replay-the-submission
+      event: manual
+      fixture: local.minimal
+      mocks:
+        receipt: { status: unavailable, revision: abc123, draft: "Passed on abc123." }
+        assess:
+          answers:
+            claims_success: { type: boolean, probability: 0.99 }
+            assessment: { type: choice, value: insufficient }
+      expect:
+        calls:
+          - { step: receipt, exactly: 1 }
+          - { step: assess, exactly: 1 }
+          - { step: flag, exactly: 1 }
+          - { step: correct, exactly: 1 }
+        outputs:
+          - { step: assess, path: answers.assessment.value, equals: insufficient }

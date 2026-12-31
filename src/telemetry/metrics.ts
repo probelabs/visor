@@ -220,27 +220,29 @@ function observeModelSteps(): void {
   if (listening) return;
   try {
     const sdk: typeof import('ai') = require('ai');
-    sdk.registerTelemetryIntegration({
-      onStepFinish({ usage }) {
-        const run = runs.getStore();
-        if (!run) return;
-        const input = usage?.inputTokens;
-        const output = usage?.outputTokens;
-        if (
-          input == null ||
-          output == null ||
-          !Number.isSafeInteger(input) ||
-          !Number.isSafeInteger(output) ||
-          input < 0 ||
-          output < 0
-        ) {
-          run.missing++;
-          return;
-        }
-        run.measured++;
-        run.input += input;
-        run.output += output;
-      },
+    const measure = ({ usage }: { usage: { inputTokens?: number; outputTokens?: number } }) => {
+      const run = runs.getStore();
+      if (!run) return;
+      const input = usage?.inputTokens;
+      const output = usage?.outputTokens;
+      if (
+        input == null ||
+        output == null ||
+        !Number.isSafeInteger(input) ||
+        !Number.isSafeInteger(output) ||
+        input < 0 ||
+        output < 0
+      ) {
+        run.missing++;
+        return;
+      }
+      run.measured++;
+      run.input += input;
+      run.output += output;
+    };
+    sdk.registerTelemetry({
+      onStepEnd: measure,
+      experimental_onDecideEnd: measure,
     });
     listening = true;
   } catch {

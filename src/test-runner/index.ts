@@ -495,6 +495,7 @@ export class VisorTestRunner {
           if (!prompts[k]) prompts[k] = [];
           prompts[k].push(info.prompt);
         },
+        allowLiveDecisions: Boolean(noMocks || noMocksFor?.includes('decision')),
         // In noMocks mode, always return undefined to let real providers execute
         // In noMocksFor mode, skip mocks for steps matching excluded provider types
         mockForStep: (step: string) => {
@@ -1135,7 +1136,8 @@ export class VisorTestRunner {
             defaultStrict,
             options.bail || false,
             stageFilter,
-            noMocksMode
+            noMocksMode,
+            noMocksForTypes?.includes('decision')
           );
           const failed = flowRes.failures;
           caseResults.push({ name: _case.name, passed: failed === 0, stages: flowRes.stages });
@@ -1584,7 +1586,8 @@ export class VisorTestRunner {
     defaultStrict: boolean,
     bail: boolean,
     stageFilter?: string,
-    noMocks?: boolean
+    noMocks?: boolean,
+    liveDecisions?: boolean
   ): Promise<{ failures: number; stages: Array<{ name: string; errors?: string[] }> }> {
     const suiteDefaults: any = (this as any).suiteDefaults || {};
     const ghRec = suiteDefaults.github_recorder as
@@ -1731,7 +1734,8 @@ export class VisorTestRunner {
           (suiteDefaults.frontends || undefined) as any[],
           noMocks,
           suiteDefaults.llm_judge || undefined,
-          cumulativeOutputHistory
+          cumulativeOutputHistory,
+          liveDecisions
         );
 
         // Background stages fire without waiting — the next turn can run concurrently
@@ -1761,7 +1765,8 @@ export class VisorTestRunner {
             (suiteDefaults.frontends || undefined) as any[],
             noMocks,
             suiteDefaults.llm_judge || undefined,
-            cumulativeOutputHistory
+            cumulativeOutputHistory,
+            liveDecisions
           );
 
           // If we have a shared task store, wrap the background execution with

@@ -80,6 +80,8 @@ inputs:
         properties:
           id: { type: string }
           description: { type: string }
+          selectable: { type: boolean }
+          routing_description: { type: string }
           requires: { type: array, items: { type: string } }
         required: [id, description]
 
@@ -88,6 +90,19 @@ inputs:
     description: Additional routing rules to append (optional)
     schema:
       type: string
+
+  - name: router
+    required: false
+    description: Routing mode and decision model. Omit for standard LLM routing.
+    schema:
+      type: object
+
+  - name: history
+    required: false
+    description: Prior turns for decision routing when no transport conversation is available.
+    schema:
+      type: array
+      items: {}
 
   - name: model
     required: false
@@ -146,6 +161,7 @@ steps:
       - "true"
     guarantee: "output?.intent != null"
     ai:
+      intent_router: true
       model: "{{ inputs.model }}"
       provider: "{{ inputs.provider }}"
       skip_code_context: true
@@ -231,8 +247,9 @@ steps:
       Select which skills should be activated for this request.
       Multiple skills can be selected if needed.
       {% for s in inputs.skills %}
+      {% if inputs.router.llm_catalog == 'compact' and s.selectable == false %}{% continue %}{% endif %}
       <option value="{{ s.id }}">
-      {{ s.description }}
+      {% if inputs.router.llm_catalog == 'compact' %}{{ s.routing_description | default: s.description }}{% else %}{{ s.description }}{% endif %}
       </option>
       {% endfor %}
       </skill_options>

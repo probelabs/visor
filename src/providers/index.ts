@@ -4,6 +4,7 @@
 
 export { CheckProvider, CheckProviderConfig, ExecutionContext } from './check-provider.interface';
 export { CheckProviderRegistry } from './check-provider-registry';
+export { DecisionCheckProvider } from './decision-check-provider';
 export { AICheckProvider } from './ai-check-provider';
 export { CommandCheckProvider } from './command-check-provider';
 export { HttpCheckProvider } from './http-check-provider';

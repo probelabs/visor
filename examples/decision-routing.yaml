@@ -1,0 +1,50 @@
+# Test offline with visor test --config examples/decision-routing.yaml
+# To score the same synthetic prompt for real, set GEMINI_API_KEY and
+# add --no-mocks-for decision. This workflow contains only the classifier.
+version: "1.0"
+imports:
+  - visor://intent-router.yaml
+steps:
+  route:
+    type: workflow
+    criticality: internal
+    assume: ["true"]
+    guarantee: "output?.intent != null"
+    workflow: intent-router
+    args:
+      question: "Please review this change. Do not edit it."
+      intents:
+        - { id: chat, description: General conversation }
+        - { id: code, description: Review or change source code }
+      skills:
+        - { id: review, description: Review changes and explain findings }
+        - { id: edit, description: Make a code change }
+      router:
+        mode: decision
+        topic: excerpt
+        fallback: error
+        decision:
+          provider: google
+          model: gemini-decision-2
+          timeout_ms: 10000
+
+tests:
+  defaults: { strict: true, ai_provider: mock }
+  cases:
+    - name: review-without-edit
+      flow:
+        - name: route-only
+          event: manual
+          fixture: local.minimal
+          mocks:
+            route.classify:
+              intent: code
+              topic: "Please review this change. Do not edit it?"
+              skills: [review]
+          expect:
+            calls:
+              - { step: route.classify, exactly: 1 }
+              - { step: route, exactly: 1 }
+            outputs:
+              - { step: route, path: intent, equals: code }
+              - { step: route, path: skills, equalsDeep: [review] }

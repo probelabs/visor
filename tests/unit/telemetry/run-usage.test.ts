@@ -2,13 +2,23 @@ import { getRunUsageAttributes, inRunContext } from '../../../src/telemetry/metr
 
 const mockRegister = jest.fn();
 jest.mock('ai', () => ({
-  registerTelemetryIntegration: (listener: unknown) => mockRegister(listener),
+  registerTelemetry: (listener: unknown) => mockRegister(listener),
 }));
 function step(inputTokens?: number, outputTokens?: number) {
-  mockRegister.mock.calls[0][0].onStepFinish({ usage: { inputTokens, outputTokens } });
+  mockRegister.mock.calls[0][0].onStepEnd({ usage: { inputTokens, outputTokens } });
 }
 
 describe('per-run AI SDK usage', () => {
+  it('includes decisions once alongside generation', () => {
+    inRunContext('workflow', () => {
+      step(2, 3);
+      mockRegister.mock.calls[0][0].experimental_onDecideEnd({
+        usage: { inputTokens: 11, outputTokens: 0 },
+      });
+      expect(getRunUsageAttributes()['visor.run.total_tokens']).toBe(16);
+      expect(getRunUsageAttributes()['visor.run.measured_steps']).toBe(2);
+    });
+  });
   it('sums completed steps without mixing overlapping or nested runs', async () => {
     const values = await Promise.all(
       [1, 5].map(i =>
