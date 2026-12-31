@@ -50561,7 +50561,8 @@ ${preview}`);
             aiConfig.search_delegate_provider = await resolveLiquid(aiAny2.search_delegate_provider) ?? aiAny2.search_delegate_provider;
           }
           if (aiAny2.search_delegate_model !== void 0) {
-            aiConfig.search_delegate_model = await resolveLiquid(aiAny2.search_delegate_model) ?? aiAny2.search_delegate_model;
+            const delegateModel = await resolveLiquid(aiAny2.search_delegate_model, true) ?? String(aiAny2.search_delegate_model);
+            if (delegateModel) aiConfig.search_delegate_model = delegateModel;
           }
           if (aiAny2.response_recovery !== void 0) {
             const raw = aiAny2.response_recovery;

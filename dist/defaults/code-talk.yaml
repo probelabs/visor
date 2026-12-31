@@ -100,6 +100,13 @@ inputs:
           knowledge: { type: string }
         required: [id, repo, description]
 
+  - name: inherit_model
+    required: false
+    description: Use the calling AI step's model for project routing and searches when available
+    default: false
+    schema:
+      type: boolean
+
   - name: max_projects
     default: 3
     description: Maximum code projects to checkout (excludes docs)
@@ -304,6 +311,8 @@ steps:
         expression: "inputs.max_projects ?? 3"
       docs_ref: "{{ inputs.docs_ref }}"
       routing_prompt: "{{ inputs.routing_prompt }}"
+      inherit_model:
+        expression: "inputs.inherit_model === true"
 
   # ===========================================================================
   # Step 2: Explore code across all projects (main AI call)
@@ -316,6 +325,8 @@ steps:
     assume:
       - "outputs['setup-projects']?.checkout_projects?.length > 0"
     ai:
+      model: &caller_model "{% if inputs.inherit_model == true %}{{ caller.model }}{% endif %}"
+      search_delegate_model: *caller_model
       # ── Timeout Configuration ──────────────────────────────────────────
       # Probe soft timeout: 25 min — observer fires here
       ai_timeout: 1500000

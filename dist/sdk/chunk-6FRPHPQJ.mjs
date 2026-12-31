@@ -8203,7 +8203,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     delete toolArgs.__proto__;
   }
   const mergedArgs = { ...toolArgs, ...argsOverrides };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-V2ZM6FDQ.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-ZXC4KTWG.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -18925,7 +18925,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-2S6OY33I.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-CNG6WLBR.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -18983,7 +18983,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = runContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-XZ7QPW3A.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-WATY7V3U.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -24485,7 +24485,8 @@ ${preview}`);
             aiConfig.search_delegate_provider = await resolveLiquid(aiAny2.search_delegate_provider) ?? aiAny2.search_delegate_provider;
           }
           if (aiAny2.search_delegate_model !== void 0) {
-            aiConfig.search_delegate_model = await resolveLiquid(aiAny2.search_delegate_model) ?? aiAny2.search_delegate_model;
+            const delegateModel = await resolveLiquid(aiAny2.search_delegate_model, true) ?? String(aiAny2.search_delegate_model);
+            if (delegateModel) aiConfig.search_delegate_model = delegateModel;
           }
           if (aiAny2.response_recovery !== void 0) {
             const raw = aiAny2.response_recovery;
@@ -48478,8 +48479,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-XZXXZKMT.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-XZ7QPW3A.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-F3QUBEAW.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-WATY7V3U.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -53031,4 +53032,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-PAMSLL27.mjs.map
+//# sourceMappingURL=chunk-6FRPHPQJ.mjs.map

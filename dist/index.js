@@ -307327,9 +307327,10 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
                         aiAny.search_delegate_provider;
             }
             if (aiAny.search_delegate_model !== undefined) {
-                aiConfig.search_delegate_model =
-                    (await resolveLiquid(aiAny.search_delegate_model)) ??
-                        aiAny.search_delegate_model;
+                const delegateModel = (await resolveLiquid(aiAny.search_delegate_model, true)) ??
+                    String(aiAny.search_delegate_model);
+                if (delegateModel)
+                    aiConfig.search_delegate_model = delegateModel;
             }
             if (aiAny.response_recovery !== undefined) {
                 const raw = aiAny.response_recovery;
