@@ -3,6 +3,36 @@ import * as node_stream from 'node:stream';
 import { Readable } from 'node:stream';
 import * as _octokit_rest from '@octokit/rest';
 
+interface EventEnvelope<T = any> {
+    id: string;
+    version: 1;
+    timestamp: string;
+    runId: string;
+    workflowId?: string;
+    caseId?: string;
+    wave?: number;
+    attempt?: number;
+    checkId?: string;
+    traceId?: string;
+    spanId?: string;
+    causationId?: string;
+    correlationId?: string;
+    payload: T;
+}
+type AnyEvent = any;
+
+type EventHandler<T = AnyEvent> = (event: T | EventEnvelope<T>) => void | Promise<void>;
+interface Subscription {
+    unsubscribe(): void;
+}
+declare class EventBus {
+    private handlers;
+    private anyHandlers;
+    on<T = AnyEvent>(eventType: string, handler: EventHandler<T>): Subscription;
+    onAny(handler: EventHandler): Subscription;
+    emit(event: AnyEvent | EventEnvelope): Promise<void>;
+}
+
 interface PRDiff {
     filename: string;
     additions: number;
@@ -192,6 +222,836 @@ interface ReviewSummary {
     /** Session ID created for this check (for cleanup tracking) */
     sessionId?: string;
 }
+
+type GovernedWireMode = 'generic' | 'proof';
+
+declare const GOVERNED_PROOF_CONTEXT_VERSION = "visor.proof-runtime-context/v1";
+declare const GOVERNED_PROOF_REINSPECTION_CONTEXT_VERSION = "visor.proof-component-reinspection-context/v1";
+/** Closed context used by the native component admission suffix.  It is
+ * deliberately separate from the legacy one-WorkItem envelope so old
+ * checkpoints cannot acquire a reviewed aggregate implicitly. */
+declare const GOVERNED_PROOF_REVIEWED_COMPONENT_CONTEXT_VERSION = "visor.proof-reviewed-component-context/v1";
+declare const GOVERNED_PROOF_PROJECT_CONTEXT_VERSION = "visor.proof-project-discovery-context/v1";
+interface ProofComponentInvocationAuthorityV1 {
+    readonly work_item_digest: string;
+    readonly subject: Readonly<Record<string, unknown>>;
+    readonly candidate: unknown;
+    readonly admission: unknown;
+    readonly work_item: unknown;
+    readonly catalog_revalidation_receipt: unknown;
+}
+interface GovernedProofRuntimeContextClaimV1 {
+    readonly claimId: string;
+    readonly claim: string;
+    readonly payloadFingerprint: string;
+    readonly scope: Readonly<ManagedRunBindingV1['scope']>;
+    readonly payload: unknown;
+}
+interface GovernedProofRuntimeContextV1 {
+    readonly version: typeof GOVERNED_PROOF_CONTEXT_VERSION;
+    readonly component: GovernedProofRuntimeContextClaimV1;
+    readonly authority: GovernedProofRuntimeContextClaimV1;
+}
+interface GovernedProofComponentReinspectionContextV1 {
+    readonly version: typeof GOVERNED_PROOF_REINSPECTION_CONTEXT_VERSION;
+    readonly component_id: string;
+    readonly changed_paths: readonly string[];
+    readonly historical_work_item: {
+        readonly claim_id: string;
+        readonly payload_fingerprint: string;
+    };
+    readonly current_work_item: {
+        readonly claim_id: string;
+        readonly payload_fingerprint: string;
+    };
+    readonly prior_candidate: {
+        readonly claim_id: string;
+        readonly payload_fingerprint: string;
+        readonly result_digest: string;
+        readonly payload: unknown;
+    };
+    readonly prior_admission: {
+        readonly claim_id: string;
+        readonly payload_fingerprint: string;
+    };
+}
+interface GovernedProofProjectDiscoveryContextV1 {
+    readonly version: typeof GOVERNED_PROOF_PROJECT_CONTEXT_VERSION;
+    readonly project: GovernedProofRuntimeContextClaimV1;
+    readonly current_inventory: GovernedProofRuntimeContextClaimV1;
+}
+interface GovernedProofReviewedComponentContextV1 {
+    readonly version: typeof GOVERNED_PROOF_REVIEWED_COMPONENT_CONTEXT_VERSION;
+    readonly component: GovernedProofRuntimeContextClaimV1;
+    readonly reviewed: GovernedProofRuntimeContextClaimV1;
+}
+type GovernedProofRuntimeContext = GovernedProofRuntimeContextV1 | GovernedProofProjectDiscoveryContextV1 | GovernedProofReviewedComponentContextV1;
+/**
+ * Candidate evidence remains v1 for wire compatibility; the optional context
+ * fields are mandatory for the two-claim onboarding profile. Legacy one-claim
+ * EXP-0208 runs intentionally continue to validate without them.
+ */
+interface ProofCandidateEvidenceV1 {
+    readonly version: 'visor.proof-candidate-evidence/v1';
+    readonly role: {
+        readonly invocation: Record<string, unknown>;
+        readonly invocationDigest: string;
+    };
+    readonly probe: {
+        readonly attestation: Record<string, unknown>;
+        readonly resultIdentity: Record<string, unknown>;
+    };
+    readonly context?: GovernedProofRuntimeContext;
+    readonly contextDigest?: string;
+    readonly reinspectionContext?: GovernedProofComponentReinspectionContextV1;
+    readonly reinspectionContextDigest?: string;
+}
+
+type ScopePath = Array<{
+    check: string;
+    index: number;
+}>;
+/** The portable, canonical Graph-v2 runtime prefix. */
+interface GraphJournalCheckpointV1 {
+    readonly kind: 'visor.graph-journal-checkpoint';
+    readonly version: 1;
+    readonly sessionId: string;
+    readonly graphSemanticDigest: string;
+    readonly frontier: {
+        readonly eventCount: number;
+        readonly lastEventId: number;
+    };
+    readonly events: readonly (ClaimRuntimeEvent | InstanceRuntimeEvent)[];
+    readonly integrity: {
+        readonly algorithm: 'sha256';
+        readonly digest: string;
+    };
+}
+
+type ClaimRuntimeEvent = AttemptStartedEvent | ClaimPublishedEvent | CheckScheduledEvent | AttemptCompletedEvent | AttemptFailedEvent;
+interface RuntimeEventBase {
+    readonly version: 1;
+    readonly eventId: number;
+    readonly sessionId: string;
+    readonly checkId: string;
+    readonly scope: ScopePath;
+    readonly attemptId: string;
+    readonly fence: number;
+}
+interface AttemptStartedEvent extends RuntimeEventBase {
+    readonly type: 'AttemptStarted';
+}
+interface ClaimPublishedEvent extends RuntimeEventBase {
+    readonly type: 'ClaimPublished';
+    readonly claimId: string;
+    readonly claim: string;
+    readonly payload: unknown;
+    readonly payloadFingerprint: string;
+    readonly producerCheckId: string;
+    readonly parentClaimIds: readonly string[];
+}
+interface CheckScheduledEvent extends RuntimeEventBase {
+    readonly type: 'CheckScheduled';
+    readonly claimIds: readonly string[];
+}
+interface AttemptCompletedEvent extends RuntimeEventBase {
+    readonly type: 'AttemptCompleted';
+}
+interface AttemptFailedEvent extends RuntimeEventBase {
+    readonly type: 'AttemptFailed';
+    readonly reason: string;
+}
+
+interface IndexedScopeSegment {
+    readonly kind: 'indexed';
+    readonly check: string;
+    readonly index: number;
+}
+interface KeyedScopeSegment {
+    readonly kind: 'keyed';
+    readonly expansionOwnerCheck: string;
+    readonly key: string;
+    readonly subgraphInstanceId: string;
+}
+type TaggedScopeSegment = IndexedScopeSegment | KeyedScopeSegment;
+type TaggedScopePath = readonly TaggedScopeSegment[];
+type RootScopePath = readonly [];
+type LevelOneKeyedScopePath = readonly [KeyedScopeSegment];
+/** A generated instance has one keyed segment per expansion ancestor. */
+type KeyedScopePath = readonly [KeyedScopeSegment, ...KeyedScopeSegment[]];
+type NodeGenerationStatus = 'ready' | 'running' | 'completed' | 'failed' | 'inactive';
+type CatalogRequestStatus = 'pending' | 'running' | 'completed' | 'failed';
+interface ManagedRunBindingV1 {
+    readonly managedRunId: string;
+    readonly sessionId: string;
+    readonly checkId: string;
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly attemptId: string;
+    readonly fence: number;
+}
+type ManagedRunCleanupStatus = 'clean' | 'unverified';
+type ManagedRunControllerDecision = 'completed' | 'failed';
+type ManagedRunFailureCode = 'MANAGED_HANDLE_INVALID' | 'MANAGED_BINDING_MISMATCH' | 'MANAGED_START_FAILED' | 'MANAGED_STARTED_RECEIPT_INVALID' | 'MANAGED_OUTCOME_FAILED' | 'MANAGED_OUTCOME_RECEIPT_INVALID' | 'MANAGED_DEADLINE_EXCEEDED' | 'MANAGED_CANCEL_FAILED' | 'MANAGED_CANCEL_RECEIPT_INVALID' | 'MANAGED_CLOSE_FAILED' | 'MANAGED_CLEANUP_RECEIPT_INVALID' | 'MANAGED_SANDBOX_UNSUPPORTED' | 'MANAGED_DEBOUNCE_UNSUPPORTED' | 'MANAGED_FATAL_SUMMARY' | 'MANAGED_FAIL_IF' | 'MANAGED_HALT_EXECUTION' | 'MANAGED_CLAIM_VALIDATION_FAILED' | 'MANAGED_POST_PROVIDER_FAILED';
+type ManagedRunAcquisitionFailureCode = 'MANAGED_HANDLE_INVALID' | 'MANAGED_BINDING_MISMATCH' | 'MANAGED_START_FAILED' | 'MANAGED_SANDBOX_UNSUPPORTED' | 'MANAGED_DEBOUNCE_UNSUPPORTED';
+interface InstanceEventBase {
+    readonly version: 1;
+    readonly eventId: number;
+    readonly sessionId: string;
+    readonly scope: TaggedScopePath;
+}
+interface CatalogReconciliationRequestedEvent extends InstanceEventBase {
+    readonly type: 'CatalogReconciliationRequested';
+    readonly scope: RootScopePath;
+    readonly requestId: string;
+    readonly requestOrdinal: number;
+    readonly expansionOwnerCheck: string;
+    readonly status: 'pending';
+}
+interface SubgraphExpandedEvent extends InstanceEventBase {
+    readonly type: 'SubgraphExpanded';
+    readonly scope: KeyedScopePath;
+    readonly expansionOwnerCheck: string;
+    readonly graphSemanticDigest: string;
+    readonly expansionSpecDigest: string;
+    readonly templateDigest: string;
+    readonly parentSubgraphInstanceId: string | null;
+    readonly expansionOwnerNodeInstanceId?: string;
+    readonly catalogClaimRef?: string;
+    readonly catalogClaimId: string;
+    readonly itemKey: string;
+    readonly subgraphInstanceId: string;
+    readonly nodeInstanceIdsByTemplateNode: Readonly<Record<string, string>>;
+}
+/** One authenticated aggregate record for the current Proof catalog. */
+interface ProofCurrentCatalogAuthorityRecordedEvent extends InstanceEventBase {
+    readonly type: 'ProofCurrentCatalogAuthorityRecorded';
+    readonly scope: LevelOneKeyedScopePath;
+    readonly projectSubgraphInstanceId: string;
+    readonly sourceCatalogClaimId: string;
+    readonly previousAuthorityId: string;
+    readonly authorityId: string;
+    readonly revalidationBytesBase64: string;
+    readonly workItemsBytesBase64: string;
+}
+/** Atomic marker for the replacement suffix derived from one current Proof
+ * authority. The following mutationEventCount events are part of this batch. */
+interface ProofCurrentCatalogAuthorityAppliedEvent extends InstanceEventBase {
+    readonly type: 'ProofCurrentCatalogAuthorityApplied';
+    readonly scope: LevelOneKeyedScopePath;
+    readonly projectSubgraphInstanceId: string;
+    readonly authorityId: string;
+    readonly mutationEventCount: number;
+    readonly mutationEventsDigest: string;
+}
+interface ControllerItemClaimPublishedEvent extends InstanceEventBase {
+    readonly type: 'ControllerItemClaimPublished';
+    readonly scope: KeyedScopePath;
+    readonly expansionOwnerCheck: string;
+    readonly expansionSpecDigest: string;
+    readonly catalogClaimId: string;
+    readonly itemKey: string;
+    readonly subgraphInstanceId: string;
+    readonly incarnation: number;
+    readonly claimId: string;
+    readonly claim: string;
+    readonly payload: unknown;
+    readonly payloadFingerprint: string;
+    readonly parentClaimIds: readonly [string];
+}
+interface NodeGenerationInactivatedEvent extends InstanceEventBase {
+    readonly type: 'NodeGenerationInactivated';
+    readonly scope: KeyedScopePath;
+    readonly subgraphInstanceId: string;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly incarnation: number;
+    readonly outputClaimIds: readonly string[];
+    readonly reason: 'superseded';
+}
+interface NodeGenerationActivatedEvent extends InstanceEventBase {
+    readonly type: 'NodeGenerationActivated';
+    readonly scope: KeyedScopePath;
+    readonly subgraphInstanceId: string;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly templateNodeKey: string;
+    readonly checkId: string;
+    readonly incarnation: number;
+    readonly itemFingerprint: string;
+    readonly executionConfigDigest: string;
+    readonly activeInputClaimIds: readonly string[];
+    readonly nestedExpansionCatalogClaimRef?: string;
+    readonly expansionBarrierDigest?: string;
+}
+interface SubgraphTombstonedEvent extends InstanceEventBase {
+    readonly type: 'SubgraphTombstoned';
+    readonly scope: KeyedScopePath;
+    readonly expansionOwnerCheck: string;
+    readonly sourceCatalogClaimId: string;
+    readonly itemKey: string;
+    readonly subgraphInstanceId: string;
+    readonly lastIncarnation: number;
+    readonly nodeGenerationIds: readonly string[];
+    readonly outputClaimIds: readonly string[];
+}
+interface BoundAttemptEventBase extends InstanceEventBase {
+    readonly checkId: string;
+    readonly attemptId: string;
+    readonly fence: number;
+}
+interface GeneratedAttemptStartedEvent extends BoundAttemptEventBase {
+    readonly type: 'AttemptStarted';
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+}
+interface GeneratedCheckScheduledEvent extends BoundAttemptEventBase {
+    readonly type: 'CheckScheduled';
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly claimIds: readonly string[];
+}
+interface GeneratedClaimPublishedEvent extends BoundAttemptEventBase {
+    readonly type: 'ClaimPublished';
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly claimId: string;
+    readonly claim: string;
+    readonly payload: unknown;
+    readonly payloadFingerprint: string;
+    readonly producerCheckId: string;
+    readonly parentClaimIds: readonly string[];
+    readonly wireMode: GovernedWireMode;
+    readonly proofCandidateEvidence?: ProofCandidateEvidenceV1;
+    readonly proofCandidateEvidenceFingerprint?: string;
+}
+interface GeneratedAttemptCompletedEvent extends BoundAttemptEventBase {
+    readonly type: 'AttemptCompleted';
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+}
+interface GeneratedAttemptFailedEvent extends BoundAttemptEventBase {
+    readonly type: 'AttemptFailed';
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly reason: string;
+}
+/**
+ * Explicit operator-authorized retry of one failed generated attempt.  This
+ * event never rewrites the failed attempt: it records the exact failed
+ * generation/input identity and only reopens that generation for a fresh
+ * allocator-issued attempt.  The caller must explicitly classify the prior
+ * boundary as absent, safely idempotent, or an isolated draft replay.  The
+ * latter records a retained disposable writer checkout; it does not claim
+ * byte convergence, approval, or absence of side effects.
+ */
+type GeneratedAttemptRetrySideEffects = 'absent' | 'safely_idempotent' | 'isolated_draft_replay';
+interface GeneratedAttemptRetryRequestedEvent extends InstanceEventBase {
+    readonly type: 'AttemptRetryRequested';
+    readonly scope: KeyedScopePath;
+    readonly nodeInstanceId: string;
+    readonly nodeGenerationId: string;
+    readonly checkId: string;
+    readonly incarnation: number;
+    readonly itemFingerprint: string;
+    readonly executionConfigDigest: string;
+    readonly activeInputClaimIds: readonly string[];
+    readonly priorAttemptId: string;
+    readonly priorFence: number;
+    readonly priorFailureReason: string;
+    readonly externalSideEffects: GeneratedAttemptRetrySideEffects;
+}
+interface ManagedRunEventBase extends InstanceEventBase {
+    readonly scope: KeyedScopePath;
+    readonly binding: ManagedRunBindingV1;
+}
+interface ManagedRunAcquisitionFailedEvent extends ManagedRunEventBase {
+    readonly type: 'ManagedRunAcquisitionFailed';
+    readonly failureCode: ManagedRunAcquisitionFailureCode;
+}
+interface ManagedRunAcquiredEvent extends ManagedRunEventBase {
+    readonly type: 'ManagedRunAcquired';
+}
+interface ManagedRunStartedEvent extends ManagedRunEventBase {
+    readonly type: 'ManagedRunStarted';
+}
+interface ManagedRunCancelRequestedEvent extends ManagedRunEventBase {
+    readonly type: 'ManagedRunCancelRequested';
+    readonly reason: 'deadline';
+}
+interface ManagedRunTerminatedEvent extends ManagedRunEventBase {
+    readonly type: 'ManagedRunTerminated';
+    readonly cleanupStatus: ManagedRunCleanupStatus;
+    readonly controllerDecision: ManagedRunControllerDecision;
+    readonly failureCode: ManagedRunFailureCode | null;
+}
+interface CatalogRequestAttemptStartedEvent extends BoundAttemptEventBase {
+    readonly type: 'AttemptStarted';
+    readonly scope: RootScopePath;
+    readonly requestId: string;
+}
+interface CatalogRequestCheckScheduledEvent extends BoundAttemptEventBase {
+    readonly type: 'CheckScheduled';
+    readonly scope: RootScopePath;
+    readonly requestId: string;
+    readonly claimIds: readonly string[];
+}
+interface CatalogRequestAttemptCompletedEvent extends BoundAttemptEventBase {
+    readonly type: 'AttemptCompleted';
+    readonly scope: RootScopePath;
+    readonly requestId: string;
+    readonly catalogClaimId: string;
+}
+interface CatalogRequestAttemptFailedEvent extends BoundAttemptEventBase {
+    readonly type: 'AttemptFailed';
+    readonly scope: RootScopePath;
+    readonly requestId: string;
+    readonly reason: string;
+}
+type InstanceRuntimeEvent = CatalogReconciliationRequestedEvent | SubgraphExpandedEvent | ProofCurrentCatalogAuthorityRecordedEvent | ProofCurrentCatalogAuthorityAppliedEvent | ControllerItemClaimPublishedEvent | NodeGenerationInactivatedEvent | NodeGenerationActivatedEvent | SubgraphTombstonedEvent | GeneratedAttemptStartedEvent | GeneratedCheckScheduledEvent | GeneratedClaimPublishedEvent | GeneratedAttemptCompletedEvent | GeneratedAttemptFailedEvent | GeneratedAttemptRetryRequestedEvent | ManagedRunAcquisitionFailedEvent | ManagedRunAcquiredEvent | ManagedRunStartedEvent | ManagedRunCancelRequestedEvent | ManagedRunTerminatedEvent | CatalogRequestAttemptStartedEvent | CatalogRequestCheckScheduledEvent | CatalogRequestAttemptCompletedEvent | CatalogRequestAttemptFailedEvent;
+interface CatalogSelectedItem {
+    readonly key: string;
+    readonly itemFingerprint: string;
+}
+interface CatalogRequestProjection {
+    readonly requestId: string;
+    readonly requestOrdinal: number;
+    readonly sessionId: string;
+    readonly expansionOwnerCheck: string;
+    readonly status: CatalogRequestStatus;
+    readonly catalogClaimId?: string;
+    readonly attemptId?: string;
+    readonly fence?: number;
+    readonly reason?: string;
+}
+interface SubgraphInstanceProjection {
+    readonly sessionId: string;
+    readonly expansionOwnerCheck: string;
+    readonly graphSemanticDigest: string;
+    readonly expansionSpecDigest: string;
+    readonly templateDigest: string;
+    readonly itemKey: string;
+    readonly subgraphInstanceId: string;
+    readonly scope: KeyedScopePath;
+    readonly catalogClaimId: string;
+    readonly parentSubgraphInstanceId?: string;
+    readonly expansionOwnerNodeInstanceId?: string;
+    readonly catalogClaimRef?: string;
+    readonly catalogProducerNodeGenerationId?: string;
+    readonly nodeInstanceIdsByTemplateNode: Readonly<Record<string, string>>;
+    readonly status: 'active' | 'tombstoned';
+    readonly incarnation: number;
+    readonly activeItemClaimId?: string;
+    readonly tombstoneCatalogClaimId?: string;
+}
+interface NodeInstanceProjection {
+    readonly nodeInstanceId: string;
+    readonly subgraphInstanceId: string;
+    readonly templateNodeKey: string;
+    readonly scope: KeyedScopePath;
+}
+interface NodeGenerationProjection {
+    readonly nodeGenerationId: string;
+    readonly nodeInstanceId: string;
+    readonly subgraphInstanceId: string;
+    readonly templateNodeKey: string;
+    readonly checkId: string;
+    readonly scope: KeyedScopePath;
+    readonly incarnation: number;
+    readonly itemFingerprint: string;
+    readonly executionConfigDigest: string;
+    readonly activeInputClaimIds: readonly string[];
+    readonly nestedExpansionCatalogClaimRef?: string;
+    readonly expansionBarrierDigest?: string;
+    readonly status: NodeGenerationStatus;
+    readonly attemptId?: string;
+    readonly fence?: number;
+    readonly scheduled: boolean;
+    readonly completedOutputClaimIds: readonly string[];
+    readonly reason?: string;
+}
+interface InstanceClaimProjection {
+    readonly claimId: string;
+    readonly claim: string;
+    readonly payload: unknown;
+    readonly payloadFingerprint: string;
+    readonly producerCheckId: string;
+    readonly producerAttemptId?: string;
+    readonly producerFence?: number;
+    readonly controllerCatalogClaimId?: string;
+    readonly parentClaimIds: readonly string[];
+    readonly wireMode: GovernedWireMode;
+    readonly scope: KeyedScopePath;
+    readonly active: boolean;
+    readonly kind: 'controller-item' | 'generated-output';
+    readonly subgraphInstanceId: string;
+    readonly incarnation: number;
+    readonly nodeGenerationId?: string;
+    readonly proofCandidateEvidence?: ProofCandidateEvidenceV1;
+    readonly proofCandidateEvidenceFingerprint?: string;
+}
+interface ManagedRunProjection {
+    readonly binding: ManagedRunBindingV1;
+    readonly status: 'acquisition_failed' | 'acquired' | 'started' | 'cancel_requested' | 'terminated';
+    readonly cleanupStatus?: ManagedRunCleanupStatus;
+    readonly controllerDecision?: ManagedRunControllerDecision;
+    readonly failureCode?: ManagedRunFailureCode;
+    readonly cancellationRequested?: true;
+}
+interface InstanceProjection {
+    readonly lastEventId: number;
+    readonly requestsById: Readonly<Record<string, CatalogRequestProjection>>;
+    readonly requestOrder: readonly string[];
+    readonly instancesById: Readonly<Record<string, SubgraphInstanceProjection>>;
+    readonly instanceIdByOwnerAndKey: Readonly<Record<string, string>>;
+    readonly nodesById: Readonly<Record<string, NodeInstanceProjection>>;
+    readonly generationsById: Readonly<Record<string, NodeGenerationProjection>>;
+    readonly activeGenerationIdByNode: Readonly<Record<string, string>>;
+    readonly claimsById: Readonly<Record<string, InstanceClaimProjection>>;
+    readonly attemptBindingsById: Readonly<Record<string, string>>;
+    readonly managedRunsByAttemptId: Readonly<Record<string, ManagedRunProjection>>;
+    readonly currentProofCatalogAuthorityByProject: Readonly<Record<string, ProofCurrentCatalogAuthorityProjection>>;
+    /** The exact authority accepted by the last sealed application. Keeping the
+     * immutable projection here avoids having to scan journal events when a
+     * later authority is recorded. */
+    readonly appliedProofCatalogAuthorityByProject: Readonly<Record<string, ProofCurrentCatalogAuthorityProjection>>;
+    /** Claim IDs admitted by the sealed application suffix. This is narrowly
+     * scoped provenance for Proof WorkItems, not a claim-name based mode. */
+    readonly proofApplicationClaimIds: Readonly<Record<string, true>>;
+}
+interface ProofCurrentCatalogAuthorityComponentProjection {
+    readonly componentId: string;
+    readonly subgraphInstanceId: string;
+    readonly historicalItemClaimId: string;
+    readonly historicalItemFingerprint: string;
+    readonly currentItemFingerprint: string;
+    readonly comparison: 'unchanged' | 'changed';
+}
+interface ProofCurrentCatalogAuthorityProjection {
+    readonly projectSubgraphInstanceId: string;
+    readonly sourceCatalogClaimId: string;
+    readonly previousAuthorityId: string;
+    readonly authorityId: string;
+    readonly revalidationBytesBase64: string;
+    readonly workItemsBytesBase64: string;
+    readonly components: readonly ProofCurrentCatalogAuthorityComponentProjection[];
+}
+type ExpansionCoverageClass = 'completed_clean' | 'completed_with_findings' | 'error' | 'guardrail_blocked' | 'cancelled';
+interface ExpansionCoverageProjection {
+    readonly requestId: string;
+    readonly expansionOwnerCheck: string;
+    readonly denominator: readonly CatalogSelectedItem[];
+    readonly items: readonly Readonly<{
+        key: string;
+        itemFingerprint: string;
+        terminalClass: ExpansionCoverageClass | null;
+        outcomeClaimId: string | null;
+        outcomePayloadFingerprint: string | null;
+    }>[];
+    readonly closure: 'open' | 'closed';
+    readonly disposition: 'clean' | 'findings' | 'unverifiable';
+    readonly terminalItems: number;
+    readonly diagnostics: readonly string[];
+    readonly semanticDigest: string;
+    readonly provenance: Readonly<{
+        catalogClaimId?: string;
+        lastEventId: number;
+    }>;
+}
+
+/** Proof roles constants: request max includes bytes before execution; output max includes LF. */
+declare const PROOF_ONBOARDING_STAGE_CONTEXT_VERSION = "proof.onboarding-stage-context/v1";
+declare const PROOF_ONBOARDING_STAGE_SPEC_REVIEW = "spec_review";
+type OnboardingStageContextV1 = Readonly<{
+    version: typeof PROOF_ONBOARDING_STAGE_CONTEXT_VERSION;
+    stage_id: typeof PROOF_ONBOARDING_STAGE_SPEC_REVIEW;
+    prior_candidate: Record<string, unknown> | string;
+    prior_admission: Record<string, unknown> | string;
+    prior_admission_claim_id: string;
+    prior_admission_payload_fingerprint: string;
+}>;
+
+/** Bot transport types (trimmed for Slack v1) */
+type BotTransportType = 'slack' | 'telegram' | 'whatsapp' | 'teams' | string;
+/** Slack file attachment metadata */
+interface SlackFileAttachment {
+    id: string;
+    name?: string;
+    mimetype?: string;
+    filetype?: string;
+    url_private?: string;
+    permalink?: string;
+    size?: number;
+}
+interface NormalizedMessage {
+    role: 'user' | 'bot';
+    text: string;
+    timestamp: string;
+    origin?: string;
+    /** Optional user identifier (e.g., Slack user id, GitHub login) */
+    user?: string;
+    /** The text includes expanded attachment content beyond the user's message. */
+    has_attachment_text?: boolean;
+    /** File attachments from Slack messages */
+    files?: SlackFileAttachment[];
+}
+interface ConversationContext {
+    transport: BotTransportType;
+    thread: {
+        id: string;
+        url?: string;
+    };
+    messages: NormalizedMessage[];
+    current: NormalizedMessage;
+    attributes: Record<string, string>;
+}
+interface TelegramConfig {
+    /** Bot token from @BotFather (or TELEGRAM_BOT_TOKEN env var) */
+    bot_token?: string;
+    /** Polling timeout in seconds for getUpdates (default: 30) */
+    polling_timeout?: number;
+    /** Chat/group allowlist - numeric chat IDs that the bot responds in */
+    chat_allowlist?: (string | number)[];
+    /** In groups, only respond when @mentioned or replied to (default: true) */
+    require_mention?: boolean;
+    /** Workflow to run when a message is received */
+    workflow?: string;
+}
+interface EmailConfig {
+    /** Receive backend configuration */
+    receive?: {
+        /** Backend type: 'imap' (universal) or 'resend' (managed webhook) */
+        type?: 'imap' | 'resend';
+        /** IMAP server hostname */
+        host?: string;
+        /** IMAP server port (default: 993) */
+        port?: number;
+        /** IMAP auth credentials */
+        auth?: {
+            user?: string;
+            pass?: string;
+        };
+        /** Use TLS (default: true) */
+        secure?: boolean;
+        /** Polling interval in seconds when IDLE not available (default: 30) */
+        poll_interval?: number;
+        /** IMAP folder to monitor (default: 'INBOX') */
+        folder?: string;
+        /** Mark processed messages as read (default: true) */
+        mark_read?: boolean;
+        /** Resend API key (for type: 'resend') */
+        api_key?: string;
+        /** Resend webhook secret for signature verification */
+        webhook_secret?: string;
+    };
+    /** Send backend configuration */
+    send?: {
+        /** Backend type: 'smtp' (universal) or 'resend' (managed API) */
+        type?: 'smtp' | 'resend';
+        /** SMTP server hostname */
+        host?: string;
+        /** SMTP server port (default: 587) */
+        port?: number;
+        /** SMTP auth credentials */
+        auth?: {
+            user?: string;
+            pass?: string;
+        };
+        /** Use TLS (default: true) */
+        secure?: boolean;
+        /** Default sender address (e.g., "Bot <bot@example.com>") */
+        from?: string;
+        /** Resend API key (for type: 'resend') */
+        api_key?: string;
+    };
+    /** Only process emails from these senders */
+    allowlist?: string[];
+    /** Workflow to run when an email is received */
+    workflow?: string;
+}
+interface WhatsAppConfig {
+    /** WhatsApp Cloud API access token (or WHATSAPP_ACCESS_TOKEN env var) */
+    access_token?: string;
+    /** Phone Number ID from Meta Business Suite (or WHATSAPP_PHONE_NUMBER_ID env var) */
+    phone_number_id?: string;
+    /** Meta App Secret for webhook signature verification (or WHATSAPP_APP_SECRET env var) */
+    app_secret?: string;
+    /** Verify token for webhook subscription challenge (or WHATSAPP_VERIFY_TOKEN env var) */
+    verify_token?: string;
+    /** Graph API version (default: 'v21.0') */
+    api_version?: string;
+    /** Port for webhook HTTP server (default: 8443) */
+    port?: number;
+    /** Host for webhook HTTP server (default: '0.0.0.0') */
+    host?: string;
+    /** Phone number allowlist — only respond to these numbers */
+    phone_allowlist?: string[];
+    /** Workflow to run when a message is received */
+    workflow?: string;
+}
+interface TeamsConfig {
+    /** Azure AD App (client) ID (or TEAMS_APP_ID env var) */
+    app_id?: string;
+    /** Azure AD App client secret (or TEAMS_APP_PASSWORD env var) */
+    app_password?: string;
+    /** Azure AD Tenant ID for single-tenant apps (or TEAMS_TENANT_ID env var) */
+    tenant_id?: string;
+    /** Port for webhook HTTP server (default: 3978) */
+    port?: number;
+    /** Host for webhook HTTP server (default: '0.0.0.0') */
+    host?: string;
+    /** User ID allowlist — only respond to these AAD user IDs */
+    user_allowlist?: string[];
+    /** Workflow to run when a message is received */
+    workflow?: string;
+}
+
+interface CandidateClaimInputBase {
+    readonly claimId: string;
+    readonly claim: string;
+    readonly payload: unknown;
+    readonly payloadFingerprint: string;
+    readonly producerCheckId: string;
+    readonly scope: Readonly<ScopePath> | KeyedScopePath;
+    readonly parentClaimIds: readonly string[];
+    /** Generated claim payload wire mode; absent only on legacy root claim views. */
+    readonly wireMode?: GovernedWireMode;
+    /** Graph-owned governed evidence, present only for an admitted candidate claim. */
+    readonly proofAdmission?: ProofCandidateEvidenceV1;
+}
+/** Exact, immutable candidate claim view granted to a consuming provider. */
+type CandidateClaimInput = CandidateClaimInputBase & ({
+    /** Root and generated claims retain their actual producer attempt authority. */
+    readonly provenance?: 'attempt';
+    readonly attemptId: string;
+    readonly fence: number;
+} | {
+    /** Controller item claims are derived from an expansion and have no fake attempt. */
+    readonly provenance: 'controller';
+    readonly catalogClaimId: string;
+    readonly incarnation: number;
+    readonly attemptId?: never;
+    readonly fence?: never;
+});
+/**
+ * Execution context passed to check providers
+ */
+interface ExecutionContext {
+    /** Declared flags for this request only. Never use a hint to grant access. */
+    hints?: RequestHints;
+    /** Explicit model of the AI step invoking this workflow tool, before provider fallback. */
+    callerModel?: string;
+    /**
+     * Explicit run-scoped governed Codex transport.  This is intentionally a
+     * closed selector rather than a provider/config switch: ordinary checks
+     * remain on their existing Probe transport when it is absent.
+     */
+    governedCodexTransport?: 'exec-jsonl-default-auth-v1';
+    /** Absolute caller-selected Codex executable for the governed exec transport. */
+    codexBin?: string;
+    /** Caller-supplied SHA-256 (bare or sha256:-prefixed); Probe revalidates it. */
+    codexSha256?: string;
+    /** Session information for AI session reuse */
+    parentSessionId?: string;
+    reuseSession?: boolean;
+    /** CLI message value (from --message argument) */
+    cliMessage?: string;
+    /** Conversation context - unified access to user message across transports (CLI, Slack, etc.) */
+    conversation?: ConversationContext;
+    /**
+     * Stage-local baseline of output history lengths per check name.
+     * When present, providers should expose an `outputs_history_stage` object in
+     * Liquid/JS contexts that slices the global history from this baseline.
+     * This enables stage-scoped assertions in the YAML test runner without
+     * relying on global execution history.
+     */
+    stageHistoryBase?: Record<string, number>;
+    /** Workflow inputs - available when executing within a workflow */
+    workflowInputs?: Record<string, unknown>;
+    /** Custom arguments passed from on_init 'with' directive */
+    args?: Record<string, unknown>;
+    /** Exact declared candidate claims. No global/nearest output fallback is applied. */
+    claims?: Readonly<Record<string, CandidateClaimInput>>;
+    /** Journal-derived dynamic node identity; present only for generated C2 work. */
+    nodeInstanceId?: string;
+    /** Journal-derived active generation identity; present only for generated C2 work. */
+    nodeGenerationId?: string;
+    /** Exact immutable keyed scope for generated C2 work. */
+    scope?: Readonly<ScopePath> | KeyedScopePath;
+    /** Controller-owned, activation-time Proof component authority. It is never
+     * read from authored config or a caller-provided provider option. */
+    proofComponentAuthority?: ProofComponentInvocationAuthorityV1;
+    /** Controller-only Proof P1 context for the exact spec-review stage. */
+    proofOnboardingStageContext?: OnboardingStageContextV1;
+    /** SDK hooks for human input and check completion */
+    hooks?: {
+        onHumanInput?: (request: HumanInputRequest) => Promise<string>;
+        onPromptCaptured?: (info: {
+            step: string;
+            provider: string;
+            prompt: string;
+        }) => void;
+        mockForStep?: (step: string) => unknown | undefined;
+        /** Only a test runner opting out of decision mocks may run live classifications. */
+        allowLiveDecisions?: boolean;
+        /** Returns true if the mock for a step has been consumed (for loop termination) */
+        isMockExhausted?: (step: string) => boolean;
+        /** Called when a check reaches a terminal completed/errored state - useful for streaming TUI updates */
+        onCheckComplete?: (info: {
+            checkId: string;
+            result: {
+                output?: unknown;
+                content?: string;
+            };
+            checkConfig?: {
+                type?: string;
+                group?: string;
+                criticality?: string;
+                schema?: unknown;
+            };
+        }) => void;
+    };
+    /**
+     * Optional execution mode hints. The core engine does not read environment
+     * variables directly; callers (CLI, test runner) can set these flags to
+     * request certain behaviors without polluting core logic with test-specific
+     * branches.
+     */
+    mode?: {
+        /** true when running under the YAML test runner */
+        test?: boolean;
+        /** post review comments from grouped execution paths (used by tests) */
+        postGroupedComments?: boolean;
+        /** reset per-run guard state before grouped execution */
+        resetPerRunState?: boolean;
+    };
+    /**
+     * Absolute timestamp (ms since epoch) by which this execution must complete.
+     * Set by the engine from `Date.now() + timeout` and inherited by sub-workflows
+     * so nested steps know how much time the parent has left.
+     */
+    deadline?: number;
+    /** Optional event bus for emitting integration events (e.g., HumanInputRequested) */
+    eventBus?: EventBus;
+    /** Optional webhook context (e.g., Slack Events API payload) */
+    webhookContext?: {
+        webhookData?: Map<string, unknown>;
+        eventType?: string;
+    };
+    /**
+     * Callback for capturing AI responses - used by scheduler to store previousResponse
+     * for recurring reminders. The text passed is the AI response before mrkdwn formatting.
+     */
+    responseCapture?: (text: string) => void;
+}
+
+type RequestHints = Readonly<Record<string, boolean | undefined>>;
 
 interface PolicyConfig {
     /** Policy engine mode */
@@ -446,145 +1306,6 @@ interface AgentProtocolConfig {
     task_ttl?: string;
     queue?: AgentProtocolQueueConfig;
 }
-
-/** Bot transport types (trimmed for Slack v1) */
-type BotTransportType = 'slack' | 'telegram' | 'whatsapp' | 'teams' | string;
-/** Slack file attachment metadata */
-interface SlackFileAttachment {
-    id: string;
-    name?: string;
-    mimetype?: string;
-    filetype?: string;
-    url_private?: string;
-    permalink?: string;
-    size?: number;
-}
-interface NormalizedMessage {
-    role: 'user' | 'bot';
-    text: string;
-    timestamp: string;
-    origin?: string;
-    /** Optional user identifier (e.g., Slack user id, GitHub login) */
-    user?: string;
-    /** The text includes expanded attachment content beyond the user's message. */
-    has_attachment_text?: boolean;
-    /** File attachments from Slack messages */
-    files?: SlackFileAttachment[];
-}
-interface ConversationContext {
-    transport: BotTransportType;
-    thread: {
-        id: string;
-        url?: string;
-    };
-    messages: NormalizedMessage[];
-    current: NormalizedMessage;
-    attributes: Record<string, string>;
-}
-interface TelegramConfig {
-    /** Bot token from @BotFather (or TELEGRAM_BOT_TOKEN env var) */
-    bot_token?: string;
-    /** Polling timeout in seconds for getUpdates (default: 30) */
-    polling_timeout?: number;
-    /** Chat/group allowlist - numeric chat IDs that the bot responds in */
-    chat_allowlist?: (string | number)[];
-    /** In groups, only respond when @mentioned or replied to (default: true) */
-    require_mention?: boolean;
-    /** Workflow to run when a message is received */
-    workflow?: string;
-}
-interface EmailConfig {
-    /** Receive backend configuration */
-    receive?: {
-        /** Backend type: 'imap' (universal) or 'resend' (managed webhook) */
-        type?: 'imap' | 'resend';
-        /** IMAP server hostname */
-        host?: string;
-        /** IMAP server port (default: 993) */
-        port?: number;
-        /** IMAP auth credentials */
-        auth?: {
-            user?: string;
-            pass?: string;
-        };
-        /** Use TLS (default: true) */
-        secure?: boolean;
-        /** Polling interval in seconds when IDLE not available (default: 30) */
-        poll_interval?: number;
-        /** IMAP folder to monitor (default: 'INBOX') */
-        folder?: string;
-        /** Mark processed messages as read (default: true) */
-        mark_read?: boolean;
-        /** Resend API key (for type: 'resend') */
-        api_key?: string;
-        /** Resend webhook secret for signature verification */
-        webhook_secret?: string;
-    };
-    /** Send backend configuration */
-    send?: {
-        /** Backend type: 'smtp' (universal) or 'resend' (managed API) */
-        type?: 'smtp' | 'resend';
-        /** SMTP server hostname */
-        host?: string;
-        /** SMTP server port (default: 587) */
-        port?: number;
-        /** SMTP auth credentials */
-        auth?: {
-            user?: string;
-            pass?: string;
-        };
-        /** Use TLS (default: true) */
-        secure?: boolean;
-        /** Default sender address (e.g., "Bot <bot@example.com>") */
-        from?: string;
-        /** Resend API key (for type: 'resend') */
-        api_key?: string;
-    };
-    /** Only process emails from these senders */
-    allowlist?: string[];
-    /** Workflow to run when an email is received */
-    workflow?: string;
-}
-interface WhatsAppConfig {
-    /** WhatsApp Cloud API access token (or WHATSAPP_ACCESS_TOKEN env var) */
-    access_token?: string;
-    /** Phone Number ID from Meta Business Suite (or WHATSAPP_PHONE_NUMBER_ID env var) */
-    phone_number_id?: string;
-    /** Meta App Secret for webhook signature verification (or WHATSAPP_APP_SECRET env var) */
-    app_secret?: string;
-    /** Verify token for webhook subscription challenge (or WHATSAPP_VERIFY_TOKEN env var) */
-    verify_token?: string;
-    /** Graph API version (default: 'v21.0') */
-    api_version?: string;
-    /** Port for webhook HTTP server (default: 8443) */
-    port?: number;
-    /** Host for webhook HTTP server (default: '0.0.0.0') */
-    host?: string;
-    /** Phone number allowlist — only respond to these numbers */
-    phone_allowlist?: string[];
-    /** Workflow to run when a message is received */
-    workflow?: string;
-}
-interface TeamsConfig {
-    /** Azure AD App (client) ID (or TEAMS_APP_ID env var) */
-    app_id?: string;
-    /** Azure AD App client secret (or TEAMS_APP_PASSWORD env var) */
-    app_password?: string;
-    /** Azure AD Tenant ID for single-tenant apps (or TEAMS_TENANT_ID env var) */
-    tenant_id?: string;
-    /** Port for webhook HTTP server (default: 3978) */
-    port?: number;
-    /** Host for webhook HTTP server (default: '0.0.0.0') */
-    host?: string;
-    /** User ID allowlist — only respond to these AAD user IDs */
-    user_allowlist?: string[];
-    /** Workflow to run when a message is received */
-    workflow?: string;
-}
-
-/**
- * Types for Visor configuration system
- */
 
 /**
  * Failure condition severity levels
@@ -2113,10 +2834,14 @@ interface PluginSource {
     /** Skills authorized for the assistant. */
     skills?: string[];
 }
+/** @pattern ^(?!constructor$)[a-z][a-z0-9_-]{0,31}$ */
+type RequestHintName = string;
 /**
  * Main Visor configuration
  */
 interface VisorConfig {
+    /** Recognize these standalone !name tokens on the current user message. Disabled by default. */
+    hints?: RequestHintName[];
     /** Plugin sources are honored only in the trusted host configuration. */
     plugins?: PluginSource[];
     /** Configuration version */
@@ -2404,725 +3129,6 @@ interface CheckExecutionOptions {
         repo?: string;
         headSha?: string;
         prNumber?: number;
-    };
-}
-
-interface EventEnvelope<T = any> {
-    id: string;
-    version: 1;
-    timestamp: string;
-    runId: string;
-    workflowId?: string;
-    caseId?: string;
-    wave?: number;
-    attempt?: number;
-    checkId?: string;
-    traceId?: string;
-    spanId?: string;
-    causationId?: string;
-    correlationId?: string;
-    payload: T;
-}
-type AnyEvent = any;
-
-type EventHandler<T = AnyEvent> = (event: T | EventEnvelope<T>) => void | Promise<void>;
-interface Subscription {
-    unsubscribe(): void;
-}
-declare class EventBus {
-    private handlers;
-    private anyHandlers;
-    on<T = AnyEvent>(eventType: string, handler: EventHandler<T>): Subscription;
-    onAny(handler: EventHandler): Subscription;
-    emit(event: AnyEvent | EventEnvelope): Promise<void>;
-}
-
-type GovernedWireMode = 'generic' | 'proof';
-
-/** Proof roles constants: request max includes bytes before execution; output max includes LF. */
-declare const PROOF_ONBOARDING_STAGE_CONTEXT_VERSION = "proof.onboarding-stage-context/v1";
-declare const PROOF_ONBOARDING_STAGE_SPEC_REVIEW = "spec_review";
-type OnboardingStageContextV1 = Readonly<{
-    version: typeof PROOF_ONBOARDING_STAGE_CONTEXT_VERSION;
-    stage_id: typeof PROOF_ONBOARDING_STAGE_SPEC_REVIEW;
-    prior_candidate: Record<string, unknown> | string;
-    prior_admission: Record<string, unknown> | string;
-    prior_admission_claim_id: string;
-    prior_admission_payload_fingerprint: string;
-}>;
-
-declare const GOVERNED_PROOF_CONTEXT_VERSION = "visor.proof-runtime-context/v1";
-declare const GOVERNED_PROOF_REINSPECTION_CONTEXT_VERSION = "visor.proof-component-reinspection-context/v1";
-/** Closed context used by the native component admission suffix.  It is
- * deliberately separate from the legacy one-WorkItem envelope so old
- * checkpoints cannot acquire a reviewed aggregate implicitly. */
-declare const GOVERNED_PROOF_REVIEWED_COMPONENT_CONTEXT_VERSION = "visor.proof-reviewed-component-context/v1";
-declare const GOVERNED_PROOF_PROJECT_CONTEXT_VERSION = "visor.proof-project-discovery-context/v1";
-interface ProofComponentInvocationAuthorityV1 {
-    readonly work_item_digest: string;
-    readonly subject: Readonly<Record<string, unknown>>;
-    readonly candidate: unknown;
-    readonly admission: unknown;
-    readonly work_item: unknown;
-    readonly catalog_revalidation_receipt: unknown;
-}
-interface GovernedProofRuntimeContextClaimV1 {
-    readonly claimId: string;
-    readonly claim: string;
-    readonly payloadFingerprint: string;
-    readonly scope: Readonly<ManagedRunBindingV1['scope']>;
-    readonly payload: unknown;
-}
-interface GovernedProofRuntimeContextV1 {
-    readonly version: typeof GOVERNED_PROOF_CONTEXT_VERSION;
-    readonly component: GovernedProofRuntimeContextClaimV1;
-    readonly authority: GovernedProofRuntimeContextClaimV1;
-}
-interface GovernedProofComponentReinspectionContextV1 {
-    readonly version: typeof GOVERNED_PROOF_REINSPECTION_CONTEXT_VERSION;
-    readonly component_id: string;
-    readonly changed_paths: readonly string[];
-    readonly historical_work_item: {
-        readonly claim_id: string;
-        readonly payload_fingerprint: string;
-    };
-    readonly current_work_item: {
-        readonly claim_id: string;
-        readonly payload_fingerprint: string;
-    };
-    readonly prior_candidate: {
-        readonly claim_id: string;
-        readonly payload_fingerprint: string;
-        readonly result_digest: string;
-        readonly payload: unknown;
-    };
-    readonly prior_admission: {
-        readonly claim_id: string;
-        readonly payload_fingerprint: string;
-    };
-}
-interface GovernedProofProjectDiscoveryContextV1 {
-    readonly version: typeof GOVERNED_PROOF_PROJECT_CONTEXT_VERSION;
-    readonly project: GovernedProofRuntimeContextClaimV1;
-    readonly current_inventory: GovernedProofRuntimeContextClaimV1;
-}
-interface GovernedProofReviewedComponentContextV1 {
-    readonly version: typeof GOVERNED_PROOF_REVIEWED_COMPONENT_CONTEXT_VERSION;
-    readonly component: GovernedProofRuntimeContextClaimV1;
-    readonly reviewed: GovernedProofRuntimeContextClaimV1;
-}
-type GovernedProofRuntimeContext = GovernedProofRuntimeContextV1 | GovernedProofProjectDiscoveryContextV1 | GovernedProofReviewedComponentContextV1;
-/**
- * Candidate evidence remains v1 for wire compatibility; the optional context
- * fields are mandatory for the two-claim onboarding profile. Legacy one-claim
- * EXP-0208 runs intentionally continue to validate without them.
- */
-interface ProofCandidateEvidenceV1 {
-    readonly version: 'visor.proof-candidate-evidence/v1';
-    readonly role: {
-        readonly invocation: Record<string, unknown>;
-        readonly invocationDigest: string;
-    };
-    readonly probe: {
-        readonly attestation: Record<string, unknown>;
-        readonly resultIdentity: Record<string, unknown>;
-    };
-    readonly context?: GovernedProofRuntimeContext;
-    readonly contextDigest?: string;
-    readonly reinspectionContext?: GovernedProofComponentReinspectionContextV1;
-    readonly reinspectionContextDigest?: string;
-}
-
-interface CandidateClaimInputBase {
-    readonly claimId: string;
-    readonly claim: string;
-    readonly payload: unknown;
-    readonly payloadFingerprint: string;
-    readonly producerCheckId: string;
-    readonly scope: Readonly<ScopePath> | KeyedScopePath;
-    readonly parentClaimIds: readonly string[];
-    /** Generated claim payload wire mode; absent only on legacy root claim views. */
-    readonly wireMode?: GovernedWireMode;
-    /** Graph-owned governed evidence, present only for an admitted candidate claim. */
-    readonly proofAdmission?: ProofCandidateEvidenceV1;
-}
-/** Exact, immutable candidate claim view granted to a consuming provider. */
-type CandidateClaimInput = CandidateClaimInputBase & ({
-    /** Root and generated claims retain their actual producer attempt authority. */
-    readonly provenance?: 'attempt';
-    readonly attemptId: string;
-    readonly fence: number;
-} | {
-    /** Controller item claims are derived from an expansion and have no fake attempt. */
-    readonly provenance: 'controller';
-    readonly catalogClaimId: string;
-    readonly incarnation: number;
-    readonly attemptId?: never;
-    readonly fence?: never;
-});
-/**
- * Execution context passed to check providers
- */
-interface ExecutionContext {
-    /**
-     * Explicit run-scoped governed Codex transport.  This is intentionally a
-     * closed selector rather than a provider/config switch: ordinary checks
-     * remain on their existing Probe transport when it is absent.
-     */
-    governedCodexTransport?: 'exec-jsonl-default-auth-v1';
-    /** Absolute caller-selected Codex executable for the governed exec transport. */
-    codexBin?: string;
-    /** Caller-supplied SHA-256 (bare or sha256:-prefixed); Probe revalidates it. */
-    codexSha256?: string;
-    /** Session information for AI session reuse */
-    parentSessionId?: string;
-    reuseSession?: boolean;
-    /** CLI message value (from --message argument) */
-    cliMessage?: string;
-    /** Conversation context - unified access to user message across transports (CLI, Slack, etc.) */
-    conversation?: ConversationContext;
-    /**
-     * Stage-local baseline of output history lengths per check name.
-     * When present, providers should expose an `outputs_history_stage` object in
-     * Liquid/JS contexts that slices the global history from this baseline.
-     * This enables stage-scoped assertions in the YAML test runner without
-     * relying on global execution history.
-     */
-    stageHistoryBase?: Record<string, number>;
-    /** Workflow inputs - available when executing within a workflow */
-    workflowInputs?: Record<string, unknown>;
-    /** Custom arguments passed from on_init 'with' directive */
-    args?: Record<string, unknown>;
-    /** Exact declared candidate claims. No global/nearest output fallback is applied. */
-    claims?: Readonly<Record<string, CandidateClaimInput>>;
-    /** Journal-derived dynamic node identity; present only for generated C2 work. */
-    nodeInstanceId?: string;
-    /** Journal-derived active generation identity; present only for generated C2 work. */
-    nodeGenerationId?: string;
-    /** Exact immutable keyed scope for generated C2 work. */
-    scope?: Readonly<ScopePath> | KeyedScopePath;
-    /** Controller-owned, activation-time Proof component authority. It is never
-     * read from authored config or a caller-provided provider option. */
-    proofComponentAuthority?: ProofComponentInvocationAuthorityV1;
-    /** Controller-only Proof P1 context for the exact spec-review stage. */
-    proofOnboardingStageContext?: OnboardingStageContextV1;
-    /** SDK hooks for human input and check completion */
-    hooks?: {
-        onHumanInput?: (request: HumanInputRequest) => Promise<string>;
-        onPromptCaptured?: (info: {
-            step: string;
-            provider: string;
-            prompt: string;
-        }) => void;
-        mockForStep?: (step: string) => unknown | undefined;
-        /** Only a test runner opting out of decision mocks may run live classifications. */
-        allowLiveDecisions?: boolean;
-        /** Returns true if the mock for a step has been consumed (for loop termination) */
-        isMockExhausted?: (step: string) => boolean;
-        /** Called when a check reaches a terminal completed/errored state - useful for streaming TUI updates */
-        onCheckComplete?: (info: {
-            checkId: string;
-            result: {
-                output?: unknown;
-                content?: string;
-            };
-            checkConfig?: {
-                type?: string;
-                group?: string;
-                criticality?: string;
-                schema?: unknown;
-            };
-        }) => void;
-    };
-    /**
-     * Optional execution mode hints. The core engine does not read environment
-     * variables directly; callers (CLI, test runner) can set these flags to
-     * request certain behaviors without polluting core logic with test-specific
-     * branches.
-     */
-    mode?: {
-        /** true when running under the YAML test runner */
-        test?: boolean;
-        /** post review comments from grouped execution paths (used by tests) */
-        postGroupedComments?: boolean;
-        /** reset per-run guard state before grouped execution */
-        resetPerRunState?: boolean;
-    };
-    /**
-     * Absolute timestamp (ms since epoch) by which this execution must complete.
-     * Set by the engine from `Date.now() + timeout` and inherited by sub-workflows
-     * so nested steps know how much time the parent has left.
-     */
-    deadline?: number;
-    /** Optional event bus for emitting integration events (e.g., HumanInputRequested) */
-    eventBus?: EventBus;
-    /** Optional webhook context (e.g., Slack Events API payload) */
-    webhookContext?: {
-        webhookData?: Map<string, unknown>;
-        eventType?: string;
-    };
-    /**
-     * Callback for capturing AI responses - used by scheduler to store previousResponse
-     * for recurring reminders. The text passed is the AI response before mrkdwn formatting.
-     */
-    responseCapture?: (text: string) => void;
-}
-
-type ClaimRuntimeEvent = AttemptStartedEvent | ClaimPublishedEvent | CheckScheduledEvent | AttemptCompletedEvent | AttemptFailedEvent;
-interface RuntimeEventBase {
-    readonly version: 1;
-    readonly eventId: number;
-    readonly sessionId: string;
-    readonly checkId: string;
-    readonly scope: ScopePath;
-    readonly attemptId: string;
-    readonly fence: number;
-}
-interface AttemptStartedEvent extends RuntimeEventBase {
-    readonly type: 'AttemptStarted';
-}
-interface ClaimPublishedEvent extends RuntimeEventBase {
-    readonly type: 'ClaimPublished';
-    readonly claimId: string;
-    readonly claim: string;
-    readonly payload: unknown;
-    readonly payloadFingerprint: string;
-    readonly producerCheckId: string;
-    readonly parentClaimIds: readonly string[];
-}
-interface CheckScheduledEvent extends RuntimeEventBase {
-    readonly type: 'CheckScheduled';
-    readonly claimIds: readonly string[];
-}
-interface AttemptCompletedEvent extends RuntimeEventBase {
-    readonly type: 'AttemptCompleted';
-}
-interface AttemptFailedEvent extends RuntimeEventBase {
-    readonly type: 'AttemptFailed';
-    readonly reason: string;
-}
-
-interface IndexedScopeSegment {
-    readonly kind: 'indexed';
-    readonly check: string;
-    readonly index: number;
-}
-interface KeyedScopeSegment {
-    readonly kind: 'keyed';
-    readonly expansionOwnerCheck: string;
-    readonly key: string;
-    readonly subgraphInstanceId: string;
-}
-type TaggedScopeSegment = IndexedScopeSegment | KeyedScopeSegment;
-type TaggedScopePath = readonly TaggedScopeSegment[];
-type RootScopePath = readonly [];
-type LevelOneKeyedScopePath = readonly [KeyedScopeSegment];
-/** A generated instance has one keyed segment per expansion ancestor. */
-type KeyedScopePath = readonly [KeyedScopeSegment, ...KeyedScopeSegment[]];
-type NodeGenerationStatus = 'ready' | 'running' | 'completed' | 'failed' | 'inactive';
-type CatalogRequestStatus = 'pending' | 'running' | 'completed' | 'failed';
-interface ManagedRunBindingV1 {
-    readonly managedRunId: string;
-    readonly sessionId: string;
-    readonly checkId: string;
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly attemptId: string;
-    readonly fence: number;
-}
-type ManagedRunCleanupStatus = 'clean' | 'unverified';
-type ManagedRunControllerDecision = 'completed' | 'failed';
-type ManagedRunFailureCode = 'MANAGED_HANDLE_INVALID' | 'MANAGED_BINDING_MISMATCH' | 'MANAGED_START_FAILED' | 'MANAGED_STARTED_RECEIPT_INVALID' | 'MANAGED_OUTCOME_FAILED' | 'MANAGED_OUTCOME_RECEIPT_INVALID' | 'MANAGED_DEADLINE_EXCEEDED' | 'MANAGED_CANCEL_FAILED' | 'MANAGED_CANCEL_RECEIPT_INVALID' | 'MANAGED_CLOSE_FAILED' | 'MANAGED_CLEANUP_RECEIPT_INVALID' | 'MANAGED_SANDBOX_UNSUPPORTED' | 'MANAGED_DEBOUNCE_UNSUPPORTED' | 'MANAGED_FATAL_SUMMARY' | 'MANAGED_FAIL_IF' | 'MANAGED_HALT_EXECUTION' | 'MANAGED_CLAIM_VALIDATION_FAILED' | 'MANAGED_POST_PROVIDER_FAILED';
-type ManagedRunAcquisitionFailureCode = 'MANAGED_HANDLE_INVALID' | 'MANAGED_BINDING_MISMATCH' | 'MANAGED_START_FAILED' | 'MANAGED_SANDBOX_UNSUPPORTED' | 'MANAGED_DEBOUNCE_UNSUPPORTED';
-interface InstanceEventBase {
-    readonly version: 1;
-    readonly eventId: number;
-    readonly sessionId: string;
-    readonly scope: TaggedScopePath;
-}
-interface CatalogReconciliationRequestedEvent extends InstanceEventBase {
-    readonly type: 'CatalogReconciliationRequested';
-    readonly scope: RootScopePath;
-    readonly requestId: string;
-    readonly requestOrdinal: number;
-    readonly expansionOwnerCheck: string;
-    readonly status: 'pending';
-}
-interface SubgraphExpandedEvent extends InstanceEventBase {
-    readonly type: 'SubgraphExpanded';
-    readonly scope: KeyedScopePath;
-    readonly expansionOwnerCheck: string;
-    readonly graphSemanticDigest: string;
-    readonly expansionSpecDigest: string;
-    readonly templateDigest: string;
-    readonly parentSubgraphInstanceId: string | null;
-    readonly expansionOwnerNodeInstanceId?: string;
-    readonly catalogClaimRef?: string;
-    readonly catalogClaimId: string;
-    readonly itemKey: string;
-    readonly subgraphInstanceId: string;
-    readonly nodeInstanceIdsByTemplateNode: Readonly<Record<string, string>>;
-}
-/** One authenticated aggregate record for the current Proof catalog. */
-interface ProofCurrentCatalogAuthorityRecordedEvent extends InstanceEventBase {
-    readonly type: 'ProofCurrentCatalogAuthorityRecorded';
-    readonly scope: LevelOneKeyedScopePath;
-    readonly projectSubgraphInstanceId: string;
-    readonly sourceCatalogClaimId: string;
-    readonly previousAuthorityId: string;
-    readonly authorityId: string;
-    readonly revalidationBytesBase64: string;
-    readonly workItemsBytesBase64: string;
-}
-/** Atomic marker for the replacement suffix derived from one current Proof
- * authority. The following mutationEventCount events are part of this batch. */
-interface ProofCurrentCatalogAuthorityAppliedEvent extends InstanceEventBase {
-    readonly type: 'ProofCurrentCatalogAuthorityApplied';
-    readonly scope: LevelOneKeyedScopePath;
-    readonly projectSubgraphInstanceId: string;
-    readonly authorityId: string;
-    readonly mutationEventCount: number;
-    readonly mutationEventsDigest: string;
-}
-interface ControllerItemClaimPublishedEvent extends InstanceEventBase {
-    readonly type: 'ControllerItemClaimPublished';
-    readonly scope: KeyedScopePath;
-    readonly expansionOwnerCheck: string;
-    readonly expansionSpecDigest: string;
-    readonly catalogClaimId: string;
-    readonly itemKey: string;
-    readonly subgraphInstanceId: string;
-    readonly incarnation: number;
-    readonly claimId: string;
-    readonly claim: string;
-    readonly payload: unknown;
-    readonly payloadFingerprint: string;
-    readonly parentClaimIds: readonly [string];
-}
-interface NodeGenerationInactivatedEvent extends InstanceEventBase {
-    readonly type: 'NodeGenerationInactivated';
-    readonly scope: KeyedScopePath;
-    readonly subgraphInstanceId: string;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly incarnation: number;
-    readonly outputClaimIds: readonly string[];
-    readonly reason: 'superseded';
-}
-interface NodeGenerationActivatedEvent extends InstanceEventBase {
-    readonly type: 'NodeGenerationActivated';
-    readonly scope: KeyedScopePath;
-    readonly subgraphInstanceId: string;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly templateNodeKey: string;
-    readonly checkId: string;
-    readonly incarnation: number;
-    readonly itemFingerprint: string;
-    readonly executionConfigDigest: string;
-    readonly activeInputClaimIds: readonly string[];
-    readonly nestedExpansionCatalogClaimRef?: string;
-    readonly expansionBarrierDigest?: string;
-}
-interface SubgraphTombstonedEvent extends InstanceEventBase {
-    readonly type: 'SubgraphTombstoned';
-    readonly scope: KeyedScopePath;
-    readonly expansionOwnerCheck: string;
-    readonly sourceCatalogClaimId: string;
-    readonly itemKey: string;
-    readonly subgraphInstanceId: string;
-    readonly lastIncarnation: number;
-    readonly nodeGenerationIds: readonly string[];
-    readonly outputClaimIds: readonly string[];
-}
-interface BoundAttemptEventBase extends InstanceEventBase {
-    readonly checkId: string;
-    readonly attemptId: string;
-    readonly fence: number;
-}
-interface GeneratedAttemptStartedEvent extends BoundAttemptEventBase {
-    readonly type: 'AttemptStarted';
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-}
-interface GeneratedCheckScheduledEvent extends BoundAttemptEventBase {
-    readonly type: 'CheckScheduled';
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly claimIds: readonly string[];
-}
-interface GeneratedClaimPublishedEvent extends BoundAttemptEventBase {
-    readonly type: 'ClaimPublished';
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly claimId: string;
-    readonly claim: string;
-    readonly payload: unknown;
-    readonly payloadFingerprint: string;
-    readonly producerCheckId: string;
-    readonly parentClaimIds: readonly string[];
-    readonly wireMode: GovernedWireMode;
-    readonly proofCandidateEvidence?: ProofCandidateEvidenceV1;
-    readonly proofCandidateEvidenceFingerprint?: string;
-}
-interface GeneratedAttemptCompletedEvent extends BoundAttemptEventBase {
-    readonly type: 'AttemptCompleted';
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-}
-interface GeneratedAttemptFailedEvent extends BoundAttemptEventBase {
-    readonly type: 'AttemptFailed';
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly reason: string;
-}
-/**
- * Explicit operator-authorized retry of one failed generated attempt.  This
- * event never rewrites the failed attempt: it records the exact failed
- * generation/input identity and only reopens that generation for a fresh
- * allocator-issued attempt.  The caller must explicitly classify the prior
- * boundary as absent, safely idempotent, or an isolated draft replay.  The
- * latter records a retained disposable writer checkout; it does not claim
- * byte convergence, approval, or absence of side effects.
- */
-type GeneratedAttemptRetrySideEffects = 'absent' | 'safely_idempotent' | 'isolated_draft_replay';
-interface GeneratedAttemptRetryRequestedEvent extends InstanceEventBase {
-    readonly type: 'AttemptRetryRequested';
-    readonly scope: KeyedScopePath;
-    readonly nodeInstanceId: string;
-    readonly nodeGenerationId: string;
-    readonly checkId: string;
-    readonly incarnation: number;
-    readonly itemFingerprint: string;
-    readonly executionConfigDigest: string;
-    readonly activeInputClaimIds: readonly string[];
-    readonly priorAttemptId: string;
-    readonly priorFence: number;
-    readonly priorFailureReason: string;
-    readonly externalSideEffects: GeneratedAttemptRetrySideEffects;
-}
-interface ManagedRunEventBase extends InstanceEventBase {
-    readonly scope: KeyedScopePath;
-    readonly binding: ManagedRunBindingV1;
-}
-interface ManagedRunAcquisitionFailedEvent extends ManagedRunEventBase {
-    readonly type: 'ManagedRunAcquisitionFailed';
-    readonly failureCode: ManagedRunAcquisitionFailureCode;
-}
-interface ManagedRunAcquiredEvent extends ManagedRunEventBase {
-    readonly type: 'ManagedRunAcquired';
-}
-interface ManagedRunStartedEvent extends ManagedRunEventBase {
-    readonly type: 'ManagedRunStarted';
-}
-interface ManagedRunCancelRequestedEvent extends ManagedRunEventBase {
-    readonly type: 'ManagedRunCancelRequested';
-    readonly reason: 'deadline';
-}
-interface ManagedRunTerminatedEvent extends ManagedRunEventBase {
-    readonly type: 'ManagedRunTerminated';
-    readonly cleanupStatus: ManagedRunCleanupStatus;
-    readonly controllerDecision: ManagedRunControllerDecision;
-    readonly failureCode: ManagedRunFailureCode | null;
-}
-interface CatalogRequestAttemptStartedEvent extends BoundAttemptEventBase {
-    readonly type: 'AttemptStarted';
-    readonly scope: RootScopePath;
-    readonly requestId: string;
-}
-interface CatalogRequestCheckScheduledEvent extends BoundAttemptEventBase {
-    readonly type: 'CheckScheduled';
-    readonly scope: RootScopePath;
-    readonly requestId: string;
-    readonly claimIds: readonly string[];
-}
-interface CatalogRequestAttemptCompletedEvent extends BoundAttemptEventBase {
-    readonly type: 'AttemptCompleted';
-    readonly scope: RootScopePath;
-    readonly requestId: string;
-    readonly catalogClaimId: string;
-}
-interface CatalogRequestAttemptFailedEvent extends BoundAttemptEventBase {
-    readonly type: 'AttemptFailed';
-    readonly scope: RootScopePath;
-    readonly requestId: string;
-    readonly reason: string;
-}
-type InstanceRuntimeEvent = CatalogReconciliationRequestedEvent | SubgraphExpandedEvent | ProofCurrentCatalogAuthorityRecordedEvent | ProofCurrentCatalogAuthorityAppliedEvent | ControllerItemClaimPublishedEvent | NodeGenerationInactivatedEvent | NodeGenerationActivatedEvent | SubgraphTombstonedEvent | GeneratedAttemptStartedEvent | GeneratedCheckScheduledEvent | GeneratedClaimPublishedEvent | GeneratedAttemptCompletedEvent | GeneratedAttemptFailedEvent | GeneratedAttemptRetryRequestedEvent | ManagedRunAcquisitionFailedEvent | ManagedRunAcquiredEvent | ManagedRunStartedEvent | ManagedRunCancelRequestedEvent | ManagedRunTerminatedEvent | CatalogRequestAttemptStartedEvent | CatalogRequestCheckScheduledEvent | CatalogRequestAttemptCompletedEvent | CatalogRequestAttemptFailedEvent;
-interface CatalogSelectedItem {
-    readonly key: string;
-    readonly itemFingerprint: string;
-}
-interface CatalogRequestProjection {
-    readonly requestId: string;
-    readonly requestOrdinal: number;
-    readonly sessionId: string;
-    readonly expansionOwnerCheck: string;
-    readonly status: CatalogRequestStatus;
-    readonly catalogClaimId?: string;
-    readonly attemptId?: string;
-    readonly fence?: number;
-    readonly reason?: string;
-}
-interface SubgraphInstanceProjection {
-    readonly sessionId: string;
-    readonly expansionOwnerCheck: string;
-    readonly graphSemanticDigest: string;
-    readonly expansionSpecDigest: string;
-    readonly templateDigest: string;
-    readonly itemKey: string;
-    readonly subgraphInstanceId: string;
-    readonly scope: KeyedScopePath;
-    readonly catalogClaimId: string;
-    readonly parentSubgraphInstanceId?: string;
-    readonly expansionOwnerNodeInstanceId?: string;
-    readonly catalogClaimRef?: string;
-    readonly catalogProducerNodeGenerationId?: string;
-    readonly nodeInstanceIdsByTemplateNode: Readonly<Record<string, string>>;
-    readonly status: 'active' | 'tombstoned';
-    readonly incarnation: number;
-    readonly activeItemClaimId?: string;
-    readonly tombstoneCatalogClaimId?: string;
-}
-interface NodeInstanceProjection {
-    readonly nodeInstanceId: string;
-    readonly subgraphInstanceId: string;
-    readonly templateNodeKey: string;
-    readonly scope: KeyedScopePath;
-}
-interface NodeGenerationProjection {
-    readonly nodeGenerationId: string;
-    readonly nodeInstanceId: string;
-    readonly subgraphInstanceId: string;
-    readonly templateNodeKey: string;
-    readonly checkId: string;
-    readonly scope: KeyedScopePath;
-    readonly incarnation: number;
-    readonly itemFingerprint: string;
-    readonly executionConfigDigest: string;
-    readonly activeInputClaimIds: readonly string[];
-    readonly nestedExpansionCatalogClaimRef?: string;
-    readonly expansionBarrierDigest?: string;
-    readonly status: NodeGenerationStatus;
-    readonly attemptId?: string;
-    readonly fence?: number;
-    readonly scheduled: boolean;
-    readonly completedOutputClaimIds: readonly string[];
-    readonly reason?: string;
-}
-interface InstanceClaimProjection {
-    readonly claimId: string;
-    readonly claim: string;
-    readonly payload: unknown;
-    readonly payloadFingerprint: string;
-    readonly producerCheckId: string;
-    readonly producerAttemptId?: string;
-    readonly producerFence?: number;
-    readonly controllerCatalogClaimId?: string;
-    readonly parentClaimIds: readonly string[];
-    readonly wireMode: GovernedWireMode;
-    readonly scope: KeyedScopePath;
-    readonly active: boolean;
-    readonly kind: 'controller-item' | 'generated-output';
-    readonly subgraphInstanceId: string;
-    readonly incarnation: number;
-    readonly nodeGenerationId?: string;
-    readonly proofCandidateEvidence?: ProofCandidateEvidenceV1;
-    readonly proofCandidateEvidenceFingerprint?: string;
-}
-interface ManagedRunProjection {
-    readonly binding: ManagedRunBindingV1;
-    readonly status: 'acquisition_failed' | 'acquired' | 'started' | 'cancel_requested' | 'terminated';
-    readonly cleanupStatus?: ManagedRunCleanupStatus;
-    readonly controllerDecision?: ManagedRunControllerDecision;
-    readonly failureCode?: ManagedRunFailureCode;
-    readonly cancellationRequested?: true;
-}
-interface InstanceProjection {
-    readonly lastEventId: number;
-    readonly requestsById: Readonly<Record<string, CatalogRequestProjection>>;
-    readonly requestOrder: readonly string[];
-    readonly instancesById: Readonly<Record<string, SubgraphInstanceProjection>>;
-    readonly instanceIdByOwnerAndKey: Readonly<Record<string, string>>;
-    readonly nodesById: Readonly<Record<string, NodeInstanceProjection>>;
-    readonly generationsById: Readonly<Record<string, NodeGenerationProjection>>;
-    readonly activeGenerationIdByNode: Readonly<Record<string, string>>;
-    readonly claimsById: Readonly<Record<string, InstanceClaimProjection>>;
-    readonly attemptBindingsById: Readonly<Record<string, string>>;
-    readonly managedRunsByAttemptId: Readonly<Record<string, ManagedRunProjection>>;
-    readonly currentProofCatalogAuthorityByProject: Readonly<Record<string, ProofCurrentCatalogAuthorityProjection>>;
-    /** The exact authority accepted by the last sealed application. Keeping the
-     * immutable projection here avoids having to scan journal events when a
-     * later authority is recorded. */
-    readonly appliedProofCatalogAuthorityByProject: Readonly<Record<string, ProofCurrentCatalogAuthorityProjection>>;
-    /** Claim IDs admitted by the sealed application suffix. This is narrowly
-     * scoped provenance for Proof WorkItems, not a claim-name based mode. */
-    readonly proofApplicationClaimIds: Readonly<Record<string, true>>;
-}
-interface ProofCurrentCatalogAuthorityComponentProjection {
-    readonly componentId: string;
-    readonly subgraphInstanceId: string;
-    readonly historicalItemClaimId: string;
-    readonly historicalItemFingerprint: string;
-    readonly currentItemFingerprint: string;
-    readonly comparison: 'unchanged' | 'changed';
-}
-interface ProofCurrentCatalogAuthorityProjection {
-    readonly projectSubgraphInstanceId: string;
-    readonly sourceCatalogClaimId: string;
-    readonly previousAuthorityId: string;
-    readonly authorityId: string;
-    readonly revalidationBytesBase64: string;
-    readonly workItemsBytesBase64: string;
-    readonly components: readonly ProofCurrentCatalogAuthorityComponentProjection[];
-}
-type ExpansionCoverageClass = 'completed_clean' | 'completed_with_findings' | 'error' | 'guardrail_blocked' | 'cancelled';
-interface ExpansionCoverageProjection {
-    readonly requestId: string;
-    readonly expansionOwnerCheck: string;
-    readonly denominator: readonly CatalogSelectedItem[];
-    readonly items: readonly Readonly<{
-        key: string;
-        itemFingerprint: string;
-        terminalClass: ExpansionCoverageClass | null;
-        outcomeClaimId: string | null;
-        outcomePayloadFingerprint: string | null;
-    }>[];
-    readonly closure: 'open' | 'closed';
-    readonly disposition: 'clean' | 'findings' | 'unverifiable';
-    readonly terminalItems: number;
-    readonly diagnostics: readonly string[];
-    readonly semanticDigest: string;
-    readonly provenance: Readonly<{
-        catalogClaimId?: string;
-        lastEventId: number;
-    }>;
-}
-
-type ScopePath = Array<{
-    check: string;
-    index: number;
-}>;
-/** The portable, canonical Graph-v2 runtime prefix. */
-interface GraphJournalCheckpointV1 {
-    readonly kind: 'visor.graph-journal-checkpoint';
-    readonly version: 1;
-    readonly sessionId: string;
-    readonly graphSemanticDigest: string;
-    readonly frontier: {
-        readonly eventCount: number;
-        readonly lastEventId: number;
-    };
-    readonly events: readonly (ClaimRuntimeEvent | InstanceRuntimeEvent)[];
-    readonly integrity: {
-        readonly algorithm: 'sha256';
-        readonly digest: string;
     };
 }
 

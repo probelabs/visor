@@ -20,7 +20,7 @@ import {
   fallback_ndjson_exports,
   init_fallback_ndjson,
   init_trace_helpers
-} from "./chunk-D6IQWXZQ.mjs";
+} from "./chunk-EVXQMCSL.mjs";
 import {
   addFailIfTriggered,
   init_metrics
@@ -185,6 +185,7 @@ var init_failure_condition_evaluator = __esm({
             event: contextData?.event || "manual"
           },
           // Conversation context (for TUI/CLI/Slack)
+          hints: contextData?.hints,
           conversation: contextData?.conversation
         };
         try {
@@ -453,6 +454,7 @@ var init_failure_condition_evaluator = __esm({
             event,
             env,
             inputs,
+            hints: context.hints ?? {},
             // Conversation context (TUI/CLI/Slack)
             conversation,
             // Helper functions
@@ -736,4 +738,4 @@ export {
   failure_condition_evaluator_exports,
   init_failure_condition_evaluator
 };
-//# sourceMappingURL=chunk-ITPNIB74.mjs.map
+//# sourceMappingURL=chunk-IHCJRO2L.mjs.map

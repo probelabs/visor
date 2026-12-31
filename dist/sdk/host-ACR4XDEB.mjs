@@ -24,7 +24,7 @@ var init_host = __esm({
             const { NdjsonSink } = await import("./ndjson-sink-FD2PSXGD.mjs");
             this.frontends.push(new NdjsonSink(spec.config));
           } else if (spec.name === "github") {
-            const { GitHubFrontend } = await import("./github-frontend-OA5IHH2D.mjs");
+            const { GitHubFrontend } = await import("./github-frontend-S5VGPPNM.mjs");
             this.frontends.push(new GitHubFrontend());
           } else if (spec.name === "slack") {
             const { SlackFrontend } = await import("./slack-frontend-6SFFYC2J.mjs");
@@ -45,7 +45,7 @@ var init_host = __esm({
             const { TeamsFrontend } = await import("./teams-frontend-RGGZDSCT.mjs");
             this.frontends.push(new TeamsFrontend(spec.config));
           } else if (spec.name === "a2a") {
-            const { A2AFrontend } = await import("./a2a-frontend-ICALVNR6.mjs");
+            const { A2AFrontend } = await import("./a2a-frontend-JJ7ZN2X3.mjs");
             this.frontends.push(new A2AFrontend(spec.config));
           } else {
             this.log.warn(`[FrontendsHost] Unknown frontend '${spec.name}', skipping`);
@@ -84,4 +84,4 @@ export {
   FrontendsHost,
   isActiveFrontend
 };
-//# sourceMappingURL=host-YQYWKTUK.mjs.map
+//# sourceMappingURL=host-ACR4XDEB.mjs.map

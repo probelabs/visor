@@ -196,7 +196,7 @@ var require_package = __commonJS({
         build: "npm run build:oss",
         "build:oss": "./scripts/build-oss.sh",
         "build:ee": "npm run build:cli && npm run build:sdk",
-        test: "jest && npm run test:yaml && npm run test:decisions",
+        test: "jest && npm run test:yaml && npm run test:decisions && npm run test:hints",
         "test:unit": "jest",
         prepublishOnly: "npm run build",
         "test:watch": "jest --watch",
@@ -213,6 +213,7 @@ var require_package = __commonJS({
         pretest: "npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli",
         "pretest:unit": "npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli",
         "test:with-build": "npm run build:cli && jest",
+        "test:hints": "node dist/index.js test --config examples/request-hints.yaml --progress compact",
         "test:decisions": 'node dist/index.js test "examples/decision-*.yaml" --progress compact && node dist/index.js test --config examples/completion-check.yaml --progress compact',
         "test:yaml": "node dist/index.js test --progress compact",
         "test:yaml:parallel": "node dist/index.js test --progress compact --max-parallel 4",
@@ -393,4 +394,4 @@ export {
   init_instance_id,
   require_package
 };
-//# sourceMappingURL=chunk-PCEYQAOW.mjs.map
+//# sourceMappingURL=chunk-CRNKCHGT.mjs.map

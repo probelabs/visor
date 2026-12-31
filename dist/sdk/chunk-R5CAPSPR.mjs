@@ -17,7 +17,7 @@ import {
   immutableCanonicalValue,
   init_claim_kernel,
   init_instance_plan
-} from "./chunk-TMWWQHW2.mjs";
+} from "./chunk-NNLYBN2Z.mjs";
 import {
   ConfigMerger,
   config_merger_exports,
@@ -34,7 +34,7 @@ import {
 import {
   emitImmediateSpan,
   init_trace_helpers
-} from "./chunk-D6IQWXZQ.mjs";
+} from "./chunk-EVXQMCSL.mjs";
 import {
   __esm,
   __export,
@@ -1432,6 +1432,13 @@ var init_config_schema = __esm({
             hooks: {
               $ref: "#/definitions/Record%3Cstring%2Cunknown%3E"
             },
+            hints: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/RequestHintName"
+              },
+              description: "Recognize these standalone !name tokens on the current user message. Disabled by default."
+            },
             plugins: {
               type: "array",
               items: {
@@ -1677,6 +1684,10 @@ var init_config_schema = __esm({
         "Record<string,unknown>": {
           type: "object",
           additionalProperties: {}
+        },
+        RequestHintName: {
+          type: "string",
+          pattern: "^(?!constructor$)[a-z][a-z0-9_-]{0,31}$"
         },
         PluginSource: {
           type: "object",
@@ -2716,7 +2727,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2732,7 +2743,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -3947,7 +3958,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3962,13 +3973,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>": {
+        "Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>": {
+        "Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>": {
           type: "object",
           additionalProperties: false
         },
@@ -7998,4 +8009,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-CRO2LQID.mjs.map
+//# sourceMappingURL=chunk-R5CAPSPR.mjs.map

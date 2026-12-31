@@ -288078,6 +288078,7 @@ class FailureConditionEvaluator {
                 event: contextData?.event || 'manual',
             },
             // Conversation context (for TUI/CLI/Slack)
+            hints: contextData?.hints,
             conversation: contextData?.conversation,
         };
         try {
@@ -288374,6 +288375,7 @@ class FailureConditionEvaluator {
                 event,
                 env,
                 inputs,
+                hints: context.hints ?? {},
                 // Conversation context (TUI/CLI/Slack)
                 conversation,
                 // Helper functions
@@ -291235,6 +291237,13 @@ exports.configSchema = {
                 hooks: {
                     $ref: '#/definitions/Record%3Cstring%2Cunknown%3E',
                 },
+                hints: {
+                    type: 'array',
+                    items: {
+                        $ref: '#/definitions/RequestHintName',
+                    },
+                    description: 'Recognize these standalone !name tokens on the current user message. Disabled by default.',
+                },
                 plugins: {
                     type: 'array',
                     items: {
@@ -291480,6 +291489,10 @@ exports.configSchema = {
         'Record<string,unknown>': {
             type: 'object',
             additionalProperties: {},
+        },
+        RequestHintName: {
+            type: 'string',
+            pattern: '^(?!constructor$)[a-z][a-z0-9_-]{0,31}$',
         },
         PluginSource: {
             type: 'object',
@@ -292519,7 +292532,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -292535,7 +292548,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -293750,7 +293763,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -293765,13 +293778,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>': {
+        'Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>': {
+        'Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -306701,6 +306714,7 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
         // outputs / outputs_history / memory helpers to avoid hidden magic.
         // Create comprehensive template context with PR and event information
         const templateContext = {
+            hints: eventContext?.__requestHints ?? {},
             // PR Information
             pr: {
                 number: prInfo.number,
@@ -307143,6 +307157,8 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
                 try {
                     return (await this.liquidEngine.parseAndRender(val, {
                         inputs: config.workflowInputs || {},
+                        hints: sessionInfo?.hints ?? {},
+                        caller: { model: sessionInfo?.callerModel },
                         ...(responseSetting && { outputs: dependencyOutputs(_dependencyResults) }),
                         env: process.env,
                     })).trim();
@@ -308157,7 +308173,7 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
                     const workflowContext = {
                         prInfo,
                         outputs: _dependencyResults,
-                        executionContext: sessionInfo,
+                        executionContext: { ...sessionInfo, callerModel: aiConfig.model },
                         workspace: parentCtxForTools?.workspace,
                     };
                     // Propagate task store for built-in tools (task_progress)
@@ -308358,6 +308374,7 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
         // Liquid templates can get outputs_history_stage (computed from baseline).
         const ctxWithStage = {
             ...(eventContext || {}),
+            __requestHints: sessionInfo?.hints ?? {},
             __stageHistoryBase: sessionInfo?.stageHistoryBase,
         };
         const processedPrompt = await this.processPrompt(customPrompt, prInfo, ctxWithStage, _dependencyResults, config.__outputHistory, sessionInfo?.args, config.workflowInputs);
@@ -312830,6 +312847,7 @@ class DecisionCheckProvider extends check_provider_interface_1.CheckProvider {
         (0, decision_1.validateDecisionStep)(config);
         const bindings = (0, template_context_1.buildProviderTemplateContext)(prInfo, dependencyResults, undefined, config.__outputHistory, context?.stageHistoryBase, { args: context?.args });
         bindings.inputs = config.workflowInputs ?? context?.workflowInputs;
+        bindings.hints = context?.hints ?? {};
         bindings.conversation = context?.conversation ?? config.eventContext?.conversation;
         const input = await this.renderInput(config.input, bindings);
         if (context?.hooks?.mockForStep && !context.hooks.allowLiveDecisions) {
@@ -323460,6 +323478,7 @@ class ScriptCheckProvider extends check_provider_interface_1.CheckProvider {
         // Add workflow inputs to the context
         const inputs = config.workflowInputs || _sessionInfo?.workflowInputs || {};
         ctx.inputs = inputs;
+        ctx.hints = _sessionInfo?.hints ?? {};
         // Add environment variables to context
         ctx.env = process.env;
         // Attach synchronous memory ops
@@ -324458,7 +324477,7 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
         }
         // Prepare inputs - do this BEFORE mock check so we can validate inputs even when mocked
         // This allows tests to assert that the correct inputs were passed to workflow steps
-        const inputs = await this.prepareInputs(workflow, config, prInfo, dependencyResults);
+        const inputs = await this.prepareInputs(workflow, config, prInfo, dependencyResults, context?.hints);
         // Capture resolved workflow inputs for testing assertions (reuse prompt capture infrastructure)
         // This allows using `prompts` assertions with `provider: 'workflow'` to verify inputs
         try {
@@ -324560,7 +324579,7 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
     /**
      * Prepare inputs for workflow execution
      */
-    async prepareInputs(workflow, config, prInfo, dependencyResults) {
+    async prepareInputs(workflow, config, prInfo, dependencyResults, hints = {}) {
         const inputs = {};
         // Start with default values from workflow definition
         if (workflow.inputs) {
@@ -324830,6 +324849,7 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
             outputs: outputsMap,
             env: process.env,
             slack,
+            hints,
             conversation,
             requestedSkill: (0, assistant_skills_1.requestedSkill)(conversation?.current) ?? '',
             outputs_history,
@@ -325067,6 +325087,10 @@ class WorkflowCheckProvider extends check_provider_interface_1.CheckProvider {
                         : undefined,
                 },
             };
+        }
+        // The tool caller belongs to this invocation, never the shared parent runner.
+        if (context?.callerModel !== undefined || childExecCtx?.callerModel !== undefined) {
+            childExecCtx = { ...childExecCtx, callerModel: context?.callerModel };
         }
         // Nested calls use their own runner, outside the root engine's sandbox lifecycle.
         // Never share a remote workspace or its checkout registry across tool calls.
@@ -325714,6 +325738,101 @@ function resolveWorkflowToolFromItem(item) {
         return createWorkflowToolDefinition(workflow, item.args, item.name);
     }
     return undefined;
+}
+
+
+/***/ }),
+
+/***/ 37047:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.parseRequestHints = parseRequestHints;
+exports.withRequestHints = withRequestHints;
+// Skip pasted examples and Slack quotes before looking for standalone flags.
+const tokens = new RegExp([
+    /^[ \t]*(?:>>>|(?:&gt;){3})[\s\S]*/,
+    /^[ \t]*(?:>|&gt;).*/,
+    /```[\s\S]*?(?:```|(?![\s\S]))|`[^`\n]*`/,
+    /<[^<>\n]+>|"[^"\n]*"|“[^”\n]*”|(?<!\S)'[^'\n]*'/,
+    /(?<!\S)!([a-z][a-z0-9_-]{0,31})(?=\s|$)[ \t]*/,
+]
+    .map(pattern => pattern.source)
+    .join('|'), 'gim');
+function parseRequestHints(text, names) {
+    const hints = {};
+    const cleaned = text.replace(tokens, (token, flag) => {
+        const name = flag?.toLowerCase();
+        if (!name || name === 'constructor' || !names.includes(name))
+            return token;
+        hints[name] = true;
+        return '';
+    });
+    if (cleaned === text || !cleaned.replace(/^\s*<@[A-Z0-9]+>/i, '').trim())
+        return;
+    return { hints: Object.freeze(hints), text: cleaned.trim() };
+}
+const channels = [
+    'slack_conversation',
+    'telegram_conversation',
+    'mcp_conversation',
+    'teams_conversation',
+    'whatsapp_conversation',
+    'email_conversation',
+];
+// Keep caches, original events and other runs untouched. Child workflows
+// inherit the resulting execution context instead of parsing model/tool text.
+function withRequestHints(ctx, names) {
+    if (!names?.length)
+        return ctx;
+    // Strict Liquid bindings also need a value when no flag was supplied.
+    const defaults = Object.fromEntries(names.map(name => [name, false]));
+    ctx = { ...ctx, hints: Object.freeze(defaults) };
+    const data = ctx.webhookContext?.webhookData;
+    let conversation = ctx.conversation;
+    let source;
+    for (const [key, value] of data ?? []) {
+        if (!value || typeof value !== 'object')
+            continue;
+        const payload = value;
+        const field = channels.find(name => payload[name]?.current);
+        if (field) {
+            conversation = payload[field];
+            source = { key, payload, field };
+            break;
+        }
+    }
+    const current = conversation?.current;
+    if (!conversation ||
+        current?.role !== 'user' ||
+        typeof current.text !== 'string' ||
+        current.has_attachment_text)
+        return ctx;
+    const parsed = parseRequestHints(current.text, names);
+    if (!parsed)
+        return ctx;
+    const cleaned = { ...current, text: parsed.text };
+    const messages = conversation.messages?.map(m => m === current ||
+        (current.timestamp &&
+            m.timestamp === current.timestamp &&
+            m.role === current.role &&
+            m.text === current.text)
+        ? cleaned
+        : m);
+    const updated = { ...conversation, current: cleaned, messages };
+    const result = {
+        ...ctx,
+        conversation: updated,
+        hints: Object.freeze({ ...defaults, ...parsed.hints }),
+    };
+    if (source) {
+        const webhookData = new Map(data);
+        webhookData.set(source.key, { ...source.payload, [source.field]: updated });
+        result.webhookContext = { ...ctx.webhookContext, webhookData };
+    }
+    return result;
 }
 
 
@@ -345181,6 +345300,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.StateMachineExecutionEngine = void 0;
 exports.resumeFromSnapshot = resumeFromSnapshot;
+const request_hints_1 = __nccwpck_require__(37047);
 const run_1 = __nccwpck_require__(96862);
 const runner_1 = __nccwpck_require__(18117);
 const snapshot_store_1 = __nccwpck_require__(57537);
@@ -345232,10 +345352,9 @@ class StateMachineExecutionEngine {
         const timestamp = new Date().toISOString();
         // Extract conversation from options if provided (TUI/CLI mode)
         const optConversation = options?.conversation;
-        if (optConversation) {
-            const prev = this.executionContext || {};
-            this.executionContext = { ...prev, conversation: optConversation };
-        }
+        const requestContext = optConversation
+            ? { ...this.getExecutionContext(), conversation: optConversation }
+            : this.getExecutionContext();
         try {
             // Initialize memory store if configured
             if (options.config?.memory) {
@@ -345251,7 +345370,7 @@ class StateMachineExecutionEngine {
             const repositoryInfo = await gitAnalyzer.analyzeRepository();
             // When a conversation context is present (TUI, SDK chat, Slack, MCP, etc.),
             // git is not required — these are chat/assistant workflows, not code reviews.
-            const hasConversation = !!this.executionContext?.conversation ||
+            const hasConversation = !!requestContext?.conversation ||
                 this.webhookContextHasConversation(options?.webhookContext);
             if (!repositoryInfo.isGitRepository && !hasConversation) {
                 return this.createErrorResult(repositoryInfo, 'Not a git repository or no changes found', startTime, timestamp, options.checks);
@@ -345274,8 +345393,8 @@ class StateMachineExecutionEngine {
             // A registry provider is shared even across separate scheduler engines.
             // Pass the payload with this run only, never through a provider setter.
             const runContext = options.webhookContext
-                ? { ...this.getExecutionContext(), webhookContext: options.webhookContext }
-                : this.getExecutionContext();
+                ? { ...requestContext, webhookContext: options.webhookContext }
+                : requestContext;
             // Execute checks using state machine
             logger_1.logger.info(`Executing checks: ${filteredChecks.join(', ')}`);
             const { result: executionResult, context: completedRun } = await this.executeGroupedChecksInternal(runContext, prInfo, filteredChecks, options.timeout, options.config, options.outputFormat, options.debug, options.maxParallelism, options.failFast, options.tagFilter);
@@ -345380,6 +345499,7 @@ class StateMachineExecutionEngine {
             config = await configManager.getDefaultConfig();
             logger_1.logger.debug('[StateMachine] Using default configuration (no config provided)');
         }
+        runContext = (0, request_hints_1.withRequestHints)(runContext, config.hints);
         // Merge tagFilter into config if provided (test runner passes it separately)
         const configWithTagFilter = tagFilter
             ? {
@@ -356393,6 +356513,7 @@ async function evaluateIfCondition(checkId, checkConfig, context, state, exactPr
             baseBranch: context.prInfo?.baseBranch,
             filesChanged: context.prInfo?.files?.map(f => f.filename),
             environment: envSnapshot,
+            hints: context.executionContext?.hints,
             workflowInputs: (0, workflow_inputs_1.resolveWorkflowInputs)(checkConfig, context) || {},
         };
         const shouldRun = await evaluator.evaluateIfCondition(checkId, ifExpression, contextData);
@@ -357294,6 +357415,7 @@ async function executeCheckWithForEachItems(checkId, forEachParent, forEachItems
                             providerConfig?.eventContext?.conversation;
                         for (const ex of exprs) {
                             const res = await evaluator.evaluateIfCondition(checkId, ex, {
+                                hints: context.executionContext?.hints,
                                 event: context.event || 'manual',
                                 previousResults: dependencyResults,
                                 conversation,
@@ -357512,6 +357634,7 @@ async function executeCheckWithForEachItems(checkId, forEachParent, forEachItems
                     const exprs = Array.isArray(guaranteeExpr) ? guaranteeExpr : [guaranteeExpr];
                     for (const ex of exprs) {
                         const holds = await evaluator.evaluateIfCondition(checkId, ex, {
+                            hints: context.executionContext?.hints,
                             previousResults: dependencyResults,
                             event: context.event || 'manual',
                             output: output, // Pass the iteration output for guarantee evaluation
@@ -358661,6 +358784,7 @@ async function executeSingleCheck(checkId, context, state, emitEvent, transition
                         providerConfig?.eventContext?.conversation;
                     for (const ex of exprs) {
                         const res = await evaluator.evaluateIfCondition(checkId, ex, {
+                            hints: context.executionContext?.hints,
                             event: context.event || 'manual',
                             previousResults: dependencyResults,
                             conversation,
@@ -359053,6 +359177,7 @@ async function executeSingleCheck(checkId, context, state, emitEvent, transition
                 const exprs = Array.isArray(guaranteeExpr) ? guaranteeExpr : [guaranteeExpr];
                 for (const ex of exprs) {
                     const holds = await evaluator.evaluateIfCondition(checkId, ex, {
+                        hints: context.executionContext?.hints,
                         previousResults: dynamic?.kind === 'generated'
                             ? buildExactClaimResults(exactClaims)
                             : dependencyResults,
@@ -371416,6 +371541,7 @@ const schema = {
         tools: { type: 'object' },
         output: { type: 'object' },
         hooks: { type: 'object' },
+        hints: { type: 'array', items: { type: 'string' } },
         slack: { type: 'object' },
         frontends: { type: 'array' },
         workspace: { type: 'object' },
@@ -787370,7 +787496,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.223","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml && npm run test:decisions","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:decisions":"node dist/index.js test \\"examples/decision-*.yaml\\" --progress compact && node dist/index.js test --config examples/completion-check.yaml --progress compact","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc358","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^7.1.23","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","marked":"^13.0.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3","zod":"^3.25.76"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"@probelabs/visor","version":"0.1.223","main":"dist/index.js","bin":{"visor":"./dist/index.js"},"exports":{".":{"require":"./dist/index.js","import":"./dist/index.js"},"./sdk":{"types":"./dist/sdk/sdk.d.ts","import":"./dist/sdk/sdk.mjs","require":"./dist/sdk/sdk.js"},"./cli":{"require":"./dist/index.js"}},"files":["dist/","defaults/","action.yml","README.md","LICENSE"],"publishConfig":{"access":"public","registry":"https://registry.npmjs.org/"},"scripts":{"build:cli":"ncc build src/index.ts -o dist && cp -r defaults dist/ && cp -r output dist/ && cp -r docs dist/ && cp -r examples dist/ && cp -r src/debug-visualizer/ui dist/debug-visualizer/ && node scripts/inject-version.js && echo \'#!/usr/bin/env node\' | cat - dist/index.js > temp && mv temp dist/index.js && chmod +x dist/index.js","build:sdk":"tsup src/sdk.ts --dts --sourcemap --format esm,cjs --out-dir dist/sdk","build":"npm run build:oss","build:oss":"./scripts/build-oss.sh","build:ee":"npm run build:cli && npm run build:sdk","test":"jest && npm run test:yaml && npm run test:decisions && npm run test:hints","test:unit":"jest","prepublishOnly":"npm run build","test:watch":"jest --watch","test:coverage":"jest --coverage","test:ee":"jest --testPathPatterns=\'tests/ee\' --testPathIgnorePatterns=\'/node_modules/\' --no-coverage","test:manual:bash":"RUN_MANUAL_TESTS=true jest tests/manual/bash-config-manual.test.ts","lint":"eslint src tests --ext .ts","lint:fix":"eslint src tests --ext .ts --fix","format":"prettier --write src tests","format:check":"prettier --check src tests","clean":"","clean:traces":"node scripts/clean-traces.js","prebuild":"npm run clean && node scripts/generate-config-schema.js","pretest":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","pretest:unit":"npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli","test:with-build":"npm run build:cli && jest","test:hints":"node dist/index.js test --config examples/request-hints.yaml --progress compact","test:decisions":"node dist/index.js test \\"examples/decision-*.yaml\\" --progress compact && node dist/index.js test --config examples/completion-check.yaml --progress compact","test:yaml":"node dist/index.js test --progress compact","test:yaml:parallel":"node dist/index.js test --progress compact --max-parallel 4","prepare":"husky","pre-commit":"lint-staged","deploy:site":"cd site && npx wrangler pages deploy . --project-name=visor-site --commit-dirty=true","deploy:worker":"npx wrangler deploy","deploy":"npm run deploy:site && npm run deploy:worker","publish:ee":"./scripts/publish-ee.sh","release":"./scripts/release.sh","release:patch":"./scripts/release.sh patch","release:minor":"./scripts/release.sh minor","release:major":"./scripts/release.sh major","release:prerelease":"./scripts/release.sh prerelease","docs:validate":"node scripts/validate-readme-links.js","workshop:setup":"npm install -D reveal-md@6.1.2","workshop:serve":"cd workshop && reveal-md slides.md -w","workshop:export":"reveal-md workshop/slides.md --static workshop/build","workshop:pdf":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter","workshop:pdf:ci":"reveal-md workshop/slides.md --print workshop/Visor-Workshop.pdf --print-size letter --puppeteer-launch-args=\\"--no-sandbox --disable-dev-shm-usage\\"","workshop:pdf:a4":"reveal-md workshop/slides.md --print workshop/Visor-Workshop-A4.pdf --print-size A4","workshop:build":"npm run workshop:export && npm run workshop:pdf","simulate:issue":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issues --action opened --debug","simulate:comment":"TS_NODE_TRANSPILE_ONLY=1 ts-node scripts/simulate-gh-run.ts --event issue_comment --action created --debug"},"keywords":["code-review","ai","github-action","cli","pr-review","visor"],"author":"Probe Labs","license":"MIT","description":"AI workflow engine for code review, assistants, and automation — orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines","repository":{"type":"git","url":"git+https://github.com/probelabs/visor.git"},"bugs":{"url":"https://github.com/probelabs/visor/issues"},"homepage":"https://github.com/probelabs/visor#readme","dependencies":{"@actions/core":"^1.11.1","@apidevtools/swagger-parser":"^12.1.0","@grammyjs/runner":"^2.0.3","@modelcontextprotocol/sdk":"^1.25.3","@nyariv/sandboxjs":"github:probelabs/SandboxJS#d0d8c8ab3113d3b73e08b79b88a4b834ba3fae11","@octokit/action":"^8.0.2","@octokit/auth-app":"^8.1.0","@octokit/core":"^7.0.3","@octokit/rest":"^22.0.0","@opentelemetry/api":"^1.9.0","@opentelemetry/api-logs":"^0.203.0","@opentelemetry/core":"^1.30.1","@opentelemetry/exporter-logs-otlp-http":"^0.203.0","@opentelemetry/exporter-metrics-otlp-http":"^0.203.0","@opentelemetry/exporter-trace-otlp-grpc":"^0.203.0","@opentelemetry/exporter-trace-otlp-http":"^0.203.0","@opentelemetry/instrumentation":"^0.203.0","@opentelemetry/resources":"^1.30.1","@opentelemetry/sdk-logs":"^0.203.0","@opentelemetry/sdk-metrics":"^1.30.1","@opentelemetry/sdk-node":"^0.203.0","@opentelemetry/sdk-trace-base":"^1.30.1","@opentelemetry/semantic-conventions":"^1.30.1","@probelabs/probe":"0.6.0-rc358","@types/commander":"^2.12.0","@types/uuid":"^10.0.0","@utcp/file":"^1.1.0","@utcp/http":"^1.1.0","@utcp/sdk":"^1.1.0","@utcp/text":"^1.1.0","acorn":"^8.16.0","acorn-walk":"^8.3.5","ai":"^7.1.23","ajv":"^8.17.1","ajv-formats":"^3.0.1","better-sqlite3":"^12.10.0","blessed":"^0.1.81","botbuilder":"^4.23.3","botframework-connector":"^4.23.3","cli-table3":"^0.6.5","commander":"^14.0.0","deepmerge":"^4.3.1","dotenv":"^17.2.3","grammy":"^1.41.1","ignore":"^7.0.5","imapflow":"^1.2.12","js-yaml":"^4.1.0","jsonpath-plus":"^10.4.0","liquidjs":"^10.21.1","mailparser":"^3.9.3","marked":"^13.0.3","minimatch":"^10.2.2","node-cron":"^3.0.3","nodemailer":"^8.0.1","open":"^9.1.0","resend":"^6.9.3","simple-git":"^3.28.0","svix":"^1.84.1","uuid":"^11.1.0","ws":"^8.18.3","zod":"^3.25.76"},"optionalDependencies":{"@anthropic/claude-code-sdk":"npm:null@*","@open-policy-agent/opa-wasm":"^1.10.0","knex":"^3.1.0","mysql2":"^3.11.0","pg":"^8.13.0","tedious":"^19.0.0"},"devDependencies":{"@eslint/js":"^9.34.0","@kie/act-js":"^2.6.2","@kie/mock-github":"^2.0.1","@swc/core":"^1.13.2","@swc/jest":"^0.2.37","@types/better-sqlite3":"^7.6.0","@types/blessed":"^0.1.27","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/mailparser":"^3.4.6","@types/node":"^24.3.0","@types/node-cron":"^3.0.11","@types/nodemailer":"^7.0.11","@types/ws":"^8.18.1","@typescript-eslint/eslint-plugin":"^8.42.0","@typescript-eslint/parser":"^8.42.0","@vercel/ncc":"^0.38.4","eslint":"^9.34.0","eslint-config-prettier":"^10.1.8","eslint-plugin-prettier":"^5.5.4","husky":"^9.1.7","jest":"^30.1.3","lint-staged":"^16.1.6","prettier":"^3.6.2","reveal-md":"^6.1.2","ts-json-schema-generator":"^1.5.1","ts-node":"^10.9.2","tsup":"^8.5.0","typescript":"^5.9.2","wrangler":"^3.0.0"},"peerDependenciesMeta":{"@anthropic/claude-code-sdk":{"optional":true}},"directories":{"test":"tests"},"lint-staged":{"src/**/*.{ts,js}":["eslint --fix","prettier --write"],"tests/**/*.{ts,js}":["eslint --fix","prettier --write"],"*.{json,md,yml,yaml}":["prettier --write"]}}');
 
 /***/ })
 

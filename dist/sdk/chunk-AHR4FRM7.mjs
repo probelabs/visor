@@ -5,7 +5,7 @@ import {
 import {
   CheckProvider,
   init_check_provider_interface
-} from "./chunk-BCJZYURC.mjs";
+} from "./chunk-SUU6N6PT.mjs";
 import {
   createExtendedLiquid,
   init_liquid_extensions
@@ -680,4 +680,4 @@ export {
   UtcpCheckProvider,
   init_utcp_check_provider
 };
-//# sourceMappingURL=chunk-ODMIMSVD.mjs.map
+//# sourceMappingURL=chunk-AHR4FRM7.mjs.map

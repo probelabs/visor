@@ -745,6 +745,82 @@ var init_skill_host = __esm({
   }
 });
 
+// src/request-hints.ts
+function parseRequestHints(text2, names2) {
+  const hints = {};
+  const cleaned = text2.replace(tokens, (token, flag) => {
+    const name = flag?.toLowerCase();
+    if (!name || name === "constructor" || !names2.includes(name)) return token;
+    hints[name] = true;
+    return "";
+  });
+  if (cleaned === text2 || !cleaned.replace(/^\s*<@[A-Z0-9]+>/i, "").trim()) return;
+  return { hints: Object.freeze(hints), text: cleaned.trim() };
+}
+function withRequestHints(ctx, names2) {
+  if (!names2?.length) return ctx;
+  const defaults = Object.fromEntries(names2.map((name) => [name, false]));
+  ctx = { ...ctx, hints: Object.freeze(defaults) };
+  const data = ctx.webhookContext?.webhookData;
+  let conversation = ctx.conversation;
+  let source;
+  for (const [key, value] of data ?? []) {
+    if (!value || typeof value !== "object") continue;
+    const payload = value;
+    const field2 = channels.find((name) => payload[name]?.current);
+    if (field2) {
+      conversation = payload[field2];
+      source = { key, payload, field: field2 };
+      break;
+    }
+  }
+  const current = conversation?.current;
+  if (!conversation || current?.role !== "user" || typeof current.text !== "string" || current.has_attachment_text)
+    return ctx;
+  const parsed = parseRequestHints(current.text, names2);
+  if (!parsed) return ctx;
+  const cleaned = { ...current, text: parsed.text };
+  const messages = conversation.messages?.map(
+    (m) => m === current || current.timestamp && m.timestamp === current.timestamp && m.role === current.role && m.text === current.text ? cleaned : m
+  );
+  const updated = { ...conversation, current: cleaned, messages };
+  const result = {
+    ...ctx,
+    conversation: updated,
+    hints: Object.freeze({ ...defaults, ...parsed.hints })
+  };
+  if (source) {
+    const webhookData = new Map(data);
+    webhookData.set(source.key, { ...source.payload, [source.field]: updated });
+    result.webhookContext = { ...ctx.webhookContext, webhookData };
+  }
+  return result;
+}
+var tokens, channels;
+var init_request_hints = __esm({
+  "src/request-hints.ts"() {
+    "use strict";
+    tokens = new RegExp(
+      [
+        /^[ \t]*(?:>>>|(?:&gt;){3})[\s\S]*/,
+        /^[ \t]*(?:>|&gt;).*/,
+        /```[\s\S]*?(?:```|(?![\s\S]))|`[^`\n]*`/,
+        /<[^<>\n]+>|"[^"\n]*"|“[^”\n]*”|(?<!\S)'[^'\n]*'/,
+        /(?<!\S)!([a-z][a-z0-9_-]{0,31})(?=\s|$)[ \t]*/
+      ].map((pattern) => pattern.source).join("|"),
+      "gim"
+    );
+    channels = [
+      "slack_conversation",
+      "telegram_conversation",
+      "mcp_conversation",
+      "teams_conversation",
+      "whatsapp_conversation",
+      "email_conversation"
+    ];
+  }
+});
+
 // src/interactions/questions.ts
 function decision(data, cfg) {
   if (!valid(data)) throw Error("Invalid interaction form");
@@ -3308,7 +3384,7 @@ var require_package = __commonJS({
         build: "npm run build:oss",
         "build:oss": "./scripts/build-oss.sh",
         "build:ee": "npm run build:cli && npm run build:sdk",
-        test: "jest && npm run test:yaml && npm run test:decisions",
+        test: "jest && npm run test:yaml && npm run test:decisions && npm run test:hints",
         "test:unit": "jest",
         prepublishOnly: "npm run build",
         "test:watch": "jest --watch",
@@ -3325,6 +3401,7 @@ var require_package = __commonJS({
         pretest: "npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli",
         "pretest:unit": "npm run clean:traces && node scripts/generate-config-schema.js && npm run build:cli",
         "test:with-build": "npm run build:cli && jest",
+        "test:hints": "node dist/index.js test --config examples/request-hints.yaml --progress compact",
         "test:decisions": 'node dist/index.js test "examples/decision-*.yaml" --progress compact && node dist/index.js test --config examples/completion-check.yaml --progress compact',
         "test:yaml": "node dist/index.js test --progress compact",
         "test:yaml:parallel": "node dist/index.js test --progress compact --max-parallel 4",
@@ -4419,8 +4496,8 @@ async function handlePlanReady(context2, state, transition) {
       const depList = Array.isArray(deps) ? deps : [deps];
       for (const raw of depList) {
         if (typeof raw !== "string") continue;
-        const tokens = raw.includes("|") ? raw.split("|").map((s) => s.trim()).filter(Boolean) : [raw];
-        for (const dep of tokens) {
+        const tokens2 = raw.includes("|") ? raw.split("|").map((s) => s.trim()).filter(Boolean) : [raw];
+        for (const dep of tokens2) {
           if (!dependentsMap.has(dep)) dependentsMap.set(dep, []);
           dependentsMap.get(dep).push(cid);
         }
@@ -8013,8 +8090,8 @@ function compileJsonPointer(pointer, field2) {
       `${field2} must be an RFC 6901 JSON Pointer`
     );
   }
-  const tokens = pointer === "" ? [] : pointer.slice(1).split("/");
-  const decoded = tokens.map((token) => {
+  const tokens2 = pointer === "" ? [] : pointer.slice(1).split("/");
+  const decoded = tokens2.map((token) => {
     if (/~(?:[^01]|$)/.test(token)) {
       throw new InstancePlanError(
         "INVALID_JSON_POINTER",
@@ -8057,15 +8134,15 @@ function resolveJsonPointer(value, pointer) {
 }
 function dependencyTokens(check, checkId) {
   const raw = check.depends_on;
-  const tokens = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const orToken = tokens.find((token) => token.includes("|"));
+  const tokens2 = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const orToken = tokens2.find((token) => token.includes("|"));
   if (orToken) {
     throw new InstancePlanError(
       "UNSUPPORTED_TEMPLATE_OR_DEPENDENCY",
       `Template check "${checkId}" uses unsupported OR dependency token "${orToken}"`
     );
   }
-  return tokens;
+  return tokens2;
 }
 function hasRouting(check) {
   return ["on_init", "on_success", "on_fail", "on_finish"].some((field2) => {
@@ -11356,6 +11433,7 @@ var init_failure_condition_evaluator = __esm({
             event: contextData?.event || "manual"
           },
           // Conversation context (for TUI/CLI/Slack)
+          hints: contextData?.hints,
           conversation: contextData?.conversation
         };
         try {
@@ -11624,6 +11702,7 @@ var init_failure_condition_evaluator = __esm({
             event,
             env,
             inputs,
+            hints: context2.hints ?? {},
             // Conversation context (TUI/CLI/Slack)
             conversation,
             // Helper functions
@@ -23559,6 +23638,7 @@ var init_decision_check_provider = __esm({
           { args: context2?.args }
         );
         bindings.inputs = config.workflowInputs ?? context2?.workflowInputs;
+        bindings.hints = context2?.hints ?? {};
         bindings.conversation = context2?.conversation ?? config.eventContext?.conversation;
         const input = await this.renderInput(config.input, bindings);
         if (context2?.hooks?.mockForStep && !context2.hooks.allowLiveDecisions) {
@@ -32511,6 +32591,13 @@ var init_config_schema = __esm({
             hooks: {
               $ref: "#/definitions/Record%3Cstring%2Cunknown%3E"
             },
+            hints: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/RequestHintName"
+              },
+              description: "Recognize these standalone !name tokens on the current user message. Disabled by default."
+            },
             plugins: {
               type: "array",
               items: {
@@ -32756,6 +32843,10 @@ var init_config_schema = __esm({
         "Record<string,unknown>": {
           type: "object",
           additionalProperties: {}
+        },
+        RequestHintName: {
+          type: "string",
+          pattern: "^(?!constructor$)[a-z][a-z0-9_-]{0,31}$"
         },
         PluginSource: {
           type: "object",
@@ -33795,7 +33886,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -33811,7 +33902,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -35026,7 +35117,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -35041,13 +35132,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>": {
+        "Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>": {
+        "Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>": {
           type: "object",
           additionalProperties: false
         },
@@ -39114,7 +39205,13 @@ var init_workflow_check_provider = __esm({
           }
           logger.info(`Executing workflow '${workflowId}'`);
         }
-        const inputs = await this.prepareInputs(workflow, config, prInfo, dependencyResults);
+        const inputs = await this.prepareInputs(
+          workflow,
+          config,
+          prInfo,
+          dependencyResults,
+          context2?.hints
+        );
         try {
           const inputsCapture = Object.entries(inputs).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n\n");
           context2?.hooks?.onPromptCaptured?.({
@@ -39200,7 +39297,7 @@ var init_workflow_check_provider = __esm({
       /**
        * Prepare inputs for workflow execution
        */
-      async prepareInputs(workflow, config, prInfo, dependencyResults) {
+      async prepareInputs(workflow, config, prInfo, dependencyResults, hints = {}) {
         const inputs = {};
         if (workflow.inputs) {
           for (const param of workflow.inputs) {
@@ -39403,6 +39500,7 @@ var init_workflow_check_provider = __esm({
           outputs: outputsMap,
           env: process.env,
           slack,
+          hints,
           conversation,
           requestedSkill: requestedSkill(conversation?.current) ?? "",
           outputs_history,
@@ -39602,6 +39700,9 @@ var init_workflow_check_provider = __esm({
               } : void 0
             }
           };
+        }
+        if (context2?.callerModel !== void 0 || childExecCtx?.callerModel !== void 0) {
+          childExecCtx = { ...childExecCtx, callerModel: context2?.callerModel };
         }
         const definitions = workflowConfig.sandboxes;
         const sandboxManager = definitions && Object.values(definitions).some((def) => def.transport) ? new SandboxManager(
@@ -46681,14 +46782,14 @@ async function handleTest(schedule, context2) {
   };
 }
 function formatTrigger(trigger) {
-  const channels = trigger.channels?.length ? trigger.channels.join(", ") : "all";
+  const channels2 = trigger.channels?.length ? trigger.channels.join(", ") : "all";
   const filters = [];
   if (trigger.contains?.length) filters.push(`contains: ${trigger.contains.join(", ")}`);
   if (trigger.matchPattern) filters.push(`match: /${trigger.matchPattern}/`);
   if (trigger.fromBots) filters.push("bots: yes");
   const filterStr = filters.length ? ` [${filters.join("; ")}]` : "";
   const status = trigger.enabled ? "" : " (disabled)";
-  return `\`${trigger.id.substring(0, 8)}\` - channels: ${channels} \u2192 workflow: "${trigger.workflow}"${filterStr}${status}`;
+  return `\`${trigger.id.substring(0, 8)}\` - channels: ${channels2} \u2192 workflow: "${trigger.workflow}"${filterStr}${status}`;
 }
 async function handleCreateTrigger(args, context2, store) {
   if (context2.executionSource === "scheduler") {
@@ -49952,6 +50053,7 @@ var init_ai_check_provider = __esm({
           }
         }
         const templateContext = {
+          hints: eventContext?.__requestHints ?? {},
           // PR Information
           pr: {
             number: prInfo.number,
@@ -50323,6 +50425,8 @@ ${preview}`);
             try {
               return (await this.liquidEngine.parseAndRender(val, {
                 inputs: config.workflowInputs || {},
+                hints: sessionInfo?.hints ?? {},
+                caller: { model: sessionInfo?.callerModel },
                 ...responseSetting && { outputs: dependencyOutputs(_dependencyResults) },
                 env: process.env
               })).trim();
@@ -51220,7 +51324,7 @@ ${preview}`);
               const workflowContext = {
                 prInfo,
                 outputs: _dependencyResults,
-                executionContext: sessionInfo,
+                executionContext: { ...sessionInfo, callerModel: aiConfig.model },
                 workspace: parentCtxForTools?.workspace
               };
               if (taskProgressToolRequested) {
@@ -51421,6 +51525,7 @@ ${preview}`);
         const eventContext = checksMeta ? { ...baseWithSlack, __checksMeta: checksMeta } : baseWithSlack;
         const ctxWithStage = {
           ...eventContext || {},
+          __requestHints: sessionInfo?.hints ?? {},
           __stageHistoryBase: sessionInfo?.stageHistoryBase
         };
         const processedPrompt = await this.processPrompt(
@@ -60964,21 +61069,21 @@ var require_request = __commonJS({
     var headerCharRegex = /[^\t\x20-\x7e\x80-\xff]/;
     var invalidPathRegex = /[^\u0021-\u00ff]/;
     var kHandler = /* @__PURE__ */ Symbol("handler");
-    var channels = {};
+    var channels2 = {};
     var extractBody;
     try {
       const diagnosticsChannel = require("diagnostics_channel");
-      channels.create = diagnosticsChannel.channel("undici:request:create");
-      channels.bodySent = diagnosticsChannel.channel("undici:request:bodySent");
-      channels.headers = diagnosticsChannel.channel("undici:request:headers");
-      channels.trailers = diagnosticsChannel.channel("undici:request:trailers");
-      channels.error = diagnosticsChannel.channel("undici:request:error");
+      channels2.create = diagnosticsChannel.channel("undici:request:create");
+      channels2.bodySent = diagnosticsChannel.channel("undici:request:bodySent");
+      channels2.headers = diagnosticsChannel.channel("undici:request:headers");
+      channels2.trailers = diagnosticsChannel.channel("undici:request:trailers");
+      channels2.error = diagnosticsChannel.channel("undici:request:error");
     } catch {
-      channels.create = { hasSubscribers: false };
-      channels.bodySent = { hasSubscribers: false };
-      channels.headers = { hasSubscribers: false };
-      channels.trailers = { hasSubscribers: false };
-      channels.error = { hasSubscribers: false };
+      channels2.create = { hasSubscribers: false };
+      channels2.bodySent = { hasSubscribers: false };
+      channels2.headers = { hasSubscribers: false };
+      channels2.trailers = { hasSubscribers: false };
+      channels2.error = { hasSubscribers: false };
     }
     var Request = class _Request {
       constructor(origin, {
@@ -61112,8 +61217,8 @@ var require_request = __commonJS({
         util.validateHandler(handler, method, upgrade);
         this.servername = util.getServerName(this.host);
         this[kHandler] = handler;
-        if (channels.create.hasSubscribers) {
-          channels.create.publish({ request: this });
+        if (channels2.create.hasSubscribers) {
+          channels2.create.publish({ request: this });
         }
       }
       onBodySent(chunk) {
@@ -61126,8 +61231,8 @@ var require_request = __commonJS({
         }
       }
       onRequestSent() {
-        if (channels.bodySent.hasSubscribers) {
-          channels.bodySent.publish({ request: this });
+        if (channels2.bodySent.hasSubscribers) {
+          channels2.bodySent.publish({ request: this });
         }
         if (this[kHandler].onRequestSent) {
           try {
@@ -61150,8 +61255,8 @@ var require_request = __commonJS({
       onHeaders(statusCode, headers, resume, statusText) {
         assert(!this.aborted);
         assert(!this.completed);
-        if (channels.headers.hasSubscribers) {
-          channels.headers.publish({ request: this, response: { statusCode, headers, statusText } });
+        if (channels2.headers.hasSubscribers) {
+          channels2.headers.publish({ request: this, response: { statusCode, headers, statusText } });
         }
         try {
           return this[kHandler].onHeaders(statusCode, headers, resume, statusText);
@@ -61178,8 +61283,8 @@ var require_request = __commonJS({
         this.onFinally();
         assert(!this.aborted);
         this.completed = true;
-        if (channels.trailers.hasSubscribers) {
-          channels.trailers.publish({ request: this, trailers });
+        if (channels2.trailers.hasSubscribers) {
+          channels2.trailers.publish({ request: this, trailers });
         }
         try {
           return this[kHandler].onComplete(trailers);
@@ -61189,8 +61294,8 @@ var require_request = __commonJS({
       }
       onError(error) {
         this.onFinally();
-        if (channels.error.hasSubscribers) {
-          channels.error.publish({ request: this, error });
+        if (channels2.error.hasSubscribers) {
+          channels2.error.publish({ request: this, error });
         }
         if (this.aborted) {
           return;
@@ -62286,18 +62391,18 @@ var require_client = __commonJS({
     var h2ExperimentalWarned = false;
     var FastBuffer = Buffer[Symbol.species];
     var kClosedResolve = /* @__PURE__ */ Symbol("kClosedResolve");
-    var channels = {};
+    var channels2 = {};
     try {
       const diagnosticsChannel = require("diagnostics_channel");
-      channels.sendHeaders = diagnosticsChannel.channel("undici:client:sendHeaders");
-      channels.beforeConnect = diagnosticsChannel.channel("undici:client:beforeConnect");
-      channels.connectError = diagnosticsChannel.channel("undici:client:connectError");
-      channels.connected = diagnosticsChannel.channel("undici:client:connected");
+      channels2.sendHeaders = diagnosticsChannel.channel("undici:client:sendHeaders");
+      channels2.beforeConnect = diagnosticsChannel.channel("undici:client:beforeConnect");
+      channels2.connectError = diagnosticsChannel.channel("undici:client:connectError");
+      channels2.connected = diagnosticsChannel.channel("undici:client:connected");
     } catch {
-      channels.sendHeaders = { hasSubscribers: false };
-      channels.beforeConnect = { hasSubscribers: false };
-      channels.connectError = { hasSubscribers: false };
-      channels.connected = { hasSubscribers: false };
+      channels2.sendHeaders = { hasSubscribers: false };
+      channels2.beforeConnect = { hasSubscribers: false };
+      channels2.connectError = { hasSubscribers: false };
+      channels2.connected = { hasSubscribers: false };
     }
     var Client2 = class extends DispatcherBase {
       /**
@@ -63078,8 +63183,8 @@ var require_client = __commonJS({
         hostname = ip;
       }
       client[kConnecting] = true;
-      if (channels.beforeConnect.hasSubscribers) {
-        channels.beforeConnect.publish({
+      if (channels2.beforeConnect.hasSubscribers) {
+        channels2.beforeConnect.publish({
           connectParams: {
             host,
             hostname,
@@ -63155,8 +63260,8 @@ var require_client = __commonJS({
         socket[kError] = null;
         socket.on("error", onSocketError).on("readable", onSocketReadable).on("end", onSocketEnd).on("close", onSocketClose);
         client[kSocket] = socket;
-        if (channels.connected.hasSubscribers) {
-          channels.connected.publish({
+        if (channels2.connected.hasSubscribers) {
+          channels2.connected.publish({
             connectParams: {
               host,
               hostname,
@@ -63175,8 +63280,8 @@ var require_client = __commonJS({
           return;
         }
         client[kConnecting] = false;
-        if (channels.connectError.hasSubscribers) {
-          channels.connectError.publish({
+        if (channels2.connectError.hasSubscribers) {
+          channels2.connectError.publish({
             connectParams: {
               host,
               hostname,
@@ -63385,8 +63490,8 @@ upgrade: ${upgrade}\r
       if (headers) {
         header += headers;
       }
-      if (channels.sendHeaders.hasSubscribers) {
-        channels.sendHeaders.publish({ request: request2, headers: header, socket });
+      if (channels2.sendHeaders.hasSubscribers) {
+        channels2.sendHeaders.publish({ request: request2, headers: header, socket });
       }
       if (!body || bodyLength === 0) {
         if (contentLength === 0) {
@@ -71651,10 +71756,10 @@ var require_connection = __commonJS({
     var { Headers } = require_headers();
     var { getGlobalDispatcher } = require_global2();
     var { kHeadersList } = require_symbols();
-    var channels = {};
-    channels.open = diagnosticsChannel.channel("undici:websocket:open");
-    channels.close = diagnosticsChannel.channel("undici:websocket:close");
-    channels.socketError = diagnosticsChannel.channel("undici:websocket:socket_error");
+    var channels2 = {};
+    channels2.open = diagnosticsChannel.channel("undici:websocket:open");
+    channels2.close = diagnosticsChannel.channel("undici:websocket:close");
+    channels2.socketError = diagnosticsChannel.channel("undici:websocket:socket_error");
     var crypto9;
     try {
       crypto9 = require("crypto");
@@ -71723,8 +71828,8 @@ var require_connection = __commonJS({
           response.socket.on("data", onSocketData);
           response.socket.on("close", onSocketClose);
           response.socket.on("error", onSocketError);
-          if (channels.open.hasSubscribers) {
-            channels.open.publish({
+          if (channels2.open.hasSubscribers) {
+            channels2.open.publish({
               address: response.socket.address(),
               protocol: secProtocol,
               extensions: secExtension
@@ -71758,8 +71863,8 @@ var require_connection = __commonJS({
         code,
         reason
       });
-      if (channels.close.hasSubscribers) {
-        channels.close.publish({
+      if (channels2.close.hasSubscribers) {
+        channels2.close.publish({
           websocket: ws,
           code,
           reason
@@ -71769,8 +71874,8 @@ var require_connection = __commonJS({
     function onSocketError(error) {
       const { ws } = this;
       ws[kReadyState] = states.CLOSING;
-      if (channels.socketError.hasSubscribers) {
-        channels.socketError.publish(error);
+      if (channels2.socketError.hasSubscribers) {
+        channels2.socketError.publish(error);
       }
       this.destroy();
     }
@@ -71847,9 +71952,9 @@ var require_receiver = __commonJS({
     var { kReadyState, kSentClose, kResponse, kReceivedClose } = require_symbols5();
     var { isValidStatusCode, failWebsocketConnection, websocketMessageReceived } = require_util7();
     var { WebsocketFrameSend } = require_frame();
-    var channels = {};
-    channels.ping = diagnosticsChannel.channel("undici:websocket:ping");
-    channels.pong = diagnosticsChannel.channel("undici:websocket:pong");
+    var channels2 = {};
+    channels2.ping = diagnosticsChannel.channel("undici:websocket:ping");
+    channels2.pong = diagnosticsChannel.channel("undici:websocket:pong");
     var ByteParser = class extends Writable {
       #buffers = [];
       #byteOffset = 0;
@@ -71933,8 +72038,8 @@ var require_receiver = __commonJS({
               if (!this.ws[kReceivedClose]) {
                 const frame = new WebsocketFrameSend(body);
                 this.ws[kResponse].socket.write(frame.createFrame(opcodes.PONG));
-                if (channels.ping.hasSubscribers) {
-                  channels.ping.publish({
+                if (channels2.ping.hasSubscribers) {
+                  channels2.ping.publish({
                     payload: body
                   });
                 }
@@ -71948,8 +72053,8 @@ var require_receiver = __commonJS({
               }
             } else if (this.#info.opcode === opcodes.PONG) {
               const body = this.consume(payloadLength);
-              if (channels.pong.hasSubscribers) {
-                channels.pong.publish({
+              if (channels2.pong.hasSubscribers) {
+                channels2.pong.publish({
                   payload: body
                 });
               }
@@ -72683,7 +72788,7 @@ var init_mcp_check_provider = __esm({
         if (this.isTimeoutError(error)) {
           return true;
         }
-        const tokens = [
+        const tokens2 = [
           "fetch failed",
           "econnreset",
           "econnrefused",
@@ -72693,7 +72798,7 @@ var init_mcp_check_provider = __esm({
           "connection closed",
           "connection terminated"
         ];
-        return tokens.some((t) => message.includes(t)) || tokens.some((t) => causeMessage.includes(t)) || tokens.some((t) => code.includes(t)) || tokens.some((t) => causeCode.includes(t));
+        return tokens2.some((t) => message.includes(t)) || tokens2.some((t) => causeMessage.includes(t)) || tokens2.some((t) => code.includes(t)) || tokens2.some((t) => causeCode.includes(t));
       }
       isTimeoutError(error) {
         const err = error;
@@ -74860,6 +74965,7 @@ var init_script_check_provider = __esm({
         );
         const inputs = config.workflowInputs || _sessionInfo?.workflowInputs || {};
         ctx.inputs = inputs;
+        ctx.hints = _sessionInfo?.hints ?? {};
         ctx.env = process.env;
         const { ops, needsSave } = createSyncMemoryOps(memoryStore);
         ctx.memory = ops;
@@ -78842,7 +78948,7 @@ async function executeSingleCheck(checkId, context2, state, emitEvent, transitio
   const dependencies = checkConfig?.depends_on || [];
   const depList = Array.isArray(dependencies) ? dependencies : [dependencies];
   const failedChecks = state.failedChecks;
-  const tokens = depList.filter(Boolean);
+  const tokens2 = depList.filter(Boolean);
   const groupSatisfied = (token) => {
     const options = token.includes("|") ? token.split("|").map((s) => s.trim()).filter(Boolean) : [token];
     for (const opt of options) {
@@ -78861,9 +78967,9 @@ async function executeSingleCheck(checkId, context2, state, emitEvent, transitio
     }
     return false;
   };
-  if (tokens.length > 0) {
+  if (tokens2.length > 0) {
     let allOk = true;
-    for (const t of tokens) {
+    for (const t of tokens2) {
       if (!groupSatisfied(t)) {
         allOk = false;
         break;
@@ -79879,6 +79985,7 @@ async function evaluateIfCondition(checkId, checkConfig, context2, state, exactP
       baseBranch: context2.prInfo?.baseBranch,
       filesChanged: context2.prInfo?.files?.map((f) => f.filename),
       environment: envSnapshot,
+      hints: context2.executionContext?.hints,
       workflowInputs: resolveWorkflowInputs(checkConfig, context2) || {}
     };
     const shouldRun = await evaluator.evaluateIfCondition(checkId, ifExpression, contextData);
@@ -80711,6 +80818,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
             const conversation = context2.executionContext?.conversation || providerConfig?.eventContext?.conversation;
             for (const ex of exprs) {
               const res = await evaluator.evaluateIfCondition(checkId, ex, {
+                hints: context2.executionContext?.hints,
                 event: context2.event || "manual",
                 previousResults: dependencyResults,
                 conversation
@@ -80932,6 +81040,7 @@ async function executeCheckWithForEachItems2(checkId, forEachParent, forEachItem
           const exprs = Array.isArray(guaranteeExpr) ? guaranteeExpr : [guaranteeExpr];
           for (const ex of exprs) {
             const holds = await evaluator.evaluateIfCondition(checkId, ex, {
+              hints: context2.executionContext?.hints,
               previousResults: dependencyResults,
               event: context2.event || "manual",
               output
@@ -81554,7 +81663,7 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
   const depList = Array.isArray(dependencies) ? dependencies : [dependencies];
   const failedChecks = state.failedChecks;
   const allowedFailedDeps = state.allowedFailedDeps?.get(checkId);
-  const tokens = depList.filter(Boolean);
+  const tokens2 = depList.filter(Boolean);
   const groupSatisfied = (token) => {
     const options = token.includes("|") ? token.split("|").map((s) => s.trim()).filter(Boolean) : [token];
     for (const opt of options) {
@@ -81582,9 +81691,9 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
     }
     return false;
   };
-  if (tokens.length > 0) {
+  if (tokens2.length > 0) {
     let allOk = true;
-    for (const t of tokens) {
+    for (const t of tokens2) {
       if (!groupSatisfied(t)) {
         allOk = false;
         break;
@@ -81958,6 +82067,7 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
           const conversation = context2.executionContext?.conversation || providerConfig?.eventContext?.conversation;
           for (const ex of exprs) {
             const res = await evaluator.evaluateIfCondition(checkId, ex, {
+              hints: context2.executionContext?.hints,
               event: context2.event || "manual",
               previousResults: dependencyResults,
               conversation
@@ -82347,6 +82457,7 @@ async function executeSingleCheck2(checkId, context2, state, emitEvent, transiti
         const exprs = Array.isArray(guaranteeExpr) ? guaranteeExpr : [guaranteeExpr];
         for (const ex of exprs) {
           const holds = await evaluator.evaluateIfCondition(checkId, ex, {
+            hints: context2.executionContext?.hints,
             previousResults: dynamic?.kind === "generated" ? buildExactClaimResults(exactClaims) : dependencyResults,
             event: context2.event || "manual",
             // HTTP inputs expose data on the summary, just as in outputs[id].
@@ -93181,6 +93292,7 @@ var path33, fs32, StateMachineExecutionEngine;
 var init_state_machine_execution_engine = __esm({
   "src/state-machine-execution-engine.ts"() {
     "use strict";
+    init_request_hints();
     init_run();
     init_runner();
     init_snapshot_store();
@@ -93223,10 +93335,7 @@ var init_state_machine_execution_engine = __esm({
         const startTime = Date.now();
         const timestamp = (/* @__PURE__ */ new Date()).toISOString();
         const optConversation = options?.conversation;
-        if (optConversation) {
-          const prev = this.executionContext || {};
-          this.executionContext = { ...prev, conversation: optConversation };
-        }
+        const requestContext = optConversation ? { ...this.getExecutionContext(), conversation: optConversation } : this.getExecutionContext();
         try {
           if (options.config?.memory) {
             const { MemoryStore: MemoryStore2 } = await Promise.resolve().then(() => (init_memory_store(), memory_store_exports));
@@ -93238,7 +93347,7 @@ var init_state_machine_execution_engine = __esm({
           const gitAnalyzer = new GitRepositoryAnalyzer2(options.workingDirectory);
           logger.info("Analyzing local git repository...");
           const repositoryInfo = await gitAnalyzer.analyzeRepository();
-          const hasConversation = !!this.executionContext?.conversation || this.webhookContextHasConversation(options?.webhookContext);
+          const hasConversation = !!requestContext?.conversation || this.webhookContextHasConversation(options?.webhookContext);
           if (!repositoryInfo.isGitRepository && !hasConversation) {
             return this.createErrorResult(
               repositoryInfo,
@@ -93269,7 +93378,7 @@ var init_state_machine_execution_engine = __esm({
               options.checks
             );
           }
-          const runContext = options.webhookContext ? { ...this.getExecutionContext(), webhookContext: options.webhookContext } : this.getExecutionContext();
+          const runContext = options.webhookContext ? { ...requestContext, webhookContext: options.webhookContext } : requestContext;
           logger.info(`Executing checks: ${filteredChecks.join(", ")}`);
           const { result: executionResult, context: completedRun } = await this.executeGroupedChecksInternal(
             runContext,
@@ -93397,6 +93506,7 @@ var init_state_machine_execution_engine = __esm({
           config = await configManager.getDefaultConfig();
           logger.debug("[StateMachine] Using default configuration (no config provided)");
         }
+        runContext = withRequestHints(runContext, config.hints);
         const configWithTagFilter = tagFilter ? {
           ...config,
           tag_filter: tagFilter

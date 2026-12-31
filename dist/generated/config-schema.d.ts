@@ -9,6 +9,13 @@ export declare const configSchema: {
                 readonly hooks: {
                     readonly $ref: "#/definitions/Record%3Cstring%2Cunknown%3E";
                 };
+                readonly hints: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly $ref: "#/definitions/RequestHintName";
+                    };
+                    readonly description: "Recognize these standalone !name tokens on the current user message. Disabled by default.";
+                };
                 readonly plugins: {
                     readonly type: "array";
                     readonly items: {
@@ -242,6 +249,10 @@ export declare const configSchema: {
         readonly 'Record<string,unknown>': {
             readonly type: "object";
             readonly additionalProperties: {};
+        };
+        readonly RequestHintName: {
+            readonly type: "string";
+            readonly pattern: "^(?!constructor$)[a-z][a-z0-9_-]{0,31}$";
         };
         readonly PluginSource: {
             readonly type: "object";
@@ -1234,7 +1245,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1250,7 +1261,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -2409,7 +2420,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2424,13 +2435,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>': {
+        readonly 'Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

@@ -1,7 +1,7 @@
 import {
   CheckProvider,
   init_check_provider_interface
-} from "./chunk-BCJZYURC.mjs";
+} from "./chunk-SUU6N6PT.mjs";
 import {
   init_logger,
   logger
@@ -6119,4 +6119,4 @@ export {
   GovernedProofInspectCheckProvider,
   init_governed_proof_inspect_check_provider
 };
-//# sourceMappingURL=chunk-TMWWQHW2.mjs.map
+//# sourceMappingURL=chunk-NNLYBN2Z.mjs.map
