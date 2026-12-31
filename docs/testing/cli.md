@@ -54,6 +54,7 @@ visor test "**/*.tests.yaml"   # Run all matching suites
 
 - `--debug`: Enable debug mode for verbose output (equivalent to `VISOR_DEBUG=true`).
 - `--no-mocks`: Run tests without mock injection. Real providers execute and outputs are printed as suggested mocks.
+- `--no-mocks-for decision`: Send [decision checks](../decision-provider.md) to the configured provider while keeping other mocks. Without a live flag, a missing decision mock fails the test.
 
 ## Output
 

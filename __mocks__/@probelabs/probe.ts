@@ -1,6 +1,6 @@
 // Mock for @probelabs/probe
 export class ProbeAgent {
-  constructor(options?: any) {
+  constructor(_options?: any) {
     // Mock constructor
   }
 
@@ -8,7 +8,7 @@ export class ProbeAgent {
     // Mock initialize hook (no-op)
   }
 
-  async answer(message: string, images?: any[], options?: any): Promise<string> {
+  async answer(_message: string, _images?: any[], _options?: any): Promise<string> {
     // Mock implementation that will be overridden in tests
     return JSON.stringify({
       issues: [],
@@ -60,7 +60,7 @@ export class DelegationManager {
     return true;
   }
 
-  release(parentSessionId?: string | null): void {
+  release(_parentSessionId?: string | null): void {
     this.globalActive = Math.max(0, this.globalActive - 1);
     if (this.waitQueue.length > 0 && this.globalActive < this.maxConcurrent) {
       const next = this.waitQueue.shift();
@@ -92,3 +92,14 @@ export class DelegationManager {
 
 // Re-export types from the actual module (they'll be available from the real package)
 export type { ProbeAgentOptions } from '@probelabs/probe';
+
+// Keep provider contracts real when callers mock ProbeAgent. Load on demand so
+// unrelated tests do not have to initialize the bundled SDK or its providers.
+for (const name of ['decide', 'DecisionError', 'validateDecisionConfig', 'validateDecisionQuestions'] as const) {
+  Object.defineProperty(module.exports, name, {
+    enumerable: true,
+    get: () => jest.requireActual<typeof import('@probelabs/probe')>(
+      '../../node_modules/@probelabs/probe/cjs/index.cjs'
+    )[name],
+  });
+}

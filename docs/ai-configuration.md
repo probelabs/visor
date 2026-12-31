@@ -2,6 +2,8 @@
 
 Visor supports multiple AI providers. Configure one via environment variables.
 
+For classification or a fixed choice, see [Decision checks](./decision-provider.md). You can switch the router independently of the model that writes the answer.
+
 ### Supported Providers
 
 | Provider | Env Var | Example Models |

@@ -4,6 +4,7 @@
 
 // Import types from reviewer
 import type { ReviewIssue } from '../reviewer';
+import type { DecisionConfig, DecisionQuestion } from '../decisions/client';
 import type { PolicyConfig, StepPolicyOverride } from '../policy/types';
 import type { SandboxConfig } from '../sandbox/types';
 import type { AgentProtocolConfig } from '../agent-protocol/types';
@@ -204,6 +205,7 @@ export interface FailureConditionResult {
  */
 export type ConfigCheckType =
   | 'ai'
+  | 'decision'
   | 'command'
   | 'script'
   | 'http'
@@ -345,6 +347,8 @@ export interface BashConfig {
  * AI provider configuration
  */
 export interface AIProviderConfig {
+  /** Use the intent-router workflow's optional decision classifier before this LLM step. */
+  intent_router?: boolean;
   /** Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY. */
   skill?: string;
   /** Discover these automatic skills within the host grant, including standalone skills. */
@@ -649,6 +653,12 @@ export interface CheckConfig {
   interaction?: InteractionConfig;
   /** Type of check to perform (defaults to 'ai' if not specified) */
   type?: ConfigCheckType;
+  /** Native decision model settings. Secrets are referenced by environment variable name. */
+  decision?: DecisionConfig;
+  /** Shared decision input. Only these fields are included in the model request. */
+  input?: string | Record<string, unknown> | unknown[];
+  /** Named, independent decisions to evaluate together. */
+  questions?: Record<string, DecisionQuestion>;
   /** AI prompt for the check - can be inline string or file path (auto-detected) - required for AI checks */
   prompt?: string;
   /** Additional prompt to append when extending configurations - merged with parent prompt */

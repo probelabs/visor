@@ -256,6 +256,20 @@ export class ConfigMerger {
     if (!result.type) {
       result.type = 'ai';
     }
+    // Replace a supplied argument as a whole. A decision provider override must
+    // never inherit a different provider's endpoint or credential binding.
+    if (result.type === 'workflow') {
+      for (const field of ['args', 'workflow_inputs'] as const) {
+        if (child[field] !== undefined) {
+          result[field] = { ...parent[field], ...this.deepCopy(child[field]) };
+        }
+      }
+    }
+    if (result.type === 'decision') {
+      if (child.decision !== undefined) result.decision = this.deepCopy(child.decision);
+      if (child.questions !== undefined) result.questions = this.deepCopy(child.questions);
+      if (child.input !== undefined) result.input = this.deepCopy(child.input);
+    }
     if (child.prompt !== undefined) result.prompt = child.prompt;
 
     // Handle appendPrompt - append to existing prompt

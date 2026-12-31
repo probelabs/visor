@@ -36,6 +36,7 @@ Visor supports the following check types:
 | `ai` | AI-powered analysis using LLMs | [AI Configuration](./ai-configuration.md) |
 | `claude-code` | Claude Code SDK integration | [Claude Code](./claude-code.md) |
 | `command` | Execute shell commands | [Command Provider](./command-provider.md) |
+| `decision` | Score yes/no and choice questions in one request | [Decision Provider](./decision-provider.md) |
 | `script` | Custom JavaScript logic | [Script](./script.md) |
 | `http` | Send HTTP requests (output) | [HTTP Integration](./http.md) |
 | `http_input` | Receive webhooks | [HTTP Integration](./http.md) |

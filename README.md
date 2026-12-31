@@ -4,7 +4,7 @@
   # Visor — AI workflow engine for code review, assistants & automation
 
   [![TypeScript](https://img.shields.io/badge/TypeScript-5.0%2B-blue)](https://www.typescriptlang.org/)
-  [![Node](https://img.shields.io/badge/Node.js-18%2B-green)](https://nodejs.org/)
+  [![Node](https://img.shields.io/badge/Node.js-22.12%2B-green)](https://nodejs.org/)
   [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
   Orchestrate checks, MCP tools, and AI providers with YAML-driven pipelines.
@@ -62,7 +62,7 @@ Visor is an open-source workflow engine that lets you define multi-step AI pipel
 - [Contributing](#-contributing)
 - [License](#-license)
 
-**Requirements:** Node.js 18+ (CI runs Node 20).
+**Requirements:** Node.js 22.12+ (CI runs Node 24).
 
 ## 🚀 Quick Start
 

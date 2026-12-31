@@ -128,6 +128,8 @@ export interface ExecutionContext {
     onHumanInput?: (request: HumanInputRequest) => Promise<string>;
     onPromptCaptured?: (info: { step: string; provider: string; prompt: string }) => void;
     mockForStep?: (step: string) => unknown | undefined;
+    /** Only a test runner opting out of decision mocks may run live classifications. */
+    allowLiveDecisions?: boolean;
     /** Returns true if the mock for a step has been consumed (for loop termination) */
     isMockExhausted?: (step: string) => boolean;
     /** Called when a check reaches a terminal completed/errored state - useful for streaming TUI updates */

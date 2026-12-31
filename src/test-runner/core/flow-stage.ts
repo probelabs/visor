@@ -42,7 +42,8 @@ export class FlowStage {
     private readonly defaultFrontends?: any[],
     private readonly noMocks?: boolean,
     private readonly judgeConfig?: Record<string, unknown>,
-    private readonly cumulativeOutputHistory: Record<string, unknown[]> = {}
+    private readonly cumulativeOutputHistory: Record<string, unknown[]> = {},
+    private readonly liveDecisions?: boolean
   ) {}
 
   async run(
@@ -101,6 +102,7 @@ export class FlowStage {
           if (!this.prompts[k]) this.prompts[k] = [];
           this.prompts[k].push(info.prompt);
         },
+        allowLiveDecisions: Boolean(this.noMocks || this.liveDecisions),
         mockForStep: (step: string) => {
           if (this.noMocks) return undefined;
           const raw = mockMgr.get(step);

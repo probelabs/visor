@@ -1,3 +1,4 @@
+import { runIntentRouter } from '../decisions/run-intent-router';
 import { remoteSandbox } from '../sandbox/remote-context';
 import { validateRemoteAI } from '../sandbox/remote-ai-tools';
 import { CheckProvider, CheckProviderConfig } from './check-provider.interface';
@@ -1037,6 +1038,59 @@ export class AICheckProvider extends CheckProvider {
       reuseSession?: boolean;
     } & import('./check-provider.interface').ExecutionContext
   ): Promise<ReviewSummary> {
+    // Native graph tests may provide an exact-step result for this check. Read
+    // it once, before resolving an isolated writer dependency, so a fixture can
+    // exercise the provider boundary without requiring a host Git worktree.
+    // A missing result keeps the production filesystem/Git path unchanged.
+    const exactStepName = String((config as any).checkName || 'unknown');
+    let exactStepMock: unknown;
+    try {
+      exactStepMock = sessionInfo?.hooks?.mockForStep?.(exactStepName);
+    } catch {
+      // Preserve the existing hook behavior: a hook failure does not short-circuit
+      // the real provider execution.
+    }
+    const hasExactStepMock = exactStepMock !== undefined;
+    const generate = () =>
+      this.executeGenerative(prInfo, config, _dependencyResults, sessionInfo, exactStepMock);
+    const inputs = config.workflowInputs as Record<string, unknown> | undefined;
+    // In partial-mock mode a classify fixture may stand in for the generative
+    // router, while the explicitly enabled decision provider still runs.
+    if (
+      !config.ai?.intent_router ||
+      !inputs?.router ||
+      (hasExactStepMock && !sessionInfo?.hooks?.allowLiveDecisions)
+    )
+      return generate();
+    const mode = (inputs.router as { mode?: string }).mode;
+    if (
+      (mode === 'shadow' || mode === 'decision') &&
+      (sessionInfo?.governedCodexTransport ||
+        config.ai.codex_execution_profile ||
+        remoteSandbox.getStore())
+    ) {
+      throw new Error('The intent router requires an ordinary local classifier step');
+    }
+    const conversation = config.eventContext?.conversation as
+      | import('../types/bot').ConversationContext
+      | undefined;
+    return runIntentRouter(
+      inputs,
+      conversation ? { ...sessionInfo, conversation } : sessionInfo,
+      generate
+    );
+  }
+
+  private async executeGenerative(
+    prInfo: PRInfo,
+    config: CheckProviderConfig,
+    _dependencyResults?: Map<string, ReviewSummary>,
+    sessionInfo?: {
+      parentSessionId?: string;
+      reuseSession?: boolean;
+    } & import('./check-provider.interface').ExecutionContext,
+    exactStepMock?: unknown
+  ): Promise<ReviewSummary> {
     try {
       if (process.env.VISOR_DEBUG === 'true') {
         console.error(`[ai-exec] step=${String((config as any).checkName || 'unknown')}`);
@@ -1074,18 +1128,7 @@ export class AICheckProvider extends CheckProvider {
       );
 
     let customToolsServer: CustomToolsSSEServer | null = null;
-    // Native graph tests may provide an exact-step result for this check. Read
-    // it once, before resolving an isolated writer dependency, so a fixture can
-    // exercise the provider boundary without requiring a host Git worktree.
-    // A missing result keeps the production filesystem/Git path unchanged.
-    const exactStepName = String((config as any).checkName || 'unknown');
-    let exactStepMock: unknown;
-    try {
-      exactStepMock = sessionInfo?.hooks?.mockForStep?.(exactStepName);
-    } catch {
-      // Preserve the existing hook behavior: a hook failure does not short-circuit
-      // the real provider execution.
-    }
+    const exactStepName = String(config.checkName || 'unknown');
     const hasExactStepMock = exactStepMock !== undefined;
     const governedCodexTransport = sessionInfo?.governedCodexTransport;
     const codexBin = sessionInfo?.codexBin;

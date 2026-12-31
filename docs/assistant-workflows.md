@@ -213,7 +213,7 @@ skills:
 ```
 
 Replace the example model names with IDs supported by your configured provider.
-The classifier still uses `router_model`. The first active skill with a model
+The generative classifier still uses `router_model`. The first active skill with a model
 in catalogue order wins over the intent model. The normal model applies if
 neither specifies one. Skills loaded solely through `requires` supply tools
 and knowledge without changing these response settings. Visor appends the
@@ -937,6 +937,73 @@ Project definitions can include `sandbox`, `services`, `setup`, and `knowledge` 
 ## intent-router
 
 Lightweight intent classification workflow. Classifies the user's intent, rewrites the request as a short question, and selects relevant skills or tags. Used internally by the assistant workflow, but can also be used standalone for custom routing.
+
+### Switch classifiers
+
+The bundled `assistant` and `intent-router` workflows both accept `args.router`.
+The switch affects classification only. The answer model, completion checks,
+permissions, tools and skill policies stay in the existing workflow.
+
+Start with the [runnable example](../examples/decision-routing.yaml). Run
+`visor test --config examples/decision-routing.yaml` offline. For a paid test
+set the key on the host and add `--no-mocks-for decision`. Use Node 22.12+
+and a Probe package with SDK 7 decision support.
+
+To compare on existing requests, add this object under your workflow's
+`args`, alongside `question`, `intents` and `skills`.
+
+```yaml
+router:
+  mode: shadow
+  shadow_sample: 0.1
+  topic: excerpt
+  skill_threshold: 0.5
+  fallback: llm
+  decision:
+    provider: google
+    model: gemini-decision-2
+    timeout_ms: 3000
+```
+
+| Mode | Result used by the workflow |
+| --- | --- |
+| Omitted or `llm` | The normal generative classifier. No decision key is needed. |
+| `shadow` | The same generative result. A sample of requests also goes to the decision provider for comparison. Only the primary result reaches tools. |
+| `decision` | One choice for multiple intents and one Boolean per eligible skill or legacy tag in the same call. A fixed intent and empty catalog can require zero calls. |
+
+For `assistant`, set `router_provider` and `router_model` to choose the
+generative classifier. For standalone `intent-router` use `provider` and
+`model`. On timeout, invalid decisions or an ambiguous topic, `fallback: llm`
+invokes that classifier once within the remaining workflow deadline.
+`fallback: error` stops instead. A valid empty skill set is a result.
+When extending a workflow, supply the whole `router` object including any
+[custom endpoint and key references](decision-provider.md). Arguments are
+replaced individually so credentials do not carry over between providers.
+
+Decision models cannot rewrite a topic. `topic: excerpt` uses a short question
+from the current message. With history, the same request asks if the message
+is self-contained. A dependent reply can need the generative fallback.
+Use `topic: rewrite` when the topic must be rewritten. That setting routes
+directly through the generative classifier in decision mode.
+
+The decision classifier uses a skill's `routing_description` when available
+and skips skills marked `selectable: false`. Set `router.llm_catalog: compact`
+to give the generative classifier the same skill descriptions and candidates,
+including on fallback. This also works in `llm` mode without a decision provider.
+The default `full` preserves the original generative prompt catalog. Dependencies,
+explicit commands and defaults can still activate that skill. Neither setting
+grants or denies access. The threshold uses probability of **yes**.
+Before enabling shadow, approve sending the latest message, up to 12 recent
+turns, routing instructions and eligible descriptions to that provider.
+Shadow calls can cost money even when the decisions agree.
+
+Use the `visor.router` span to inspect counts of raw skill differences,
+intent agreement, latency, usage and fallback reason. In shadow mode,
+`would_defer` flags a topic that would need a generative rewrite. A shadow comparison
+does not run plugins or calculate a second grant set. Check
+`route-intent.skills` against `build-config.activated_skills` and the effective
+tool allowlists in assistant tests before promotion. Switch back to `llm`
+to roll back.
 
 ### How It Works
 

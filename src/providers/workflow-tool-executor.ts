@@ -123,6 +123,12 @@ export function workflowInputsToJsonSchema(
   };
 }
 
+// These built-ins accept decision credentials and endpoint environment variable
+// names through router. Only the workflow author may configure this input.
+function hasTrustedRouter(workflowId: string): boolean {
+  return workflowId === 'assistant' || workflowId === 'intent-router';
+}
+
 /**
  * Create a synthetic tool definition from a workflow
  *
@@ -133,7 +139,11 @@ export function createWorkflowToolDefinition(
   argsOverrides?: Record<string, unknown>,
   nameOverride?: string
 ): WorkflowToolDefinition {
-  const baseSchema = workflowInputsToJsonSchema(workflow.inputs);
+  const baseSchema = workflowInputsToJsonSchema(
+    hasTrustedRouter(workflow.id)
+      ? workflow.inputs?.filter(input => input.name !== 'router')
+      : workflow.inputs
+  );
 
   // Create a copy of the schema to avoid mutating the original
   // This ensures the same workflow can be used to create multiple tool definitions
@@ -208,11 +218,14 @@ export async function executeWorkflowAsTool(
 
   logger.debug(`[WorkflowToolExecutor] Executing workflow '${workflowId}' as tool`);
 
-  // Merge args with overrides (overrides take precedence for pre-filled values)
-  const mergedArgs = {
-    ...args,
-    ...argsOverrides,
-  };
+  // The model can submit fields absent from its schema. Filter before applying
+  // trusted overrides, including inherited routing through a prototype setter.
+  const toolArgs = { ...args };
+  if (hasTrustedRouter(workflow.id)) {
+    delete toolArgs.router;
+    delete toolArgs.__proto__;
+  }
+  const mergedArgs = { ...toolArgs, ...argsOverrides };
 
   // Dynamically import WorkflowCheckProvider to avoid circular dependencies
   const { WorkflowCheckProvider } = await import('./workflow-check-provider');

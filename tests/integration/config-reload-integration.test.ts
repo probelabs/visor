@@ -56,6 +56,41 @@ describe('Config Reload Integration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  test('reloading the assistant can enable shadow scoring and return to the legacy config', async () => {
+    const configPath = path.join(tmpDir, '.visor.yaml');
+    const snapshots: VisorConfig[] = [];
+    const reloader = new ConfigReloader({
+      configPath,
+      configManager,
+      snapshotStore: mockStore,
+      onSwap: config => {
+        snapshots.push(config);
+      },
+    });
+    const shadow = { mode: 'shadow', decision: { provider: 'google', model: 'gemini-decision-2' } };
+    for (const router of [undefined, shadow, { mode: 'llm' }, undefined]) {
+      const args = { question: 'Explain this change', router };
+      const chat = {
+        type: 'workflow',
+        criticality: 'internal',
+        assume: ['true'],
+        workflow: 'assistant',
+        args,
+      };
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          version: '1.0',
+          imports: ['visor://assistant.yaml'],
+          checks: { chat },
+        })
+      );
+      expect(await reloader.reload()).toBe(true);
+      expect(snapshots.at(-1)?.checks?.chat?.args).toEqual(args);
+    }
+    expect(snapshots).toHaveLength(4);
+  });
+
   test('full pipeline: file edit → watcher → reloader → onSwap with new config', async () => {
     const configPath = path.join(tmpDir, '.visor.yaml');
     fs.writeFileSync(
