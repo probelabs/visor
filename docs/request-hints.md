@@ -76,6 +76,28 @@ args:
       description: General questions
 ```
 
+### Apply the same choice to Code Explorer
+
+Set the model once on the assistant as above. To use it for project routing,
+code exploration, and delegated searches, add one input to the Code Explorer
+skill alongside your project settings.
+
+```yaml
+- extends: "visor://skills/code-explorer.yaml"
+  tools:
+    code-explorer:
+      inputs:
+        inherit_model: true
+        # Keep your existing projects, docs_repo and architecture here.
+```
+
+The built-in `code-talk` workflow takes the model from the calling step.
+When selected, it also sets `ai.search_delegate_model` for this invocation,
+which takes precedence over `PROBE_SEARCH_DELEGATE_MODEL`. If the caller
+has no explicit model or inheritance is off (the default), both settings
+keep their existing defaults. This does not change the intent classifier,
+live status summaries or the provider. Use compatible models on both sides.
+
 ### Reuse a selection in a workflow tool
 
 In a workflow called as a tool by an AI step, `caller.model` in the

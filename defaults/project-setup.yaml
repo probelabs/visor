@@ -101,6 +101,13 @@ inputs:
           knowledge: { type: string }
         required: [id, repo, description]
 
+  - name: inherit_model
+    required: false
+    description: Use the calling AI step's model for project routing and searches when available
+    default: false
+    schema:
+      type: boolean
+
   - name: max_projects
     default: 3
     description: Maximum code projects to checkout (excludes docs)
@@ -216,6 +223,8 @@ steps:
     guarantee: "(output?.projects?.length ?? 0) > 0 || (output?.notes?.length ?? 0) > 0"
     fail_if: "(output?.projects?.length ?? 0) === 0 && !(output?.notes?.length > 0)"
     ai:
+      model: &caller_model "{% if inputs.inherit_model == true %}{{ caller.model }}{% endif %}"
+      search_delegate_model: *caller_model
       skip_code_context: true
       prompt_type: general
       system_prompt: |
