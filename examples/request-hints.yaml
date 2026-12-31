@@ -1,0 +1,100 @@
+# Run offline with visor test --config examples/request-hints.yaml
+version: "1.0"
+workspace: { enabled: false }
+hints: [fast, beta]
+imports:
+  - visor://assistant.yaml
+
+steps:
+  preview:
+    type: script
+    if: "hints.beta === true"
+    assume: ["hints.beta === true"]
+    guarantee: "output.compact === (hints.fast === true)"
+    content: |
+      return { layout: 'preview', compact: hints.fast === true };
+
+  answer:
+    type: workflow
+    workflow: assistant
+    criticality: internal
+    assume: ["true"]
+    guarantee: "output?.text != null"
+    args:
+      question: "{{ conversation.current.text }}"
+      routing_instructions:
+        expression: "hints.beta ? 'Use preview topics when relevant.' : ''"
+      response_model: "{% if hints.fast %}quick-model{% else %}standard-model{% endif %}"
+      intents:
+        - id: chat
+          description: General conversation
+        - id: explain
+          description: Detailed explanation
+          ai:
+            model: specialist-model
+
+tests:
+  defaults: { strict: true, ai_provider: mock }
+  cases:
+    - name: stacked-hints
+      flow:
+        - &ask
+          name: ask
+          event: manual
+          fixture: local.minimal
+          execution_context:
+            conversation:
+              transport: slack
+              current: { role: user, text: "<@UBOT> Show !beta status !fast" }
+          mocks: &mocks
+            answer.route-intent.classify: { intent: chat, topic: "Status", skills: [] }
+            answer.generate-response: { text: "Ready" }
+          expect:
+            calls:
+              - { step: preview, exactly: 1 }
+              - { step: answer, exactly: 1 }
+              - { step: answer.route-intent, exactly: 1 }
+              - { step: answer.route-intent.classify, exactly: 1 }
+              - { step: answer.build-config, exactly: 1 }
+              - { step: answer.generate-response, exactly: 1 }
+            outputs:
+              - { step: preview, path: compact, equals: true }
+              - { step: answer.build-config, path: response_ai.model, equals: quick-model }
+            prompts:
+              - step: answer
+                contains: ["question: <@UBOT> Show status", "Use preview topics when relevant."]
+    - name: literal-and-previous-hints
+      flow:
+        - <<: *ask
+          execution_context:
+            conversation:
+              transport: slack
+              messages: [{ role: user, text: "!fast !beta Earlier request" }]
+              current: { role: user, text: "Explain `!fast` and `!beta`" }
+          expect:
+            calls: &standard
+              - { step: preview, exactly: 0 }
+              - { step: answer, exactly: 1 }
+              - { step: answer.route-intent, exactly: 1 }
+              - { step: answer.route-intent.classify, exactly: 1 }
+              - { step: answer.build-config, exactly: 1 }
+              - { step: answer.generate-response, exactly: 1 }
+            outputs:
+              - { step: answer.build-config, path: response_ai.model, equals: standard-model }
+            prompts:
+              - step: answer
+                contains: ["question: Explain `!fast` and `!beta`"]
+    - name: intent-model-wins
+      flow:
+        - <<: *ask
+          execution_context:
+            conversation:
+              transport: cli
+              current: { role: user, text: "!fast Explain this" }
+          mocks:
+            <<: *mocks
+            answer.route-intent.classify: { intent: explain, topic: "Explain", skills: [] }
+          expect:
+            calls: *standard
+            outputs:
+              - { step: answer.build-config, path: response_ai.model, equals: specialist-model }

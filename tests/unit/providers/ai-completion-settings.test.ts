@@ -18,7 +18,7 @@ const pr = {
 const step = (load(readFileSync(path.resolve('defaults/assistant.yaml'), 'utf8')) as any).steps[
   'generate-response'
 ];
-const settings = async (ai: object, inputs: object = {}, responseAI: object = {}) => {
+const settings = async (ai: object, inputs: object = {}, responseAI: object = {}, hints = {}) => {
   let actual: { model?: string; completionPrompt?: string } | undefined;
   const spy = jest
     .spyOn(AIReviewService.prototype, 'executeReview')
@@ -35,7 +35,8 @@ const settings = async (ai: object, inputs: object = {}, responseAI: object = {}
         ai: { provider: 'mock', ...ai },
         workflowInputs: inputs,
       } as any,
-      new Map([['build-config', { issues: [], output: { response_ai: responseAI } } as any]])
+      new Map([['build-config', { issues: [], output: { response_ai: responseAI } } as any]]),
+      { hints }
     );
     expect(spy).toHaveBeenCalledTimes(1);
     return actual!;
@@ -83,4 +84,10 @@ test('bound settings stay scoped to one workflow call', async () => {
   expect(active).toMatchObject({ model: 'chosen', completionPrompt: 'Check the caller.' });
   expect(other.model).toBe('usual');
   expect(other.completionPrompt).toBeUndefined();
+});
+
+test('AI steps can select a model from hints without persisting it', async () => {
+  const ai = { model: '{% if hints.fast %}quick{% else %}normal{% endif %}' };
+  expect((await settings(ai, {}, {}, { fast: true })).model).toBe('quick');
+  expect((await settings(ai)).model).toBe('normal');
 });

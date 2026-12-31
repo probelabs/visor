@@ -53,6 +53,7 @@ export interface FailureConditions {
  * Context object available to expressions for failure condition evaluation
  */
 export interface FailureConditionContext {
+  hints?: import('../request-hints').RequestHints;
   /** Check results - raw output from the check/schema */
   output: {
     /** Check results */
@@ -1806,10 +1807,15 @@ export interface PluginSource {
   skills?: string[];
 }
 
+/** @pattern ^(?!constructor$)[a-z][a-z0-9_-]{0,31}$ */
+export type RequestHintName = string;
+
 /**
  * Main Visor configuration
  */
 export interface VisorConfig {
+  /** Recognize these standalone !name tokens on the current user message. Disabled by default. */
+  hints?: RequestHintName[];
   /** Plugin sources are honored only in the trusted host configuration. */
   plugins?: PluginSource[];
   /** Configuration version */

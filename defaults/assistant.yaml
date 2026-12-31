@@ -393,6 +393,12 @@ inputs:
     schema:
       type: object
 
+  - name: response_model
+    required: false
+    description: Default answer model for this request. Explicit skill and intent models take precedence.
+    schema:
+      type: string
+
   - name: router_model
     required: false
     description: Override AI model for intent routing (e.g., gemini-3-flash-preview for cheaper/faster classification)
@@ -868,6 +874,7 @@ steps:
       }
 
       if (!responseAI.model && intentAI?.model) responseAI.model = intentAI.model;
+      if (!responseAI.model && inputs.response_model) responseAI.model = inputs.response_model;
       if (checks.length) responseAI.completion_prompt = checks.join('\n\n');
       if (Object.keys(questions).length) responseAI.completion_check = { questions: questions };
 

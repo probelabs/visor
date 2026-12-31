@@ -136,6 +136,7 @@ export class FailureConditionEvaluator {
       environment?: Record<string, string>;
       previousResults?: Map<string, ReviewSummary>;
       authorAssociation?: string;
+      hints?: FailureConditionContext['hints'];
       workflowInputs?: Record<string, unknown>;
       /** Current step's output for guarantee evaluation */
       output?: unknown;
@@ -213,6 +214,7 @@ export class FailureConditionEvaluator {
       },
 
       // Conversation context (for TUI/CLI/Slack)
+      hints: contextData?.hints,
       conversation: contextData?.conversation,
     };
 
@@ -576,6 +578,7 @@ export class FailureConditionEvaluator {
         event,
         env,
         inputs,
+        hints: context.hints ?? {},
         // Conversation context (TUI/CLI/Slack)
         conversation,
         // Helper functions

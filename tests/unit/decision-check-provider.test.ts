@@ -1,3 +1,4 @@
+import { withRequestHints } from '../../src/request-hints';
 import { ConfigManager } from '../../src/config';
 import { CheckProviderRegistry } from '../../src/providers/check-provider-registry';
 import { DecisionCheckProvider } from '../../src/providers/decision-check-provider';
@@ -77,6 +78,16 @@ describe('native decision check', () => {
     expect(() =>
       new ConfigManager().validateConfig({ version: '1', checks: { assess: invalid } })
     ).toThrow(/choice options/);
+  });
+
+  it('can bind a request hint to decision input without leaking it to the next call', async () => {
+    const config = { ...cfg, input: { preview: '{{ hints.beta }}' } };
+    await provider.execute(pr, config, deps, { hints: { beta: true } });
+    await provider.execute(pr, config, deps, withRequestHints({}, ['beta']));
+    expect(jest.mocked(decide).mock.calls.map(call => call[1])).toEqual([
+      { preview: true },
+      { preview: false },
+    ]);
   });
 
   it('sends one call with typed bindings, preserving false, nested objects and literal tool text', async () => {

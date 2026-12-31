@@ -104,7 +104,13 @@ export class WorkflowCheckProvider extends CheckProvider {
 
     // Prepare inputs - do this BEFORE mock check so we can validate inputs even when mocked
     // This allows tests to assert that the correct inputs were passed to workflow steps
-    const inputs = await this.prepareInputs(workflow, config, prInfo, dependencyResults);
+    const inputs = await this.prepareInputs(
+      workflow,
+      config,
+      prInfo,
+      dependencyResults,
+      context?.hints
+    );
 
     // Capture resolved workflow inputs for testing assertions (reuse prompt capture infrastructure)
     // This allows using `prompts` assertions with `provider: 'workflow'` to verify inputs
@@ -230,7 +236,8 @@ export class WorkflowCheckProvider extends CheckProvider {
     workflow: WorkflowDefinition,
     config: CheckProviderConfig,
     prInfo: PRInfo,
-    dependencyResults?: Map<string, ReviewSummary>
+    dependencyResults?: Map<string, ReviewSummary>,
+    hints: ExecutionContext['hints'] = {}
   ): Promise<Record<string, unknown>> {
     const inputs: Record<string, unknown> = {};
 
@@ -539,6 +546,7 @@ export class WorkflowCheckProvider extends CheckProvider {
       outputs: outputsMap,
       env: process.env,
       slack,
+      hints,
       conversation,
       requestedSkill: requestedSkill(conversation?.current) ?? '',
       outputs_history,

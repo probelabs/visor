@@ -64,6 +64,7 @@ Run these from the repository root with the Visor CLI. Each file contains its ow
 visor test --config examples/decision-check.yaml
 visor test --config examples/decision-gated-ai.yaml
 visor test --config examples/decision-routing.yaml
+visor test --config examples/request-hints.yaml
 visor test --config examples/completion-check.yaml
 ```
 

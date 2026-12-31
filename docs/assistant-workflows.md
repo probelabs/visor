@@ -111,6 +111,7 @@ Output: { text, intent, tags, topic }
 | `mcp_servers` | array | no | `[]` | Standalone MCP servers (legacy) |
 | `system_prompt` | string | no | `"You are a helpful AI assistant..."` | System prompt for the AI |
 | `guidelines` | string | no | `""` | Additional guidelines appended to the prompt |
+| `response_model` | string | no | | Default response model after skill and intent overrides. Supports [request hints](request-hints.md). |
 | `routing_instructions` | string | no | `""` | Extra instructions for the intent classifier |
 | `history` | array | no | `[]` | Conversation history (`[{role, text}]`) |
 | `max_iterations` | number | no | `30` | Maximum AI tool-use iterations |

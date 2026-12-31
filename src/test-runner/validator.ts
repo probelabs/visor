@@ -27,6 +27,7 @@ const schema: any = {
     tools: { type: 'object' },
     output: { type: 'object' },
     hooks: { type: 'object' },
+    hints: { type: 'array', items: { type: 'string' } },
     slack: { type: 'object' },
     frontends: { type: 'array' },
     workspace: { type: 'object' },
