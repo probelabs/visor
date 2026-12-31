@@ -27,6 +27,47 @@ describe('task-live-updates', () => {
     probeAnswer.mockClear();
   });
 
+  it('keeps Slack status short across handoffs, stalled traces and metadata refreshes', async () => {
+    jest.useFakeTimers();
+    const sink = {
+      kind: 'slack',
+      start: jest.fn(),
+      update: jest.fn(),
+      complete: jest.fn(),
+      fail: jest.fn(),
+    };
+    const summarizeProgress = jest
+      .fn()
+      .mockResolvedValueOnce('## Task\n' + 'details '.repeat(650))
+      .mockResolvedValueOnce('Checking the authentication middleware.');
+    let trace = 0;
+    const manager = new TaskLiveUpdateManager(
+      {
+        taskId: 'test-id',
+        requestText: 'Explain authentication',
+        traceRef: 'fixture',
+        config: resolveTaskLiveUpdatesConfig(true)!,
+        sink,
+      },
+      {
+        serializeTrace: jest.fn(async () => 'search.delegate ' + trace++),
+        summarizeProgress,
+        extractSkillMetadata: jest.fn(async () => ({ activatedSkills: ['internal-skill'] })),
+      }
+    );
+    await manager.start();
+    await jest.advanceTimersByTimeAsync(25000);
+    expect(summarizeProgress.mock.calls[0][0].config.prompt).toContain('one short sentence');
+    expect(sink.update.mock.calls.length).toBeGreaterThan(1);
+    for (const [message] of sink.update.mock.calls) {
+      expect(message.length).toBeLessThan(300);
+      expect(message).toContain('`task_id: test-id`');
+      expect(message).not.toMatch(/details|internal-skill|live_update: true|## Task/);
+    }
+    expect(sink.update.mock.calls.at(-1)?.[0]).toContain('Checking the authentication middleware.');
+    await manager.complete('Done');
+  });
+
   it('resolves defaults from boolean config', () => {
     const resolved = resolveTaskLiveUpdatesConfig(true);
     expect(resolved).toBeTruthy();

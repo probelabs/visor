@@ -202,6 +202,23 @@ slack:
 
 ## Features
 
+### Task progress in a single message
+
+Enable progress for long-running tasks at the top level of your Visor configuration.
+
+```yaml
+task_live_updates:
+  enabled: true
+  interval_seconds: 15
+  frontends:
+    slack:
+      enabled: true
+```
+
+After ten seconds, Visor asks for a short description of the current action. Slack shows it with elapsed time and the task ID. The answer replaces that message. Longer answers use multiple sections in one message when they fit Slack's block limits. If Slack refuses the edit, Visor posts the answer separately before removing the old status.
+
+Set `task_live_updates.model` and `provider` to choose the progress summarizer independently of the answering model. A custom `prompt` retains the detailed progress layout. Visor bounds both initial progress posts and edits to prevent Slack from splitting them.
+
 ### Message Posting and Threading
 
 The Slack frontend automatically posts AI responses to the originating thread:
