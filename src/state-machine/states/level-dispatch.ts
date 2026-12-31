@@ -796,6 +796,7 @@ async function evaluateIfCondition(
       baseBranch: (context.prInfo as any)?.baseBranch,
       filesChanged: context.prInfo?.files?.map(f => f.filename),
       environment: envSnapshot,
+      hints: context.executionContext?.hints,
       workflowInputs: resolveWorkflowInputs(checkConfig, context) || {},
     };
 
@@ -1873,6 +1874,7 @@ async function executeCheckWithForEachItems(
               (providerConfig as any)?.eventContext?.conversation;
             for (const ex of exprs) {
               const res = await evaluator.evaluateIfCondition(checkId, ex, {
+                hints: context.executionContext?.hints,
                 event: context.event || 'manual',
                 previousResults: dependencyResults as any,
                 conversation,
@@ -2131,6 +2133,7 @@ async function executeCheckWithForEachItems(
           const exprs = Array.isArray(guaranteeExpr) ? guaranteeExpr : [guaranteeExpr];
           for (const ex of exprs) {
             const holds = await evaluator.evaluateIfCondition(checkId, ex, {
+              hints: context.executionContext?.hints,
               previousResults: dependencyResults as any,
               event: context.event || 'manual',
               output: output, // Pass the iteration output for guarantee evaluation
@@ -3477,6 +3480,7 @@ async function executeSingleCheck(
             (providerConfig as any)?.eventContext?.conversation;
           for (const ex of exprs) {
             const res = await evaluator.evaluateIfCondition(checkId, ex, {
+              hints: context.executionContext?.hints,
               event: context.event || 'manual',
               previousResults: dependencyResults as any,
               conversation,
@@ -3905,6 +3909,7 @@ async function executeSingleCheck(
         const exprs = Array.isArray(guaranteeExpr) ? guaranteeExpr : [guaranteeExpr];
         for (const ex of exprs) {
           const holds = await evaluator.evaluateIfCondition(checkId, ex, {
+            hints: context.executionContext?.hints,
             previousResults:
               dynamic?.kind === 'generated'
                 ? buildExactClaimResults(exactClaims)

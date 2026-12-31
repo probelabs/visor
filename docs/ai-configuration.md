@@ -716,6 +716,13 @@ steps:
 - Self-review for accuracy and completeness
 - Ensure proper formatting of responses
 
+#### Per-request models
+
+Declare [request hints](request-hints.md) in the root configuration to let users
+choose between configured models. Use Liquid in `ai.model` for a standalone
+step or set `response_model` in the assistant workflow's arguments.
+See the [offline example](../examples/request-hints.yaml).
+
 #### Completion decisions (`completion_check`)
 
 Use a decision to evaluate a draft before the existing `completion_prompt`

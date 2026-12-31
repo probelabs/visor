@@ -101,6 +101,7 @@ export class ScriptCheckProvider extends CheckProvider {
     // Add workflow inputs to the context
     const inputs = (config as any).workflowInputs || _sessionInfo?.workflowInputs || {};
     (ctx as any).inputs = inputs;
+    (ctx as any).hints = _sessionInfo?.hints ?? {};
 
     // Add environment variables to context
     (ctx as any).env = process.env;

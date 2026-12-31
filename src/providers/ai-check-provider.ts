@@ -637,6 +637,7 @@ export class AICheckProvider extends CheckProvider {
 
     // Create comprehensive template context with PR and event information
     const templateContext = {
+      hints: eventContext?.__requestHints ?? {},
       // PR Information
       pr: {
         number: prInfo.number,
@@ -1168,6 +1169,8 @@ export class AICheckProvider extends CheckProvider {
           return (
             await this.liquidEngine.parseAndRender(val, {
               inputs: config.workflowInputs || {},
+              hints: sessionInfo?.hints ?? {},
+              caller: { model: sessionInfo?.callerModel },
               ...(responseSetting && { outputs: dependencyOutputs(_dependencyResults) }),
               env: process.env,
             })
@@ -2362,7 +2365,7 @@ export class AICheckProvider extends CheckProvider {
           const workflowContext: WorkflowToolContext & { taskStore?: unknown } = {
             prInfo,
             outputs: _dependencyResults,
-            executionContext: sessionInfo as import('./check-provider.interface').ExecutionContext,
+            executionContext: { ...sessionInfo, callerModel: aiConfig.model },
             workspace: parentCtxForTools?.workspace,
           };
 
@@ -2619,6 +2622,7 @@ export class AICheckProvider extends CheckProvider {
     // Liquid templates can get outputs_history_stage (computed from baseline).
     const ctxWithStage = {
       ...(eventContext || {}),
+      __requestHints: sessionInfo?.hints ?? {},
       __stageHistoryBase: (sessionInfo as any)?.stageHistoryBase as
         | Record<string, number>
         | undefined,

@@ -18,7 +18,13 @@ const pr = {
 const step = (load(readFileSync(path.resolve('defaults/assistant.yaml'), 'utf8')) as any).steps[
   'generate-response'
 ];
-const settings = async (ai: object, inputs: object = {}, responseAI: object = {}) => {
+const settings = async (
+  ai: object,
+  inputs: object = {},
+  responseAI: object = {},
+  hints = {},
+  callerModel?: string
+) => {
   let actual: { model?: string; completionPrompt?: string } | undefined;
   const spy = jest
     .spyOn(AIReviewService.prototype, 'executeReview')
@@ -35,7 +41,8 @@ const settings = async (ai: object, inputs: object = {}, responseAI: object = {}
         ai: { provider: 'mock', ...ai },
         workflowInputs: inputs,
       } as any,
-      new Map([['build-config', { issues: [], output: { response_ai: responseAI } } as any]])
+      new Map([['build-config', { issues: [], output: { response_ai: responseAI } } as any]]),
+      { hints, callerModel }
     );
     expect(spy).toHaveBeenCalledTimes(1);
     return actual!;
@@ -83,4 +90,23 @@ test('bound settings stay scoped to one workflow call', async () => {
   expect(active).toMatchObject({ model: 'chosen', completionPrompt: 'Check the caller.' });
   expect(other.model).toBe('usual');
   expect(other.completionPrompt).toBeUndefined();
+});
+
+test('AI steps can select a model from hints without persisting it', async () => {
+  const ai = { model: '{% if hints.fast %}quick{% else %}normal{% endif %}' };
+  expect((await settings(ai, {}, {}, { fast: true })).model).toBe('quick');
+  expect((await settings(ai)).model).toBe('normal');
+});
+
+test('a workflow can opt into the caller model without trusting tool input or changing pinned steps', async () => {
+  const ai = { model: "{{ inputs.agent.model | default: caller.model | default: 'standard' }}" };
+  const inputs = { agent: {}, caller: { model: 'untrusted' } };
+  expect((await settings(ai, inputs, {}, {}, 'quick')).model).toBe('quick');
+  expect((await settings(ai, inputs)).model).toBe('standard');
+  expect((await settings(ai, { agent: { model: 'pinned' } }, {}, {}, 'quick')).model).toBe(
+    'pinned'
+  );
+  expect((await settings({ model: 'independent' }, inputs, {}, {}, 'quick')).model).toBe(
+    'independent'
+  );
 });

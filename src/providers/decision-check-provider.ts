@@ -65,6 +65,7 @@ export class DecisionCheckProvider extends CheckProvider {
       { args: context?.args }
     );
     bindings.inputs = config.workflowInputs ?? context?.workflowInputs;
+    bindings.hints = context?.hints ?? {};
     bindings.conversation = context?.conversation ?? config.eventContext?.conversation;
     const input = await this.renderInput(config.input, bindings);
 

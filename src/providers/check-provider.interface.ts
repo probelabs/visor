@@ -81,6 +81,10 @@ export interface CheckProviderConfig {
  * Execution context passed to check providers
  */
 export interface ExecutionContext {
+  /** Declared flags for this request only. Never use a hint to grant access. */
+  hints?: import('../request-hints').RequestHints;
+  /** Explicit model of the AI step invoking this workflow tool, before provider fallback. */
+  callerModel?: string;
   /**
    * Explicit run-scoped governed Codex transport.  This is intentionally a
    * closed selector rather than a provider/config switch: ordinary checks

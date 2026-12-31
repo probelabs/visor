@@ -30,6 +30,7 @@ Visor is an open-source workflow engine that lets you define multi-step AI pipel
 |------|-----------|---------|
 | **Code review on PRs** | [Guide: Code Review Pipeline](docs/guides/build-code-review.md) | [quick-start-tags.yaml](examples/quick-start-tags.yaml) |
 | **AI agent with tools** | [Guide: AI Agent](docs/guides/build-ai-agent.md) | [ai-custom-tools-simple.yaml](examples/ai-custom-tools-simple.yaml) |
+| **Select a model or preview with `!fast` or `!beta`** | [Request hints](docs/request-hints.md) | [request-hints.yaml](examples/request-hints.yaml) |
 | **Decide whether to run an AI step** | [Decision models](docs/decision-provider.md) | [decision-gated-ai.yaml](examples/decision-gated-ai.yaml) |
 | **Check a draft before a second AI pass** | [Completion checks](docs/ai-configuration.md#completion-decisions-completion_check) | [completion-check.yaml](examples/completion-check.yaml) |
 | **Multi-step automation** | [Workflow Creation Guide](docs/workflow-creation-guide.md) | [enhanced-config.yaml](examples/enhanced-config.yaml) |

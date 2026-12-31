@@ -1,3 +1,4 @@
+import { withRequestHints } from './request-hints';
 import { InteractionRun, currentInteraction } from './interactions/run';
 import type { CheckExecutionOptions, ExecutionResult } from './types/execution';
 import { AnalysisResult } from './output-formatters';
@@ -170,10 +171,9 @@ export class StateMachineExecutionEngine {
     const timestamp = new Date().toISOString();
     // Extract conversation from options if provided (TUI/CLI mode)
     const optConversation = (options as any)?.conversation;
-    if (optConversation) {
-      const prev: any = this.executionContext || {};
-      this.executionContext = { ...prev, conversation: optConversation };
-    }
+    const requestContext = optConversation
+      ? { ...this.getExecutionContext(), conversation: optConversation }
+      : this.getExecutionContext();
 
     try {
       // Initialize memory store if configured
@@ -193,7 +193,7 @@ export class StateMachineExecutionEngine {
       // When a conversation context is present (TUI, SDK chat, Slack, MCP, etc.),
       // git is not required — these are chat/assistant workflows, not code reviews.
       const hasConversation =
-        !!(this.executionContext as any)?.conversation ||
+        !!requestContext?.conversation ||
         this.webhookContextHasConversation((options as any)?.webhookContext);
       if (!repositoryInfo.isGitRepository && !hasConversation) {
         return this.createErrorResult(
@@ -235,8 +235,8 @@ export class StateMachineExecutionEngine {
       // A registry provider is shared even across separate scheduler engines.
       // Pass the payload with this run only, never through a provider setter.
       const runContext = options.webhookContext
-        ? { ...this.getExecutionContext(), webhookContext: options.webhookContext }
-        : this.getExecutionContext();
+        ? { ...requestContext, webhookContext: options.webhookContext }
+        : requestContext;
 
       // Execute checks using state machine
       logger.info(`Executing checks: ${filteredChecks.join(', ')}`);
@@ -418,6 +418,8 @@ export class StateMachineExecutionEngine {
       config = await configManager.getDefaultConfig();
       logger.debug('[StateMachine] Using default configuration (no config provided)');
     }
+
+    runContext = withRequestHints(runContext, config.hints);
 
     // Merge tagFilter into config if provided (test runner passes it separately)
     const configWithTagFilter = tagFilter
