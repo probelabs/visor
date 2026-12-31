@@ -826,6 +826,11 @@ export class WorkflowCheckProvider extends CheckProvider {
       };
     }
 
+    // The tool caller belongs to this invocation, never the shared parent runner.
+    if (context?.callerModel !== undefined || childExecCtx?.callerModel !== undefined) {
+      childExecCtx = { ...childExecCtx, callerModel: context?.callerModel };
+    }
+
     // Nested calls use their own runner, outside the root engine's sandbox lifecycle.
     // Never share a remote workspace or its checkout registry across tool calls.
     const definitions: WorkflowDefinition['sandboxes'] = workflowConfig.sandboxes;

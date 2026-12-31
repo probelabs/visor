@@ -76,6 +76,19 @@ args:
       description: General questions
 ```
 
+### Reuse a selection in a workflow tool
+
+In a workflow called as a tool by an AI step, `caller.model` in the
+child's `ai.model` template is the calling step's configured model after
+template evaluation. It excludes provider defaults and fallback attempts.
+The child opts in explicitly. Use this when both steps share a provider.
+Neither model-supplied tool arguments nor the hint text set `caller.model`.
+
+```yaml
+ai:
+  model: "{{ caller.model | default: 'standard-model' }}"
+```
+
 Hints are user input. Anyone can type `!beta`. Check permissions independently
 before exposing restricted features. Keep model IDs and provider credentials in
 trusted configuration. Choose explicitly which steps may incur higher costs.

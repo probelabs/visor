@@ -1170,6 +1170,7 @@ export class AICheckProvider extends CheckProvider {
             await this.liquidEngine.parseAndRender(val, {
               inputs: config.workflowInputs || {},
               hints: sessionInfo?.hints ?? {},
+              caller: { model: sessionInfo?.callerModel },
               ...(responseSetting && { outputs: dependencyOutputs(_dependencyResults) }),
               env: process.env,
             })
@@ -2364,7 +2365,7 @@ export class AICheckProvider extends CheckProvider {
           const workflowContext: WorkflowToolContext & { taskStore?: unknown } = {
             prInfo,
             outputs: _dependencyResults,
-            executionContext: sessionInfo as import('./check-provider.interface').ExecutionContext,
+            executionContext: { ...sessionInfo, callerModel: aiConfig.model },
             workspace: parentCtxForTools?.workspace,
           };
 
