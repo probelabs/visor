@@ -1,0 +1,19 @@
+# Import this workflow as a tool in an AI step. The parent chooses the model.
+version: "1.0"
+id: hint-summary
+name: Summarize a note
+description: Summarize a short note in one sentence.
+inputs:
+  - name: note
+    required: true
+    schema: { type: string }
+steps:
+  summarize:
+    type: ai
+    ai:
+      skip_code_context: true
+      model: "{{ caller.model | default: 'standard-model' }}"
+    prompt: "Summarize the following note in one sentence. {{ inputs.note }}"
+outputs:
+  - name: text
+    value_js: "return outputs.summarize.text;"

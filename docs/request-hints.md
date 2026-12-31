@@ -89,6 +89,29 @@ ai:
   model: "{{ caller.model | default: 'standard-model' }}"
 ```
 
+For example, save this at the repo root. The parent chooses the route once.
+The [summary workflow](../examples/workflows/hint-summary.yaml) inherits it.
+Use model IDs supported by your configured provider.
+
+```yaml
+version: "1.0"
+hints: [fast]
+imports:
+  - examples/workflows/hint-summary.yaml
+steps:
+  respond:
+    type: ai
+    ai:
+      model: "{% if hints.fast %}quick-model{% else %}standard-model{% endif %}"
+    ai_custom_tools:
+      - workflow: hint-summary
+    prompt: "Use hint-summary to summarize this note. {{ conversation.current.text }}"
+```
+
+Run the [offline tool test](../tests/unit/providers/request-hint-workflow.test.ts)
+with `npx jest --runInBand --runTestsByPath tests/unit/providers/request-hint-workflow.test.ts`.
+It checks both model selections at the provider boundary without calling an external model.
+
 Hints are user input. Anyone can type `!beta`. Check permissions independently
 before exposing restricted features. Keep model IDs and provider credentials in
 trusted configuration. Choose explicitly which steps may incur higher costs.
