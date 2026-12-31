@@ -1,0 +1,99 @@
+# Run offline with visor test --config examples/decision-gated-ai.yaml
+# The gate controls whether to draft. The completion check controls a second pass.
+version: "1.0"
+workspace: { enabled: false }
+steps:
+  triage:
+    type: decision
+    decision: &classifier
+      provider: google
+      model: gemini-decision-2
+      timeout_ms: 3000
+    input: &request "Draft a build update for the release channel. Build 42 is queued."
+    questions:
+      wants_draft:
+        type: boolean
+        instructions: Does the user explicitly ask for a draft?
+      audience:
+        type: choice
+        instructions: Who would receive the update?
+        options:
+          team: An internal team or release channel.
+          customer: A customer or public audience.
+          unclear: The audience is unspecified.
+
+  draft:
+    type: ai
+    depends_on: [triage]
+    if: >-
+      outputs.triage.answers.wants_draft.probability >= 0.8 &&
+      outputs.triage.answers.audience.value == 'team'
+    prompt: *request
+    ai:
+      provider: openai
+      model: gpt-4o-mini
+      completion_prompt: |
+        Correct any unsupported build status. Return only the corrected draft.
+      completion_check:
+        mode: conditional
+        request: *request
+        decision: *classifier
+        questions:
+          faithful: Does the draft preserve the stated build status?
+          concise: Is the draft at most two sentences?
+
+tests:
+  defaults: { strict: true, ai_provider: mock }
+  cases:
+    # Hold the request constant and vary the decision to test the workflow branches.
+    - name: internal-draft-at-threshold
+      event: manual
+      fixture: local.minimal
+      mocks:
+        triage:
+          answers:
+            wants_draft: { type: boolean, probability: 0.8 }
+            audience: { type: choice, value: team }
+        draft: { text: "Build 42 is queued." }
+      expect:
+        calls:
+          - { step: triage, exactly: 1 }
+          - { step: draft, exactly: 1 }
+        prompts:
+          - step: draft
+            contains: ["Build 42 is queued."]
+        outputs:
+          - { step: draft, path: text, matches: "42" }
+
+    - name: below-threshold-skips-generation
+      event: manual
+      fixture: local.minimal
+      mocks:
+        triage:
+          answers:
+            wants_draft: { type: boolean, probability: 0.79 }
+            audience: { type: choice, value: team }
+      expect: &skipped
+        calls:
+          - { step: triage, exactly: 1 }
+          - { step: draft, exactly: 0 }
+
+    - name: external-audience-skips-generation
+      event: manual
+      fixture: local.minimal
+      mocks:
+        triage:
+          answers:
+            wants_draft: { type: boolean, probability: 0.99 }
+            audience: { type: choice, value: customer }
+      expect: *skipped
+
+    - name: unspecified-audience-skips-generation
+      event: manual
+      fixture: local.minimal
+      mocks:
+        triage:
+          answers:
+            wants_draft: { type: boolean, probability: 0.99 }
+            audience: { type: choice, value: unclear }
+      expect: *skipped

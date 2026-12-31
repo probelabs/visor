@@ -79,8 +79,20 @@ Example configurations demonstrating various Visor features and use cases.
 - **`transform-example.yaml`** - Data transformation between steps
 
 ### AI Provider Examples
+
+#### Decision models
+
+Choose a [decision model](../docs/decision-provider.md) independently of the model that writes the answer. Each file includes native Visor tests. Run one from the repository root with `visor test --config examples/decision-gated-ai.yaml` or all four with `npm run test:decisions` after building. The offline examples need no provider credentials.
+
+- [**decision-gated-ai.yaml**](./decision-gated-ai.yaml) - Use a Boolean score and a choice to start or skip drafting. Configure a separate conditional review on the AI step.
+- [**completion-check.yaml**](./completion-check.yaml) - Score drafts in shadow mode and add questions for a selected intent and skill.
 - [**decision-routing.yaml**](./decision-routing.yaml) - Select an intent and skills in a single decision request
 - [**decision-check.yaml**](./decision-check.yaml) - Compare a draft with evidence using a single decision request and five offline tests
+
+The [testing guide](../docs/testing/cli.md#testing-decision-workflows) explains which checks run with mocks and how to verify calls to the reviewer.
+
+#### Generation and tools
+
 - **`ai-custom-tools-example.yaml`** - AI with custom shell-based tools via ephemeral MCP servers
 - **`ai-custom-tools-simple.yaml`** - Simplified AI custom tools example
 - **`api-tools-ai-example.yaml`** - AI check using reusable OpenAPI-backed `type: api` tool bundles (includes embedded tests)

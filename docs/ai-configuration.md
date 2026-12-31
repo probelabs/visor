@@ -729,6 +729,8 @@ offline with `visor test --config examples/completion-check.yaml`.
 | `shadow` | Run the review as usual. Score the draft independently, without waiting for the decision before delivery. |
 | `conditional` | Skip the review only if every criterion clearly passes. Uncertainty, missing context, timeouts and errors keep the review. |
 
+Use [a decision step before generation](decision-provider.md#gate-an-ai-step) to skip an entire AI step. Use [this complete example](../examples/decision-gated-ai.yaml) to see both checks together. The assistant workflow takes `args.completion_check`, binds its own question and lets intents and skills [add review criteria](../examples/completion-check.yaml). A standard AI step uses `ai.completion_check`.
+
 For a standard AI check, bind the current user request explicitly. Optional
 evidence should contain only facts approved for the decision provider.
 
@@ -759,6 +761,21 @@ up to 1,024 UTF-8 bytes. Keep evidence within 8,192 bytes and the combined
 request, draft and evidence within 32,768 bytes. See the
 [decision provider settings](decision-provider.md#configuration) for
 `endpoint_env` and `api_key_env`. Use host environment variable names only.
+
+#### Reading a completion outcome
+
+`uncertain` means the checker cannot confidently settle a question. For example, a draft says a build passed, but the request gives no result. The model can select `uncertain` because it lacks evidence. Probe also records `uncertain` when the selected answer has a probability below 0.90 or the provider reports confidence below 0.90. This applies to both pass and fail. The threshold is fixed and independent of the router's `skill_threshold` and the workflow's `if` condition.
+
+| Scored criteria | Overall `outcome` | What `conditional` does |
+| --- | --- | --- |
+| All pass at or above the threshold | `pass` | Skip the completion prompt |
+| At least one confident fail, even with another uncertain score | `fail` | Run the review |
+| A pass at 0.88 and no confident failure | `uncertain` | Run the review |
+| The model explicitly reports missing context and no criterion confidently fails | `uncertain` | Run the review |
+
+An incomplete generation, blank draft or missing request can produce `uncertain` without any scores. The SDK reports oversized input, sensitive patterns and provider errors separately as `oversize`, `sensitive` and `error`. None of these outcomes can skip the review. In `conditional` mode Probe highlights failed or uncertain criteria in the review prompt when scores exist. In `shadow` mode the result cannot change the review prompt or the answer.
+
+Count `visor.completion` once per reported assessment. Group by `intent`, `mode`, `outcome` and `review` to compare the classifier with actual reviewer behavior. A `changed` result records a text difference, including possible whitespace edits. Inspect representative changes before switching from shadow to conditional. Use `visor.completion.criterion` only for per-question breakdowns.
 
 The `visor.completion` span records the decision and review outcomes,
 durations and available token counts. Each assessed question produces a

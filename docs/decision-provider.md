@@ -2,6 +2,60 @@
 
 Use `type: decision` to score a fixed set of questions against the same input. Each execution sends the input and all the questions in one request. No tools, agent session or follow-up prompts run in the check.
 
+## Choose where the decision belongs
+
+A decision model answers fixed questions. A generative model writes text and can use tools. Configure them independently. In a single workflow you can use a decision both before and after generation.
+
+| Goal | Configuration | Runnable example |
+| --- | --- | --- |
+| Return scores or a named option in one batch | `type: decision`, with `input` and `questions` | [Check a claim against evidence](../examples/decision-check.yaml) |
+| Run an AI step only for some inputs | `depends_on` and `if` on the downstream step | [Gate a draft](../examples/decision-gated-ai.yaml) |
+| Classify an assistant request | [`args.router`](assistant-workflows.md#switch-classifiers) with `mode: decision`, `shadow` or `llm` | [Select an intent and skills](../examples/decision-routing.yaml) |
+| Decide whether to run a second AI pass | [`ai.completion_check`](ai-configuration.md#completion-decisions-completion_check) and `ai.completion_prompt` | [Review a draft conditionally](../examples/decision-gated-ai.yaml) |
+| Add criteria for an intent or skill | Assistant `args.completion_check` and [catalogue questions](assistant-workflows.md#choosing-a-model-and-checking-a-skills-work) | [Observe in shadow mode](../examples/completion-check.yaml) |
+
+Each use has its own `decision.provider` and `decision.model`. To share settings in one YAML file, define a YAML anchor and reuse it as in the [complete example](../examples/decision-gated-ai.yaml). The router and the completion policy have separate mode switches. Enabling decision routing leaves the completion review unchanged.
+
+## Gate an AI step
+
+Suppose you want a draft only for internal requests. First ask whether the user requested a draft and who the audience is. In the next step read both answers with Visor's existing `if` expression.
+
+```yaml
+steps:
+  triage:
+    type: decision
+    decision: { provider: google, model: gemini-decision-2 }
+    input: &request "Draft a build update for the release channel. Build 42 is queued."
+    questions:
+      wants_draft:
+        type: boolean
+        instructions: Does the user explicitly ask for a draft?
+      audience:
+        type: choice
+        instructions: Who would receive the update?
+        options:
+          team: An internal team or release channel.
+          customer: A customer or public audience.
+          unclear: The audience is unspecified.
+
+  draft:
+    type: ai
+    depends_on: [triage]
+    if: >-
+      outputs.triage.answers.wants_draft.probability >= 0.8 &&
+      outputs.triage.answers.audience.value == 'team'
+    prompt: *request
+    ai:
+      provider: openai
+      model: gpt-4o-mini
+```
+
+The two questions share one decision call. An internal draft at 0.80 runs, while 0.79 or an unclear audience skips generation. The author chose this threshold for the workflow. Use a separate authorization check for any action such as posting the draft.
+
+The [full YAML](../examples/decision-gated-ai.yaml) also sets `ai.completion_check.mode: conditional`. Once the AI produces a draft, a **second** decision request evaluates the draft against all review criteria. Only this second result can skip the completion prompt. If the first gate skips generation, there is no draft to check.
+
+For the meaning of `pass`, `fail` and `uncertain` on a completion check, see [Reading a completion outcome](ai-configuration.md#reading-a-completion-outcome). Standalone choice questions return the option IDs you define.
+
 ## Provider path
 
 Visor calls Probe’s `decide()` once with the shared input and all questions.

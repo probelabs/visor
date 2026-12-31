@@ -1,5 +1,6 @@
 # Offline fixture. Run visor test --config examples/completion-check.yaml
 version: "1.0"
+workspace: { enabled: false }
 imports:
   - visor://assistant.yaml
 steps:
@@ -30,6 +31,8 @@ steps:
                 brief: Is the message one sentence long?
         - id: other
           description: Other requests
+          ai:
+            completion_prompt: Keep the answer brief.
       skills:
         - id: status
           description: Explain build status
@@ -54,7 +57,7 @@ tests:
             answer.generate-response:
               text: "The build is queued."
           expect:
-            calls:
+            calls: &assistant_calls
               - { step: answer, exactly: 1 }
               - { step: answer.route-intent, exactly: 1 }
               - { step: answer.route-intent.classify, exactly: 1 }
@@ -68,3 +71,23 @@ tests:
                 equalsDeep:
                   brief: Is the message one sentence long?
                   queued: Does the message state that the build is queued?
+    - name: unrelated-intent-does-not-inherit-draft-checks
+      flow:
+        - name: other-route
+          event: manual
+          fixture: local.minimal
+          mocks:
+            answer.route-intent.classify:
+              intent: other
+              topic: "What is a build queue?"
+              skills: []
+            answer.generate-response:
+              text: "A build queue holds jobs until a worker is free."
+          expect:
+            calls: *assistant_calls
+            outputs:
+              - { step: answer, path: intent, equals: other }
+              - step: answer.build-config
+                path: response_ai
+                equalsDeep:
+                  completion_prompt: Keep the answer brief.
