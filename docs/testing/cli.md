@@ -56,6 +56,44 @@ visor test "**/*.tests.yaml"   # Run all matching suites
 - `--no-mocks`: Run tests without mock injection. Real providers execute and outputs are printed as suggested mocks.
 - `--no-mocks-for decision`: Send [decision checks](../decision-provider.md) to the configured provider while keeping other mocks. Without a live flag, a missing decision mock fails the test.
 
+## Testing decision workflows
+
+Run these from the repository root with the Visor CLI. Each file contains its own `tests.cases`. After building the repository, `npm run test:decisions` runs the same set.
+
+```sh
+visor test --config examples/decision-check.yaml
+visor test --config examples/decision-gated-ai.yaml
+visor test --config examples/decision-routing.yaml
+visor test --config examples/completion-check.yaml
+```
+
+- For a standalone decision, mock `answers` under the step ID. Supply `probability` for a Boolean and `value` for a choice. Verify the downstream step runs exactly once or zero times. The [gate tests](../../examples/decision-gated-ai.yaml) vary the mock while keeping the request fixed.
+- For assistant routing, mock the classifier and assert the resulting intent and skills. For completion policies, assert the extra questions on `build-config` and test an unrelated intent as well.
+- A mocked AI response bypasses the agent and its internal completion review. Counting one AI step cannot tell you how many model calls it made. To test the reviewer, use the [completion telemetry](../ai-configuration.md#completion-decisions-completion_check). Compare `review: skipped` with `changed` or `unchanged`. In shadow mode the review still runs.
+
+For a paid provider check, use a synthetic case with the relevant keys set on the host. This command exercises the decision classifier while keeping the rest of the test isolated.
+
+```sh
+visor test --config examples/decision-routing.yaml --no-mocks-for decision
+```
+
+To exercise both models, use `--no-mocks` on a single suitable case. For example, the following uses Google and OpenAI and can incur charges. The live classifier may select a different branch. The test expects one draft mentioning the build number.
+
+```sh
+visor test --config examples/decision-gated-ai.yaml --only internal-draft-at-threshold --no-mocks
+```
+
+For this tool-free example, expect the following calls when the first gate accepts the request. The counts assume no retries and a nonempty draft.
+
+| Completion mode | Decision calls including triage | Generative calls including the draft |
+| --- | --- | --- |
+| `conditional`, all criteria pass | 2 | 1 |
+| `conditional`, fail or [uncertain](../ai-configuration.md#reading-a-completion-outcome) | 2 | 2 |
+| `shadow` | 2 | 2 |
+| `always` | 1 | 2 |
+
+If triage skips the draft, only the triage decision runs.
+
 ## Output
 
 - Per-case PASS/FAIL lines

@@ -19,7 +19,7 @@ Visor is an open-source workflow engine that lets you define multi-step AI pipel
 
 - **YAML-driven pipelines** — define checks, transforms, routing, and AI prompts in a single config file.
 - **8 runtime modes** — CLI, GitHub Action, Slack bot, Telegram bot, Email, WhatsApp, Teams, HTTP server — same config, any surface.
-- **17 provider types** — `ai`, `command`, `script`, `mcp`, `utcp`, `http`, `claude-code`, `a2a`, `github`, `memory`, `workflow`, and more.
+- **Provider types** — `ai`, `decision`, `command`, `script`, `mcp`, `utcp`, `http`, `claude-code`, `a2a`, `github`, `memory`, `workflow`, and more.
 - **AI orchestration** — multi-provider (Gemini, Claude, OpenAI, Bedrock), session reuse, MCP/UTCP tool calling, retry & fallback.
 - **Execution engine** — dependency DAGs, parallel waves, forEach fan-out, conditional routing, failure auto-remediation.
 - **Built-in testing** — YAML-native integration tests with fixtures, mocks, and assertions.
@@ -30,6 +30,8 @@ Visor is an open-source workflow engine that lets you define multi-step AI pipel
 |------|-----------|---------|
 | **Code review on PRs** | [Guide: Code Review Pipeline](docs/guides/build-code-review.md) | [quick-start-tags.yaml](examples/quick-start-tags.yaml) |
 | **AI agent with tools** | [Guide: AI Agent](docs/guides/build-ai-agent.md) | [ai-custom-tools-simple.yaml](examples/ai-custom-tools-simple.yaml) |
+| **Decide whether to run an AI step** | [Decision models](docs/decision-provider.md) | [decision-gated-ai.yaml](examples/decision-gated-ai.yaml) |
+| **Check a draft before a second AI pass** | [Completion checks](docs/ai-configuration.md#completion-decisions-completion_check) | [completion-check.yaml](examples/completion-check.yaml) |
 | **Multi-step automation** | [Workflow Creation Guide](docs/workflow-creation-guide.md) | [enhanced-config.yaml](examples/enhanced-config.yaml) |
 | **Chat assistant / Bot** | [Bot Integrations](docs/bot-integrations.md) | [teams-assistant.yaml](examples/teams-assistant.yaml) |
 | **Run shell commands + AI** | [Command Provider](docs/command-provider.md) | [ai-with-bash.yaml](examples/ai-with-bash.yaml) |
@@ -260,6 +262,7 @@ Learn more: [docs/commands.md](docs/commands.md)
 
 | Provider | Description | Example use |
 |----------|------------|------------|
+| [`decision`](docs/decision-provider.md) | Score yes/no questions and named choices in one request | Classify a request or gate an AI step |
 | `ai` | Multi-provider AI (Gemini, Claude, OpenAI, Bedrock) | Code review, analysis, generation |
 | `command` | Shell commands with Liquid templating | Run tests, build, lint |
 | `script` | JavaScript in a secure sandbox | Transform data, custom logic |

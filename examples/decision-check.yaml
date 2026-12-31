@@ -1,5 +1,6 @@
 # Run offline with: visor test --config examples/decision-check.yaml
 version: "1.0"
+workspace: { enabled: false }
 steps:
   # Simulate one submission. This fixture never starts a real job.
   receipt:
