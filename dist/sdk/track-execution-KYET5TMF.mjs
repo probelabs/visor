@@ -2,7 +2,7 @@ import {
   TaskLiveUpdateManager,
   init_task_live_updates,
   resolveTaskLiveUpdatesConfig
-} from "./chunk-SVUGCDGV.mjs";
+} from "./chunk-HO5S5TDJ.mjs";
 import "./chunk-BVEATT5V.mjs";
 import {
   init_task_trace_resolution,
@@ -349,4 +349,4 @@ init_track_execution();
 export {
   trackExecution
 };
-//# sourceMappingURL=track-execution-3BY6QKX5.mjs.map
+//# sourceMappingURL=track-execution-KYET5TMF.mjs.map

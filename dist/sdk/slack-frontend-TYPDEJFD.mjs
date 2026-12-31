@@ -1,7 +1,7 @@
 import {
   init_task_live_updates,
   isFrontendLiveUpdatesEnabled
-} from "./chunk-SVUGCDGV.mjs";
+} from "./chunk-HO5S5TDJ.mjs";
 import "./chunk-BVEATT5V.mjs";
 import {
   chunkText,
@@ -1275,4 +1275,4 @@ init_slack_frontend();
 export {
   SlackFrontend
 };
-//# sourceMappingURL=slack-frontend-6SFFYC2J.mjs.map
+//# sourceMappingURL=slack-frontend-TYPDEJFD.mjs.map
