@@ -52,9 +52,53 @@ export async function runIntentRouter(
 ): Promise<ReviewSummary> {
   const config = inputs.router;
   validateRouterConfig(config);
-  if (!config.mode || config.mode === 'llm') return generate();
-  const mode = config.mode;
-  if (mode === 'shadow' && Math.random() >= (config.shadow_sample ?? 0.1)) return generate();
+  const mode = config.mode ?? 'llm';
+  const start = Date.now();
+  // Never use the model's free-form output as a telemetry dimension.
+  const selection = (output: unknown) => {
+    const selected = output as { intent?: unknown; skills?: unknown; tags?: unknown } | undefined;
+    const id = selected?.intent;
+    const ids = selected?.skills ?? selected?.tags;
+    const intent =
+      typeof id === 'string' &&
+      /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$/.test(id) &&
+      Array.isArray(inputs.intents) &&
+      inputs.intents.some(item => item?.id === id)
+        ? id
+        : 'unknown';
+    return { intent, skill_count: Array.isArray(ids) ? ids.length : 0 };
+  };
+  const record = (outcome: string, fields: Record<string, unknown>, output?: unknown) => {
+    emitImmediateSpan('visor.router', {
+      mode,
+      ...(outcome !== 'llm' && config.decision
+        ? {
+            provider: config.decision.provider,
+            model: config.decision.model,
+          }
+        : {}),
+      outcome,
+      ...fields,
+      ...selection(output),
+      total_duration_ms: Date.now() - start,
+    });
+  };
+  // Record once, after the actual classifier returns. A failed fallback is
+  // not a successful handoff and must never retry the original request.
+  const generative = async (outcome: 'llm' | 'fallback', fields: Record<string, unknown>) => {
+    let result: ReviewSummary;
+    try {
+      result = await generate();
+    } catch (error) {
+      record('failed', { ...fields, llm_failed: true });
+      throw error;
+    }
+    record(outcome, fields, result.output);
+    return result;
+  };
+  if (mode === 'llm' || (mode === 'shadow' && Math.random() >= (config.shadow_sample ?? 0.1))) {
+    return generative('llm', {});
+  }
   if (ctx?.hooks?.mockForStep && !ctx.hooks.allowLiveDecisions) {
     throw new Error('Mock the classify step or opt into live decision checks in the test runner');
   }
@@ -62,16 +106,6 @@ export async function runIntentRouter(
   if (remaining !== undefined && remaining <= 0) throw new Error('Intent routing deadline expired');
   const signal =
     remaining === undefined ? undefined : AbortSignal.timeout(Math.min(remaining, 2147483647));
-  const start = Date.now();
-  const record = (outcome: string, fields: Record<string, unknown>) => {
-    emitImmediateSpan('visor.router', {
-      mode,
-      provider: config.decision?.provider,
-      model: config.decision?.model,
-      outcome,
-      ...fields,
-    });
-  };
   const classify = async () => {
     try {
       const { output, usage, wouldDefer } = await routeDecision(
@@ -107,23 +141,26 @@ export async function runIntentRouter(
     // Compare selections only. No second build-config, tools, session or delivery.
     void Promise.all([candidate, primary])
       .then(([other, result]) => {
-        record(other.output ? 'compared' : 'failed', {
-          ...other.fields,
-          ...compare(result.output, other.output),
-        });
+        record(
+          other.output ? 'compared' : 'failed',
+          {
+            ...other.fields,
+            ...compare(result.output, other.output),
+          },
+          result.output
+        );
       })
       .catch(() => record('unavailable', {}));
     return primary;
   }
   const result = await classify();
   if (result.output) {
-    record('selected', result.fields);
+    record('selected', result.fields, result.output);
     return { issues: [], output: result.output };
   }
   if (config.fallback === 'error' || signal?.aborted) {
     record('failed', result.fields);
     throw new Error('Decision routing failed: ' + result.error);
   }
-  record('fallback', result.fields);
-  return generate();
+  return generative('fallback', result.fields);
 }
