@@ -114,6 +114,16 @@ inputs:
             properties:
               model: { type: string, minLength: 1 }
               completion_prompt: { type: string, minLength: 1 }
+              completion_check:
+                type: object
+                additionalProperties: false
+                required: [questions]
+                properties:
+                  questions: &completionQuestions
+                    type: object
+                    minProperties: 1
+                    maxProperties: 32
+                    additionalProperties: { type: string, minLength: 1 }
           default_skills:
             type: array
             items: { type: string }
@@ -329,6 +339,20 @@ inputs:
     default: true
     schema:
       type: boolean
+
+  - name: completion_check
+    description: Optional decision policy for the existing accuracy review. Only trusted callers may set this.
+    required: false
+    schema:
+      type: object
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [always, shadow, conditional] }
+        intents:
+          type: array
+          items: { type: string, minLength: 1 }
+        decision: { type: object }
+        questions: *completionQuestions
 
   - name: response_recovery
     description: Optional trusted response contract and exact names of safe lookup tools
@@ -609,6 +633,19 @@ steps:
       const responseAI = {};
       const checks = [];
       if (intentAI?.completion_prompt) checks.push(intentAI.completion_prompt);
+      // Only questions may be added by the catalogue. The workflow caller
+      // owns the mode, decision provider, and baseline criteria.
+      let questions = {};
+      const addQuestions = ai => {
+        if (!inputs.completion_check || !ai?.completion_check) return;
+        const extra = ai.completion_check;
+        if (Object.keys(extra).some(k => k !== 'questions') ||
+            !extra.questions || typeof extra.questions !== 'object' || Array.isArray(extra.questions)) {
+          throw new Error('Intent and skill completion_check settings may only supply questions');
+        }
+        questions = { ...questions, ...extra.questions };
+      };
+      addQuestions(intentAI);
 
       // Build MCP servers, knowledge, and bash config from skills + standalone configs
       const servers = {};
@@ -641,6 +678,7 @@ steps:
           if (skill.ai && (roots.includes(skill.id) || skill.always || !usingSkillsMode)) {
             if (skill.ai.model && !responseAI.model) responseAI.model = skill.ai.model;
             if (skill.ai.completion_prompt) checks.push(skill.ai.completion_prompt);
+            addQuestions(skill.ai);
           }
           log('[build-config] Activating skill:', skill.id, 'hasTools:', !!skill.tools, 'hasKnowledge:', !!skill.knowledge);
 
@@ -831,6 +869,7 @@ steps:
 
       if (!responseAI.model && intentAI?.model) responseAI.model = intentAI.model;
       if (checks.length) responseAI.completion_prompt = checks.join('\n\n');
+      if (Object.keys(questions).length) responseAI.completion_check = { questions: questions };
 
       // Debug: log what servers are being returned
       const serverNames = Object.keys(servers);
@@ -884,6 +923,7 @@ steps:
       enableDelegate: "{{ inputs.enableDelegate }}"
       enableTasks: "{{ inputs.enableTasks }}"
       response_recovery: "{{ inputs.response_recovery | json }}"
+      assistant_completion_check: true
       enableExecutePlan: "{{ inputs.enableExecutePlan }}"
       skip_code_context: true
       skip_slack_context: false

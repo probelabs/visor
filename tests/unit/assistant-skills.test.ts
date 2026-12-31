@@ -97,7 +97,8 @@ describe('configured skill activation', () => {
     selected: string[],
     skill: Record<string, unknown>,
     defaults: string[] = [],
-    intentAI: Record<string, string> = {}
+    intentAI: Record<string, unknown> = {},
+    completion_check?: object
   ) {
     const { ScriptCheckProvider } = await import('../../src/providers/script-check-provider');
     const { readFileSync } = await import('node:fs');
@@ -113,6 +114,7 @@ describe('configured skill activation', () => {
         _stepId: 'build-config',
         eventContext: { conversation: { current: { role: 'user', text } } },
         workflowInputs: {
+          completion_check,
           intents: [{ id: 'chat', default_skills: defaults, ai: intentAI }],
           skills: [
             { id: 'inspect', plugin: 'example', requires: ['read'], ...skill },
@@ -169,6 +171,29 @@ describe('configured skill activation', () => {
     expect(await route('hi', [], { ai }, [], intent)).toMatchObject({ response_ai: intent });
     expect(await route('hi', [], { ai }, ['inspect'], intent)).toMatchObject({
       response_ai: { model: 'general', completion_prompt: 'Check sources.\n\nCheck omissions.' },
+    });
+  });
+  it('collects criteria only from eligible skills and the selected intent when enabled', async () => {
+    const intent = { completion_check: { questions: { clear: 'clear?', source: 'linked?' } } };
+    const ai = { completion_check: { questions: { clear: 'precise?', scope: 'in scope?' } } };
+    const parent = { mode: 'shadow', questions: { safe: 'safe?' } };
+    const direct = await route('inspect', ['inspect'], { ai }, [], intent, parent);
+    expect(direct).toMatchObject({
+      response_ai: {
+        completion_check: {
+          questions: {
+            clear: 'precise?',
+            source: 'linked?',
+            scope: 'in scope?',
+          },
+        },
+      },
+    });
+    expect(await route('hi', ['helper'], { ai }, [], intent, parent)).toMatchObject({
+      response_ai: intent,
+    });
+    expect(await route('hi', ['inspect'], { ai }, [], intent)).toMatchObject({
+      response_ai: {},
     });
   });
   it('loads an intent-bound skill with its dependencies', async () => {

@@ -1,3 +1,4 @@
+import { assistantCompletionCheck, completionConfig } from '../decisions/completion-check';
 import { runIntentRouter } from '../decisions/run-intent-router';
 import { remoteSandbox } from '../sandbox/remote-context';
 import { validateRemoteAI } from '../sandbox/remote-ai-tools';
@@ -1314,6 +1315,42 @@ export class AICheckProvider extends CheckProvider {
         const prompt =
           (await resolveLiquid(aiAny.completion_prompt, true)) ?? aiAny.completion_prompt;
         if (prompt) aiConfig.completionPrompt = prompt;
+      }
+      const inputs = (config.workflowInputs ?? {}) as Record<string, unknown>;
+      if (config.ai.assistant_completion_check && inputs.completion_check !== undefined) {
+        const conversation = config.eventContext?.conversation as
+          | import('../types/bot').ConversationContext
+          | undefined;
+        const event = sessionInfo?.webhookContext?.webhookData?.values().next().value as
+          | { slack_conversation?: import('../types/bot').ConversationContext }
+          | undefined;
+        const { check, intent } = assistantCompletionCheck(
+          inputs,
+          dependencyOutputs(_dependencyResults),
+          event?.slack_conversation ?? conversation ?? sessionInfo?.conversation
+        );
+        aiConfig.completionCheck = check;
+        aiConfig.completionIntent = intent;
+      } else if (config.ai.completion_check !== undefined) {
+        const check = completionConfig(config.ai.completion_check);
+        aiConfig.completionCheck =
+          check.mode === 'always'
+            ? check
+            : {
+                ...check,
+                request: (await resolveLiquid(check.request, true)) ?? check.request,
+                evidence: (await resolveLiquid(check.evidence, true)) ?? check.evidence,
+              };
+      }
+      if (aiConfig.completionCheck && aiConfig.completionCheck.mode !== 'always') {
+        if (remote || governedCodexTransport || aiConfig.codexExecutionProfile) {
+          throw new Error('Completion decisions require an ordinary local AI check');
+        }
+        // In partial mock runs the answer model can be live while decision
+        // providers are still mocked. Preserve the existing review in that case.
+        if (sessionInfo?.hooks?.mockForStep && !sessionInfo.hooks.allowLiveDecisions) {
+          delete aiConfig.completionCheck;
+        }
       }
       if (aiAny.headers !== undefined && typeof aiAny.headers === 'object') {
         const headers: Record<string, string> = {};

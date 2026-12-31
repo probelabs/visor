@@ -139,6 +139,7 @@ export class SlackAdapter {
     const normalized: NormalizedMessage = {
       role: isBot ? 'bot' : 'user',
       text,
+      ...(text !== (msg.text || '') && { has_attachment_text: true }),
       timestamp: msg.ts,
       origin,
       user: msg.user ? String(msg.user) : undefined,

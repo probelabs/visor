@@ -22,6 +22,7 @@ import { requiredSandboxName } from './sandbox/required-sandbox';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { validateDecisionStep } from './config/decision';
+import { completionConfig } from './decisions/completion-check';
 import { validateRouterConfig } from './decisions/router';
 import { validateRemoteSandbox } from './sandbox/ssh-config';
 import { validateJsSyntax } from './utils/sandbox';
@@ -46,6 +47,18 @@ export const VALID_EVENT_TRIGGERS: readonly EventTrigger[] = [
   'whatsapp_message',
   'teams_message',
 ] as const;
+
+// Validate these workflow arguments after resolving bindings.
+function dynamicWorkflowInput(value: unknown) {
+  return (
+    (typeof value === 'string' && (value.includes('{{') || value.includes('{%'))) ||
+    (value !== null &&
+      typeof value === 'object' &&
+      Object.keys(value).length === 1 &&
+      'expression' in value &&
+      typeof value.expression === 'string')
+  );
+}
 
 /**
  * Configuration manager for Visor
@@ -1339,15 +1352,7 @@ export class ConfigManager {
     ) {
       const source = checkConfig.args ? 'args' : 'workflow_inputs';
       const router = checkConfig[source]?.router;
-      // Forwarded inputs are validated after workflow expressions are resolved.
-      const dynamic =
-        (typeof router === 'string' && (router.includes('{{') || router.includes('{%'))) ||
-        (router !== null &&
-          typeof router === 'object' &&
-          Object.keys(router).length === 1 &&
-          'expression' in router &&
-          typeof router.expression === 'string');
-      if (router !== undefined && !dynamic) {
+      if (router !== undefined && !dynamicWorkflowInput(router)) {
         try {
           validateRouterConfig(router);
         } catch (error) {
@@ -1355,6 +1360,23 @@ export class ConfigManager {
           errors.push({
             field,
             message: `Invalid ${field}: ${error instanceof Error ? error.message : 'Invalid router configuration'}`,
+          });
+        }
+      }
+    }
+
+    const assistant = checkConfig.type === 'workflow' && checkConfig.workflow === 'assistant';
+    if (assistant || checkConfig.type === 'ai') {
+      const source = assistant ? (checkConfig.args ? 'args' : 'workflow_inputs') : 'ai';
+      const check = checkConfig[source]?.completion_check;
+      if (check !== undefined && !(assistant && dynamicWorkflowInput(check))) {
+        try {
+          completionConfig(check, assistant);
+        } catch (error) {
+          const field = `checks.${checkName}.${source}.completion_check`;
+          errors.push({
+            field,
+            message: `Invalid ${field}: ${error instanceof Error ? error.message : 'Invalid completion check'}`,
           });
         }
       }

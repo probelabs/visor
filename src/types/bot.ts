@@ -20,6 +20,8 @@ export interface NormalizedMessage {
   origin?: string;
   /** Optional user identifier (e.g., Slack user id, GitHub login) */
   user?: string;
+  /** The text includes expanded attachment content beyond the user's message. */
+  has_attachment_text?: boolean;
   /** File attachments from Slack messages */
   files?: SlackFileAttachment[];
 }

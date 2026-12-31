@@ -124,9 +124,15 @@ export function workflowInputsToJsonSchema(
 }
 
 // These built-ins accept decision credentials and endpoint environment variable
-// names through router. Only the workflow author may configure this input.
-function hasTrustedRouter(workflowId: string): boolean {
-  return workflowId === 'assistant' || workflowId === 'intent-router';
+// names. Only the workflow author may configure these inputs.
+function trustedDecisionInputs(workflowId: string, overrides?: Record<string, unknown>): string[] {
+  if (workflowId === 'intent-router') return ['router'];
+  if (workflowId !== 'assistant') return [];
+  // When a caller opts into completion checks, the model must not be able
+  // to add its own criteria, supply new intent IDs, or bypass an allowlist.
+  return overrides?.completion_check
+    ? ['router', 'completion_check', 'intents', 'skills']
+    : ['router', 'completion_check'];
 }
 
 /**
@@ -139,10 +145,9 @@ export function createWorkflowToolDefinition(
   argsOverrides?: Record<string, unknown>,
   nameOverride?: string
 ): WorkflowToolDefinition {
+  const trusted = trustedDecisionInputs(workflow.id, argsOverrides);
   const baseSchema = workflowInputsToJsonSchema(
-    hasTrustedRouter(workflow.id)
-      ? workflow.inputs?.filter(input => input.name !== 'router')
-      : workflow.inputs
+    workflow.inputs?.filter(input => !trusted.includes(input.name))
   );
 
   // Create a copy of the schema to avoid mutating the original
@@ -221,8 +226,9 @@ export async function executeWorkflowAsTool(
   // The model can submit fields absent from its schema. Filter before applying
   // trusted overrides, including inherited routing through a prototype setter.
   const toolArgs = { ...args };
-  if (hasTrustedRouter(workflow.id)) {
-    delete toolArgs.router;
+  const trusted = trustedDecisionInputs(workflow.id, argsOverrides);
+  if (trusted.length) {
+    for (const key of trusted) delete toolArgs[key];
     delete toolArgs.__proto__;
   }
   const mergedArgs = { ...toolArgs, ...argsOverrides };

@@ -162,7 +162,7 @@ skills:
 |-------|------|----------|-------------|
 | `id` | string | yes | Unique identifier (used for classification and `requires`) |
 | `description` | string | yes | When this skill should activate (the classifier reads this) |
-| `ai` | object | no | Optional response `model` and additional `completion_prompt` |
+| `ai` | object | no | Optional response `model`, additional `completion_prompt` and `completion_check.questions` |
 | `knowledge` | string | no | Context injected into the AI prompt when active |
 | `tools` | object | no | Tools available when active (see [Tool Types](#tool-types)) |
 | `requires` | array | no | Other skill IDs to auto-activate alongside this one |
@@ -219,6 +219,22 @@ neither specifies one. Skills loaded solely through `requires` supply tools
 and knowledge without changing these response settings. Visor appends the
 intent check and selected skill checks in catalogue order to the assistant's
 existing accuracy check. They share one completion pass.
+
+To compare the review against a [completion decision](ai-configuration.md#completion-decisions-completion_check),
+set `args.completion_check` on the assistant. The parent controls the mode,
+decision provider, baseline questions and optional `intents` allowlist.
+The assistant supplies `args.question` as the request. Scheduled reminders,
+bot messages and messages with expanded attachments keep the ordinary review.
+If an allowlist is present, only a selected, declared intent on that list
+can send a decision request. An empty list disables all decision requests.
+
+Add `ai.completion_check.questions` to an intent or skill to refine the
+criteria. Visor merges the parent questions, the selected intent and then
+eligible skills in catalogue order. Later definitions replace earlier ones
+with the same ID. A dependency alone cannot change these checks. When
+exposing the assistant as a workflow tool with completion decisions, bind
+the intent and skill catalogue in the tool configuration. See the
+[offline example](../examples/completion-check.yaml).
 
 A child workflow has its own AI step. Use existing workflow inputs to pass its
 settings explicitly. For example, the following workflow accepts a task and

@@ -1346,7 +1346,7 @@ export const configSchema = {
           description: 'Arguments/inputs for the workflow',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E',
           description: 'Override specific step configurations in the workflow',
         },
         output_mapping: {
@@ -1363,7 +1363,7 @@ export const configSchema = {
             'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
         },
         workflow_overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E',
           description: 'Alias for overrides - workflow step overrides (backward compatibility)',
         },
         ref: {
@@ -1687,6 +1687,8 @@ export const configSchema = {
       },
       required: ['provider', 'model'],
       additionalProperties: false,
+      description:
+        'Typed, single-call decisions. Requires Node.js 22.12 or newer at execution time.',
       patternProperties: {
         '^x-': {},
       },
@@ -1985,6 +1987,15 @@ export const configSchema = {
           description:
             'Completion prompt for post-completion validation/review (runs after attempt_completion)',
         },
+        completion_check: {
+          $ref: '#/definitions/CompletionCheckConfig',
+          description: 'Omit to keep the existing completion prompt behavior.',
+        },
+        assistant_completion_check: {
+          type: 'boolean',
+          description:
+            "Bind the built-in assistant's trusted completion policy and selected questions.",
+        },
         response_recovery: {
           anyOf: [
             {
@@ -2208,6 +2219,34 @@ export const configSchema = {
       additionalProperties: false,
       description:
         "Bash command execution configuration for ProbeAgent Note: Use 'allowBash: true' in AIProviderConfig to enable bash execution",
+      patternProperties: {
+        '^x-': {},
+      },
+    },
+    CompletionCheckConfig: {
+      type: 'object',
+      properties: {
+        mode: {
+          type: 'string',
+          enum: ['always', 'shadow', 'conditional'],
+        },
+        decision: {
+          $ref: '#/definitions/DecisionConfig',
+        },
+        questions: {
+          $ref: '#/definitions/Record%3Cstring%2Cstring%3E',
+        },
+        request: {
+          type: 'string',
+          description: 'Explicit user request. Never default to the fully assembled AI prompt.',
+        },
+        evidence: {
+          type: 'string',
+          description: 'Explicit, sanitized evidence for the decision.',
+        },
+      },
+      additionalProperties: false,
+      description: 'Optional decision before the existing completion prompt.',
       patternProperties: {
         '^x-': {},
       },
@@ -2571,7 +2610,7 @@ export const configSchema = {
           description: 'Custom output name (defaults to workflow name)',
         },
         overrides: {
-          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E',
+          $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E',
           description: 'Step overrides',
         },
         output_mapping: {
@@ -2586,14 +2625,14 @@ export const configSchema = {
         '^x-': {},
       },
     },
-    'Record<string,Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>>':
+    'Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>':
       {
         type: 'object',
         additionalProperties: {
-          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E',
+          $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E',
         },
       },
-    'Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>': {
+    'Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>': {
       type: 'object',
       additionalProperties: false,
     },
