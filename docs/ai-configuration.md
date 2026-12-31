@@ -716,6 +716,57 @@ steps:
 - Self-review for accuracy and completeness
 - Ensure proper formatting of responses
 
+#### Completion decisions (`completion_check`)
+
+Use a decision to evaluate a draft before the existing `completion_prompt`
+review. Start in `shadow` mode and compare the verdict with edits made by the
+reviewer. The [assistant example](../examples/completion-check.yaml) runs
+offline with `visor test --config examples/completion-check.yaml`.
+
+| Mode | What happens to the draft |
+| --- | --- |
+| Omitted or `always` | Run the existing review. No decision request is made. |
+| `shadow` | Run the review as usual. Score the draft independently, without waiting for the decision before delivery. |
+| `conditional` | Skip the review only if every criterion clearly passes. Uncertainty, missing context, timeouts and errors keep the review. |
+
+For a standard AI check, bind the current user request explicitly. Optional
+evidence should contain only facts approved for the decision provider.
+
+```yaml
+ai:
+  completion_prompt: Compare the update with the build receipt and correct any discrepancies.
+  completion_check:
+    mode: shadow
+    request: "{{ inputs.question }}"
+    evidence: "{{ outputs.receipt.state }}"
+    decision:
+      provider: google
+      model: gemini-decision-2
+      timeout_ms: 3000
+    questions:
+      status: Does the draft describe the build status accurately?
+```
+
+Only `request` and `evidence` support Liquid in this block. The decision
+provider sees the draft, those fields and the questions. Visor never defaults
+to sending the expanded prompt or tool history. A missing or blank request
+keeps the review. An empty completion prompt disables both checks.
+
+Configure at least one baseline question for `shadow` or `conditional`. Use
+stable IDs starting with a letter and containing up to 64 letters, digits,
+underscores, periods or hyphens. The merged policy allows 32 questions, each
+up to 1,024 UTF-8 bytes. Keep evidence within 8,192 bytes and the combined
+request, draft and evidence within 32,768 bytes. See the
+[decision provider settings](decision-provider.md#configuration) for
+`endpoint_env` and `api_key_env`. Use host environment variable names only.
+
+The `visor.completion` span records the decision and review outcomes,
+durations and available token counts. Each assessed question produces a
+`visor.completion.criterion` span with its ID, outcome and probability.
+These spans omit prompts, drafts, question text and evidence. A shadow
+result can arrive after delivery. A verdict never grants tool permissions
+or authorizes a write.
+
 ### Fallback Behavior
 
 If no key is configured, Visor falls back to fast, heuristic checks (simple patterns, basic style/perf). For best results, set a provider.

@@ -95,7 +95,7 @@ export type { ProbeAgentOptions } from '@probelabs/probe';
 
 // Keep provider contracts real when callers mock ProbeAgent. Load on demand so
 // unrelated tests do not have to initialize the bundled SDK or its providers.
-for (const name of ['decide', 'DecisionError', 'validateDecisionConfig', 'validateDecisionQuestions'] as const) {
+for (const name of ['decide', 'DecisionError', 'validateDecisionConfig', 'validateDecisionQuestions', 'validateCompletionCheck'] as const) {
   Object.defineProperty(module.exports, name, {
     enumerable: true,
     get: () => jest.requireActual<typeof import('@probelabs/probe')>(

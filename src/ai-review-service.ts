@@ -4,7 +4,12 @@ import { guardSkillTools } from './policy/skill-policy';
 import { recoverReview } from './utils/recover-review';
 import { localSearchTools } from './utils/review-options';
 import { ProbeAgent } from '@probelabs/probe';
-import type { GovernedCodexProfile, ProbeAgentOptions } from '@probelabs/probe';
+import { completionTelemetry } from './decisions/completion-check';
+import type {
+  CompletionCheckOptions,
+  GovernedCodexProfile,
+  ProbeAgentOptions,
+} from '@probelabs/probe';
 import fs from 'fs';
 import { responseRecoveryOptions } from './response-recovery';
 import path from 'path';
@@ -979,6 +984,9 @@ export function createProbeTracerAdapter(fallbackTracer?: any) {
  * Extended ProbeAgent interface that includes tracing properties
  */
 interface TracedProbeAgent extends ProbeAgent {
+  completionPrompt?: string;
+  completionCheck?: ProbeAgentOptions['completionCheck'];
+  onCompletionCheck?: ProbeAgentOptions['onCompletionCheck'];
   tracer?: unknown; // SimpleTelemetry tracer (probe removed AppTracer)
   _telemetryConfig?: unknown; // SimpleTelemetry config (probe removed TelemetryConfig)
   _traceFilePath?: string;
@@ -1059,6 +1067,8 @@ export interface AIReviewConfig {
   allowedFolders?: string[];
   // Completion prompt for post-completion validation/review (runs after attempt_completion)
   completionPrompt?: string;
+  completionCheck?: CompletionCheckOptions;
+  completionIntent?: string;
   responseRecovery?: ReturnType<typeof responseRecoveryOptions>;
   /** Shared concurrency limiter for global AI call gating */
   concurrencyLimiter?: any;
@@ -1136,6 +1146,9 @@ interface AIResponseFormat {
 }
 
 export class AIReviewService {
+  // An append shares the actual ProbeAgent. Avoid overlapping answer calls on
+  // that agent while applying turn-specific decision settings.
+  private static readonly reusedTurns = new WeakMap<ProbeAgent, Promise<void>>();
   private config: AIReviewConfig;
   private sessionRegistry: SessionRegistry;
 
@@ -1551,14 +1564,16 @@ export class AIReviewService {
             (skipTransport && cfgAny?.skip_code_context !== false),
           skipSlackContext,
         });
-      const call = this.callProbeAgentWithExistingSession(
-        agentToUse,
-        prompt,
-        schema,
-        debugInfo,
-        checkName,
-        extender,
-        retryPrompt
+      const call = this.reusedTurn(agentToUse, () =>
+        this.callProbeAgentWithExistingSession(
+          agentToUse,
+          prompt,
+          schema,
+          debugInfo,
+          checkName,
+          extender,
+          retryPrompt
+        )
       );
       const timeoutMs = Math.max(0, this.config.timeout ?? 0);
       const { response, effectiveSchema, parseSchema } =
@@ -2602,6 +2617,45 @@ ${this.escapeXml(processedFallbackDiff)}
     return text;
   }
 
+  private completionOptions() {
+    const { completionPrompt, completionCheck, completionIntent, provider, model } = this.config;
+    if (!completionPrompt || !completionCheck || provider === 'mock' || model === 'mock') {
+      return undefined;
+    }
+    return {
+      completionPrompt,
+      completionCheck,
+      onCompletionCheck: completionTelemetry(completionCheck, completionIntent),
+    };
+  }
+
+  private async reusedTurn<T>(agent: TracedProbeAgent, answer: () => Promise<T>): Promise<T> {
+    const turns = AIReviewService.reusedTurns;
+    const previous = turns.get(agent);
+    const timeout = this.config.timeout ?? 0;
+    const deadline = timeout > 0 ? Date.now() + timeout : Infinity;
+    let release!: () => void;
+    const turn = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    turns.set(agent, turn);
+    if (previous) await previous;
+    const prompt = agent.completionPrompt;
+    try {
+      if (Date.now() >= deadline) throw new Error('AI session reuse deadline expired');
+      agent.completionCheck = undefined;
+      agent.onCompletionCheck = undefined;
+      Object.assign(agent, this.completionOptions());
+      return await answer();
+    } finally {
+      agent.completionCheck = undefined;
+      agent.onCompletionCheck = undefined;
+      agent.completionPrompt = prompt;
+      if (turns.get(agent) === turn) turns.delete(agent);
+      release();
+    }
+  }
+
   /**
    * Call ProbeAgent with an existing session
    */
@@ -3368,7 +3422,8 @@ If you receive a message that the time limit has been reached or your operation 
 
       // Pass completion prompt for post-completion validation/review
       if (this.config.completionPrompt !== undefined) {
-        (options as any).completionPrompt = this.config.completionPrompt;
+        options.completionPrompt = this.config.completionPrompt;
+        Object.assign(options, this.completionOptions());
       }
 
       // Pass shared concurrency limiter for global AI call gating
@@ -3935,7 +3990,10 @@ ${'='.repeat(60)}
         this.config.codexExecutionProfile !== LUNA_READONLY_PROFILE &&
         this.config.codexExecutionProfile !== LUNA_ISOLATED_WRITER_PROFILE
       ) {
-        // ProbeAgent.clone() will handle history filtering when this session is cloned
+        // The request and callback belong to this turn. Never propagate them
+        // through a session registration or ProbeAgent.clone().
+        agent.completionCheck = undefined;
+        agent.onCompletionCheck = undefined;
         this.registerSession(sessionId, agent);
         log(`🔧 Debug: Registered AI session for potential reuse: ${sessionId}`);
       }

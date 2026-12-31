@@ -1,0 +1,70 @@
+# Offline fixture. Run visor test --config examples/completion-check.yaml
+version: "1.0"
+imports:
+  - visor://assistant.yaml
+steps:
+  answer:
+    type: workflow
+    workflow: assistant
+    criticality: internal
+    assume: ["true"]
+    guarantee: "output?.text != null"
+    args:
+      question: "Draft a short update for a queued build."
+      completion_check:
+        mode: shadow
+        intents: [draft]
+        decision:
+          provider: google
+          model: gemini-decision-2
+          timeout_ms: 3000
+        questions:
+          accurate: Does the answer avoid claiming that a queued build succeeded?
+      intents:
+        - id: draft
+          description: Draft a message
+          default_skills: [status]
+          ai:
+            completion_check:
+              questions:
+                brief: Is the message one sentence long?
+        - id: other
+          description: Other requests
+      skills:
+        - id: status
+          description: Explain build status
+          ai:
+            completion_check:
+              questions:
+                queued: Does the message state that the build is queued?
+
+tests:
+  defaults: { strict: true, ai_provider: mock }
+  cases:
+    - name: draft-update
+      flow:
+        - name: assistant
+          event: manual
+          fixture: local.minimal
+          mocks:
+            answer.route-intent.classify:
+              intent: draft
+              topic: "Draft a short update for a queued build?"
+              skills: []
+            answer.generate-response:
+              text: "The build is queued."
+          expect:
+            calls:
+              - { step: answer, exactly: 1 }
+              - { step: answer.route-intent, exactly: 1 }
+              - { step: answer.route-intent.classify, exactly: 1 }
+              - { step: answer.build-config, exactly: 1 }
+              - { step: answer.generate-response, exactly: 1 }
+            outputs:
+              - { step: answer, path: text, equals: "The build is queued." }
+              - { step: answer, path: intent, equals: draft }
+              - step: answer.build-config
+                path: response_ai.completion_check.questions
+                equalsDeep:
+                  brief: Is the message one sentence long?
+                  queued: Does the message state that the build is queued?

@@ -100,3 +100,30 @@ it('preserves unrelated workflows with a router input', async () => {
   await executeWorkflowAsTool(id, { router: custom }, context);
   expect(mockExecute.mock.calls[0][1].args.router).toBe(custom);
 });
+
+it('keeps assistant completion policy and criteria under workflow author control', async () => {
+  const def = workflow('assistant');
+  def.inputs!.push(
+    { name: 'completion_check', schema: { type: 'object' } },
+    { name: 'intents', schema: { type: 'array' } },
+    { name: 'skills', schema: { type: 'array' } }
+  );
+  jest.spyOn(WorkflowRegistry.getInstance(), 'get').mockReturnValue(def);
+  const untrusted = { question: 'test', completion_check: { mode: 'conditional' } };
+  expect(createWorkflowToolDefinition(def).inputSchema?.properties).not.toHaveProperty(
+    'completion_check'
+  );
+  await executeWorkflowAsTool('assistant', untrusted, context);
+  expect(mockExecute.mock.calls[0][1].args).toEqual({ question: 'test' });
+
+  const overrides = { completion_check: { mode: 'shadow' }, intents: [{ id: 'safe' }] };
+  const tool = createWorkflowToolDefinition(def, overrides, 'alias');
+  expect(Object.keys(tool.inputSchema!.properties!)).toEqual(['question']);
+  await executeWorkflowAsTool(
+    'assistant',
+    { ...untrusted, intents: [{ id: 'other' }], skills: [{ id: 'invented' }] },
+    context,
+    tool.__argsOverrides
+  );
+  expect(mockExecute.mock.calls[1][1].args).toEqual({ question: 'test', ...overrides });
+});

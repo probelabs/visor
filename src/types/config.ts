@@ -343,6 +343,17 @@ export interface BashConfig {
   workingDirectory?: string;
 }
 
+/** Optional decision before the existing completion prompt. */
+export interface CompletionCheckConfig {
+  mode?: 'always' | 'shadow' | 'conditional';
+  decision?: DecisionConfig;
+  questions?: Record<string, string>;
+  /** Explicit user request. Never default to the fully assembled AI prompt. */
+  request?: string;
+  /** Explicit, sanitized evidence for the decision. */
+  evidence?: string;
+}
+
 /**
  * AI provider configuration
  */
@@ -421,6 +432,10 @@ export interface AIProviderConfig {
   bashConfig?: BashConfig;
   /** Completion prompt for post-completion validation/review (runs after attempt_completion) */
   completion_prompt?: string;
+  /** Omit to keep the existing completion prompt behavior. */
+  completion_check?: CompletionCheckConfig;
+  /** Bind the built-in assistant's trusted completion policy and selected questions. */
+  assistant_completion_check?: boolean;
   /** Contract for bounded assistant response recovery. Only name side-effect-free reads. */
   response_recovery?:
     | { mode?: 'text'; required_sections?: string[]; read_only_tools?: string[] }
