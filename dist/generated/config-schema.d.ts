@@ -1234,7 +1234,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1250,7 +1250,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1809,6 +1809,14 @@ export declare const configSchema: {
                     readonly type: "string";
                     readonly description: "Completion prompt for post-completion validation/review (runs after attempt_completion)";
                 };
+                readonly completion_check: {
+                    readonly $ref: "#/definitions/CompletionCheckConfig";
+                    readonly description: "Omit to keep the existing completion prompt behavior.";
+                };
+                readonly assistant_completion_check: {
+                    readonly type: "boolean";
+                    readonly description: "Bind the built-in assistant's trusted completion policy and selected questions.";
+                };
                 readonly response_recovery: {
                     readonly anyOf: readonly [{
                         readonly type: "object";
@@ -2022,6 +2030,34 @@ export declare const configSchema: {
             };
             readonly additionalProperties: false;
             readonly description: "Bash command execution configuration for ProbeAgent Note: Use 'allowBash: true' in AIProviderConfig to enable bash execution";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly CompletionCheckConfig: {
+            readonly type: "object";
+            readonly properties: {
+                readonly mode: {
+                    readonly type: "string";
+                    readonly enum: readonly ["always", "shadow", "conditional"];
+                };
+                readonly decision: {
+                    readonly $ref: "#/definitions/DecisionConfig";
+                };
+                readonly questions: {
+                    readonly $ref: "#/definitions/Record%3Cstring%2Cstring%3E";
+                };
+                readonly request: {
+                    readonly type: "string";
+                    readonly description: "Explicit user request. Never default to the fully assembled AI prompt.";
+                };
+                readonly evidence: {
+                    readonly type: "string";
+                    readonly description: "Explicit, sanitized evidence for the decision.";
+                };
+            };
+            readonly additionalProperties: false;
+            readonly description: "Optional decision before the existing completion prompt.";
             readonly patternProperties: {
                 readonly '^x-': {};
             };
@@ -2373,7 +2409,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2388,13 +2424,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>': {
+        readonly 'Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

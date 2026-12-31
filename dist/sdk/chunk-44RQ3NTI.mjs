@@ -32,8 +32,9 @@ import {
   logger
 } from "./chunk-6E625R3C.mjs";
 import {
+  emitImmediateSpan,
   init_trace_helpers
-} from "./chunk-SSLUD7MT.mjs";
+} from "./chunk-MCPR7DIQ.mjs";
 import {
   __esm,
   __export,
@@ -735,6 +736,77 @@ var init_decision = __esm({
   "src/config/decision.ts"() {
     "use strict";
     init_client();
+  }
+});
+
+// src/decisions/completion-check.ts
+import {
+  validateCompletionCheck
+} from "@probelabs/probe";
+function validIntent(id) {
+  return typeof id === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$/.test(id);
+}
+function completionConfig(value, assistant = false, intent) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || assistant && ("request" in value || "evidence" in value)) {
+    throw new Error("Invalid completion_check configuration");
+  }
+  const { intents, ...policy } = value;
+  if (intents !== void 0 && (!assistant || !Array.isArray(intents) || !intents.every(validIntent))) {
+    throw new Error("Expected a list of assistant intent IDs in completion_check.intents");
+  }
+  const check = { mode: "always", ...policy };
+  validateCompletionCheck(check);
+  if (check.mode === "always" || intents && (!intent || !intents.includes(intent))) {
+    return { mode: "always" };
+  }
+  return check;
+}
+function assistantCompletionCheck(inputs, outputs, conversation) {
+  const route = outputs["route-intent"];
+  const id = route?.intent;
+  const selected = validIntent(id) && Array.isArray(inputs.intents) && inputs.intents.some((item) => item?.id === id) ? id : void 0;
+  const config = completionConfig(inputs.completion_check, true, selected);
+  const intent = selected ?? "unknown";
+  const current = conversation?.current;
+  if (config.mode === "always" || typeof inputs.question !== "string" || /^\s*\[Scheduled task\]/i.test(inputs.question) || current?.has_attachment_text || current?.files?.length || current && (current.role !== "user" || typeof current.text !== "string" || current.text.trim() !== inputs.question.trim()))
+    return { check: { mode: "always" }, intent };
+  const build = outputs["build-config"];
+  const extra = build?.response_ai?.completion_check?.questions;
+  const check = {
+    ...config,
+    questions: { ...config.questions, ...extra },
+    request: inputs.question
+  };
+  validateCompletionCheck(check);
+  return { check, intent };
+}
+function completionTelemetry(check, intent = "unknown") {
+  const provider = check.decision?.provider;
+  const model = check.decision?.model;
+  return (event) => {
+    const common = { intent, provider, model, mode: event.mode, review: event.review };
+    emitImmediateSpan("visor.completion", {
+      ...common,
+      outcome: event.outcome,
+      error_code: event.errorCode,
+      duration_ms: event.durationMs,
+      input_tokens: event.inputTokens,
+      output_tokens: event.outputTokens,
+      review_duration_ms: event.reviewDurationMs,
+      review_input_tokens: event.reviewInputTokens,
+      review_output_tokens: event.reviewOutputTokens
+    });
+    for (const { id, outcome, probability } of event.criteria) {
+      if (check.questions && Object.hasOwn(check.questions, id)) {
+        emitImmediateSpan("visor.completion.criterion", { ...common, id, outcome, probability });
+      }
+    }
+  };
+}
+var init_completion_check = __esm({
+  "src/decisions/completion-check.ts"() {
+    "use strict";
+    init_trace_helpers();
   }
 });
 
@@ -2644,7 +2716,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2660,7 +2732,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -3264,6 +3336,14 @@ var init_config_schema = __esm({
               type: "string",
               description: "Completion prompt for post-completion validation/review (runs after attempt_completion)"
             },
+            completion_check: {
+              $ref: "#/definitions/CompletionCheckConfig",
+              description: "Omit to keep the existing completion prompt behavior."
+            },
+            assistant_completion_check: {
+              type: "boolean",
+              description: "Bind the built-in assistant's trusted completion policy and selected questions."
+            },
             response_recovery: {
               anyOf: [
                 {
@@ -3480,6 +3560,34 @@ var init_config_schema = __esm({
           },
           additionalProperties: false,
           description: "Bash command execution configuration for ProbeAgent Note: Use 'allowBash: true' in AIProviderConfig to enable bash execution",
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        CompletionCheckConfig: {
+          type: "object",
+          properties: {
+            mode: {
+              type: "string",
+              enum: ["always", "shadow", "conditional"]
+            },
+            decision: {
+              $ref: "#/definitions/DecisionConfig"
+            },
+            questions: {
+              $ref: "#/definitions/Record%3Cstring%2Cstring%3E"
+            },
+            request: {
+              type: "string",
+              description: "Explicit user request. Never default to the fully assembled AI prompt."
+            },
+            evidence: {
+              type: "string",
+              description: "Explicit, sanitized evidence for the decision."
+            }
+          },
+          additionalProperties: false,
+          description: "Optional decision before the existing completion prompt.",
           patternProperties: {
             "^x-": {}
           }
@@ -3839,7 +3947,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3854,13 +3962,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>>": {
+        "Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>": {
+        "Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>": {
           type: "object",
           additionalProperties: false
         },
@@ -6067,6 +6175,9 @@ import * as path2 from "path";
 import simpleGit from "simple-git";
 import Ajv from "ajv";
 import addFormats from "ajv-formats";
+function dynamicWorkflowInput(value) {
+  return typeof value === "string" && (value.includes("{{") || value.includes("{%")) || value !== null && typeof value === "object" && Object.keys(value).length === 1 && "expression" in value && typeof value.expression === "string";
+}
 var VALID_EVENT_TRIGGERS, ConfigManager, __ajvValidate, __ajvErrors;
 var init_config = __esm({
   "src/config.ts"() {
@@ -6075,6 +6186,7 @@ var init_config = __esm({
     init_config_merger();
     init_required_sandbox();
     init_decision();
+    init_completion_check();
     init_router();
     init_ssh_config();
     init_sandbox();
@@ -7066,8 +7178,7 @@ ${errors}`);
         if (checkConfig.type === "workflow" && (checkConfig.workflow === "assistant" || checkConfig.workflow === "intent-router")) {
           const source = checkConfig.args ? "args" : "workflow_inputs";
           const router = checkConfig[source]?.router;
-          const dynamic = typeof router === "string" && (router.includes("{{") || router.includes("{%")) || router !== null && typeof router === "object" && Object.keys(router).length === 1 && "expression" in router && typeof router.expression === "string";
-          if (router !== void 0 && !dynamic) {
+          if (router !== void 0 && !dynamicWorkflowInput(router)) {
             try {
               validateRouterConfig(router);
             } catch (error) {
@@ -7075,6 +7186,22 @@ ${errors}`);
               errors.push({
                 field,
                 message: `Invalid ${field}: ${error instanceof Error ? error.message : "Invalid router configuration"}`
+              });
+            }
+          }
+        }
+        const assistant = checkConfig.type === "workflow" && checkConfig.workflow === "assistant";
+        if (assistant || checkConfig.type === "ai") {
+          const source = assistant ? checkConfig.args ? "args" : "workflow_inputs" : "ai";
+          const check = checkConfig[source]?.completion_check;
+          if (check !== void 0 && !(assistant && dynamicWorkflowInput(check))) {
+            try {
+              completionConfig(check, assistant);
+            } catch (error) {
+              const field = `checks.${checkName}.${source}.completion_check`;
+              errors.push({
+                field,
+                message: `Invalid ${field}: ${error instanceof Error ? error.message : "Invalid completion check"}`
               });
             }
           }
@@ -7848,6 +7975,10 @@ export {
   init_client,
   validateDecisionStep,
   init_decision,
+  completionConfig,
+  assistantCompletionCheck,
+  completionTelemetry,
+  init_completion_check,
   resolveSkillGrant,
   narrowSkillTools,
   applySkillCeiling,
@@ -7867,4 +7998,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-HQM23DOR.mjs.map
+//# sourceMappingURL=chunk-44RQ3NTI.mjs.map

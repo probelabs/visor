@@ -1,4 +1,4 @@
-import { DecisionConfig, DecisionQuestion, ProbeAgentOptions } from '@probelabs/probe';
+import { CompletionCheckOptions, DecisionConfig, DecisionQuestion, ProbeAgentOptions } from '@probelabs/probe';
 import * as node_stream from 'node:stream';
 import { Readable } from 'node:stream';
 import * as _octokit_rest from '@octokit/rest';
@@ -101,6 +101,8 @@ interface AIReviewConfig {
     workspacePath?: string;
     allowedFolders?: string[];
     completionPrompt?: string;
+    completionCheck?: CompletionCheckOptions;
+    completionIntent?: string;
     responseRecovery?: ReturnType<typeof responseRecoveryOptions>;
     /** Shared concurrency limiter for global AI call gating */
     concurrencyLimiter?: any;
@@ -464,6 +466,8 @@ interface NormalizedMessage {
     origin?: string;
     /** Optional user identifier (e.g., Slack user id, GitHub login) */
     user?: string;
+    /** The text includes expanded attachment content beyond the user's message. */
+    has_attachment_text?: boolean;
     /** File attachments from Slack messages */
     files?: SlackFileAttachment[];
 }
@@ -728,6 +732,16 @@ interface BashConfig {
     /** Default working directory for command execution */
     workingDirectory?: string;
 }
+/** Optional decision before the existing completion prompt. */
+interface CompletionCheckConfig {
+    mode?: 'always' | 'shadow' | 'conditional';
+    decision?: DecisionConfig;
+    questions?: Record<string, string>;
+    /** Explicit user request. Never default to the fully assembled AI prompt. */
+    request?: string;
+    /** Explicit, sanitized evidence for the decision. */
+    evidence?: string;
+}
 /**
  * AI provider configuration
  */
@@ -809,6 +823,10 @@ interface AIProviderConfig {
     bashConfig?: BashConfig;
     /** Completion prompt for post-completion validation/review (runs after attempt_completion) */
     completion_prompt?: string;
+    /** Omit to keep the existing completion prompt behavior. */
+    completion_check?: CompletionCheckConfig;
+    /** Bind the built-in assistant's trusted completion policy and selected questions. */
+    assistant_completion_check?: boolean;
     /** Contract for bounded assistant response recovery. Only name side-effect-free reads. */
     response_recovery?: {
         mode?: 'text';

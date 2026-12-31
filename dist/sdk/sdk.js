@@ -3392,7 +3392,7 @@ var require_package = __commonJS({
         "@opentelemetry/sdk-node": "^0.203.0",
         "@opentelemetry/sdk-trace-base": "^1.30.1",
         "@opentelemetry/semantic-conventions": "^1.30.1",
-        "@probelabs/probe": "0.6.0-rc357",
+        "@probelabs/probe": "0.6.0-rc358",
         "@types/commander": "^2.12.0",
         "@types/uuid": "^10.0.0",
         "@utcp/file": "^1.1.0",
@@ -23614,6 +23614,76 @@ var init_decision_check_provider = __esm({
   }
 });
 
+// src/decisions/completion-check.ts
+function validIntent(id) {
+  return typeof id === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$/.test(id);
+}
+function completionConfig(value, assistant2 = false, intent) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || assistant2 && ("request" in value || "evidence" in value)) {
+    throw new Error("Invalid completion_check configuration");
+  }
+  const { intents, ...policy } = value;
+  if (intents !== void 0 && (!assistant2 || !Array.isArray(intents) || !intents.every(validIntent))) {
+    throw new Error("Expected a list of assistant intent IDs in completion_check.intents");
+  }
+  const check = { mode: "always", ...policy };
+  (0, import_probe3.validateCompletionCheck)(check);
+  if (check.mode === "always" || intents && (!intent || !intents.includes(intent))) {
+    return { mode: "always" };
+  }
+  return check;
+}
+function assistantCompletionCheck(inputs, outputs, conversation) {
+  const route = outputs["route-intent"];
+  const id = route?.intent;
+  const selected = validIntent(id) && Array.isArray(inputs.intents) && inputs.intents.some((item) => item?.id === id) ? id : void 0;
+  const config = completionConfig(inputs.completion_check, true, selected);
+  const intent = selected ?? "unknown";
+  const current = conversation?.current;
+  if (config.mode === "always" || typeof inputs.question !== "string" || /^\s*\[Scheduled task\]/i.test(inputs.question) || current?.has_attachment_text || current?.files?.length || current && (current.role !== "user" || typeof current.text !== "string" || current.text.trim() !== inputs.question.trim()))
+    return { check: { mode: "always" }, intent };
+  const build = outputs["build-config"];
+  const extra = build?.response_ai?.completion_check?.questions;
+  const check = {
+    ...config,
+    questions: { ...config.questions, ...extra },
+    request: inputs.question
+  };
+  (0, import_probe3.validateCompletionCheck)(check);
+  return { check, intent };
+}
+function completionTelemetry(check, intent = "unknown") {
+  const provider = check.decision?.provider;
+  const model = check.decision?.model;
+  return (event) => {
+    const common = { intent, provider, model, mode: event.mode, review: event.review };
+    emitImmediateSpan("visor.completion", {
+      ...common,
+      outcome: event.outcome,
+      error_code: event.errorCode,
+      duration_ms: event.durationMs,
+      input_tokens: event.inputTokens,
+      output_tokens: event.outputTokens,
+      review_duration_ms: event.reviewDurationMs,
+      review_input_tokens: event.reviewInputTokens,
+      review_output_tokens: event.reviewOutputTokens
+    });
+    for (const { id, outcome, probability } of event.criteria) {
+      if (check.questions && Object.hasOwn(check.questions, id)) {
+        emitImmediateSpan("visor.completion.criterion", { ...common, id, outcome, probability });
+      }
+    }
+  };
+}
+var import_probe3;
+var init_completion_check = __esm({
+  "src/decisions/completion-check.ts"() {
+    "use strict";
+    import_probe3 = require("@probelabs/probe");
+    init_trace_helpers();
+  }
+});
+
 // src/policy/skill-policy.ts
 function names(value, label) {
   if (!Array.isArray(value) || value.some((v) => typeof v !== "string" || !/^[a-zA-Z0-9_-]+$/.test(v))) {
@@ -23945,25 +24015,48 @@ function compare(primary, candidate) {
 async function runIntentRouter(inputs, ctx, generate) {
   const config = inputs.router;
   validateRouterConfig(config);
-  if (!config.mode || config.mode === "llm") return generate();
-  const mode = config.mode;
-  if (mode === "shadow" && Math.random() >= (config.shadow_sample ?? 0.1)) return generate();
+  const mode = config.mode ?? "llm";
+  const start = Date.now();
+  const selection = (output) => {
+    const selected = output;
+    const id = selected?.intent;
+    const ids = selected?.skills ?? selected?.tags;
+    const intent = typeof id === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$/.test(id) && Array.isArray(inputs.intents) && inputs.intents.some((item) => item?.id === id) ? id : "unknown";
+    return { intent, skill_count: Array.isArray(ids) ? ids.length : 0 };
+  };
+  const record2 = (outcome, fields, output) => {
+    emitImmediateSpan("visor.router", {
+      mode,
+      ...outcome !== "llm" && config.decision ? {
+        provider: config.decision.provider,
+        model: config.decision.model
+      } : {},
+      outcome,
+      ...fields,
+      ...selection(output),
+      total_duration_ms: Date.now() - start
+    });
+  };
+  const generative = async (outcome, fields) => {
+    let result2;
+    try {
+      result2 = await generate();
+    } catch (error) {
+      record2("failed", { ...fields, llm_failed: true });
+      throw error;
+    }
+    record2(outcome, fields, result2.output);
+    return result2;
+  };
+  if (mode === "llm" || mode === "shadow" && Math.random() >= (config.shadow_sample ?? 0.1)) {
+    return generative("llm", {});
+  }
   if (ctx?.hooks?.mockForStep && !ctx.hooks.allowLiveDecisions) {
     throw new Error("Mock the classify step or opt into live decision checks in the test runner");
   }
   const remaining = ctx?.deadline === void 0 ? void 0 : ctx.deadline - Date.now();
   if (remaining !== void 0 && remaining <= 0) throw new Error("Intent routing deadline expired");
   const signal = remaining === void 0 ? void 0 : AbortSignal.timeout(Math.min(remaining, 2147483647));
-  const start = Date.now();
-  const record2 = (outcome, fields) => {
-    emitImmediateSpan("visor.router", {
-      mode,
-      provider: config.decision?.provider,
-      model: config.decision?.model,
-      outcome,
-      ...fields
-    });
-  };
   const classify = async () => {
     try {
       const { output, usage, wouldDefer } = await routeDecision(
@@ -23996,24 +24089,27 @@ async function runIntentRouter(inputs, ctx, generate) {
     const candidate = classify();
     const primary = generate();
     void Promise.all([candidate, primary]).then(([other, result2]) => {
-      record2(other.output ? "compared" : "failed", {
-        ...other.fields,
-        ...compare(result2.output, other.output)
-      });
+      record2(
+        other.output ? "compared" : "failed",
+        {
+          ...other.fields,
+          ...compare(result2.output, other.output)
+        },
+        result2.output
+      );
     }).catch(() => record2("unavailable", {}));
     return primary;
   }
   const result = await classify();
   if (result.output) {
-    record2("selected", result.fields);
+    record2("selected", result.fields, result.output);
     return { issues: [], output: result.output };
   }
   if (config.fallback === "error" || signal?.aborted) {
     record2("failed", result.fields);
     throw new Error("Decision routing failed: " + result.error);
   }
-  record2("fallback", result.fields);
-  return generate();
+  return generative("fallback", result.fields);
 }
 var init_run_intent_router = __esm({
   "src/decisions/run-intent-router.ts"() {
@@ -24601,7 +24697,7 @@ async function processDiffWithOutline(diffContent) {
       return diffContent;
     }
     process.env.PROBE_PATH = probeBinaryPath;
-    const extractPromise = (0, import_probe3.extract)({
+    const extractPromise = (0, import_probe4.extract)({
       content: diffContent,
       format: "outline-diff",
       allowTests: true
@@ -24624,11 +24720,11 @@ async function processDiffWithOutline(diffContent) {
     return diffContent;
   }
 }
-var import_probe3, path9;
+var import_probe4, path9;
 var init_diff_processor = __esm({
   "src/utils/diff-processor.ts"() {
     "use strict";
-    import_probe3 = require("@probelabs/probe");
+    import_probe4 = require("@probelabs/probe");
     path9 = __toESM(require("path"));
   }
 });
@@ -25963,7 +26059,7 @@ function createProbeTracerAdapter(fallbackTracer) {
     }
   };
 }
-var import_probe4, import_fs9, import_path9, PROBE_GRACEFUL_MARGIN_MS, MIN_TIMEOUT_FOR_MARGIN_MS, PROBE_REQUEST_TIMEOUT_MIN_MS, PROBE_REQUEST_TIMEOUT_MAX_MS, PROBE_AGENT_CLEANUP_TIMEOUT_MS, LUNA_READONLY_PROFILE, LUNA_READONLY_TOOLS, LUNA_READONLY_MODEL, LUNA_ISOLATED_WRITER_PROFILE, LUNA_WRITER_PROBE_TOOLS, LUNA_WRITER_CODEX_TOOLS, TimeoutExtender, SAFE_TIMEOUT_REQUEST_KEYS, SAFE_TIMEOUT_SESSION_ID, SAFE_GOVERNED_INVOCATION_ID, GOVERNED_RAW_ITEM_FAILURE_PREDICATES, AIReviewService;
+var import_probe5, import_fs9, import_path9, PROBE_GRACEFUL_MARGIN_MS, MIN_TIMEOUT_FOR_MARGIN_MS, PROBE_REQUEST_TIMEOUT_MIN_MS, PROBE_REQUEST_TIMEOUT_MAX_MS, PROBE_AGENT_CLEANUP_TIMEOUT_MS, LUNA_READONLY_PROFILE, LUNA_READONLY_TOOLS, LUNA_READONLY_MODEL, LUNA_ISOLATED_WRITER_PROFILE, LUNA_WRITER_PROBE_TOOLS, LUNA_WRITER_CODEX_TOOLS, TimeoutExtender, SAFE_TIMEOUT_REQUEST_KEYS, SAFE_TIMEOUT_SESSION_ID, SAFE_GOVERNED_INVOCATION_ID, GOVERNED_RAW_ITEM_FAILURE_PREDICATES, AIReviewService;
 var init_ai_review_service = __esm({
   "src/ai-review-service.ts"() {
     "use strict";
@@ -25972,7 +26068,8 @@ var init_ai_review_service = __esm({
     init_skill_policy();
     init_recover_review();
     init_review_options();
-    import_probe4 = require("@probelabs/probe");
+    import_probe5 = require("@probelabs/probe");
+    init_completion_check();
     import_fs9 = __toESM(require("fs"));
     import_path9 = __toESM(require("path"));
     init_session_registry();
@@ -26046,7 +26143,10 @@ var init_ai_review_service = __esm({
       "tool_output_text_limit",
       "final_answer_cardinality"
     ]);
-    AIReviewService = class {
+    AIReviewService = class _AIReviewService {
+      // An append shares the actual ProbeAgent. Avoid overlapping answer calls on
+      // that agent while applying turn-specific decision settings.
+      static reusedTurns = /* @__PURE__ */ new WeakMap();
       config;
       sessionRegistry;
       constructor(config = {}) {
@@ -26358,14 +26458,17 @@ var init_ai_review_service = __esm({
             skipPRContext: cfgAny?.skip_code_context === true || skipTransport && cfgAny?.skip_code_context !== false,
             skipSlackContext
           });
-          const call = this.callProbeAgentWithExistingSession(
+          const call = this.reusedTurn(
             agentToUse,
-            prompt,
-            schema,
-            debugInfo,
-            checkName,
-            extender,
-            retryPrompt
+            () => this.callProbeAgentWithExistingSession(
+              agentToUse,
+              prompt,
+              schema,
+              debugInfo,
+              checkName,
+              extender,
+              retryPrompt
+            )
           );
           const timeoutMs = Math.max(0, this.config.timeout ?? 0);
           const { response, effectiveSchema, parseSchema } = timeoutMs > 0 ? await this.withTimeout(
@@ -27137,6 +27240,43 @@ ${this.escapeXml(processedFallbackDiff)}
       escapeXml(text2) {
         return text2;
       }
+      completionOptions() {
+        const { completionPrompt, completionCheck, completionIntent, provider, model } = this.config;
+        if (!completionPrompt || !completionCheck || provider === "mock" || model === "mock") {
+          return void 0;
+        }
+        return {
+          completionPrompt,
+          completionCheck,
+          onCompletionCheck: completionTelemetry(completionCheck, completionIntent)
+        };
+      }
+      async reusedTurn(agent, answer) {
+        const turns = _AIReviewService.reusedTurns;
+        const previous = turns.get(agent);
+        const timeout = this.config.timeout ?? 0;
+        const deadline = timeout > 0 ? Date.now() + timeout : Infinity;
+        let release;
+        const turn = new Promise((resolve21) => {
+          release = resolve21;
+        });
+        turns.set(agent, turn);
+        if (previous) await previous;
+        const prompt = agent.completionPrompt;
+        try {
+          if (Date.now() >= deadline) throw new Error("AI session reuse deadline expired");
+          agent.completionCheck = void 0;
+          agent.onCompletionCheck = void 0;
+          Object.assign(agent, this.completionOptions());
+          return await answer();
+        } finally {
+          agent.completionCheck = void 0;
+          agent.onCompletionCheck = void 0;
+          agent.completionPrompt = prompt;
+          if (turns.get(agent) === turn) turns.delete(agent);
+          release();
+        }
+      }
       /**
        * Call ProbeAgent with an existing session
        */
@@ -27737,6 +27877,7 @@ If you receive a message that the time limit has been reached or your operation 
           }
           if (this.config.completionPrompt !== void 0) {
             options.completionPrompt = this.config.completionPrompt;
+            Object.assign(options, this.completionOptions());
           }
           if (this.config.concurrencyLimiter) {
             options.concurrencyLimiter = this.config.concurrencyLimiter;
@@ -27854,13 +27995,13 @@ If you receive a message that the time limit has been reached or your operation 
             });
           }
           if (this.config.skillBundle) {
-            if (import_probe4.ProbeAgent.skillBundleVersion !== 1) {
+            if (import_probe5.ProbeAgent.skillBundleVersion !== 1) {
               throw new Error("This Probe installation does not support pinned skill bundles");
             }
             Object.assign(options, { skillBundle: this.config.skillBundle, searchDelegate: false });
           }
           if (remote) remoteTools = await connectRemoteTools(remote, this.config, options);
-          const agent = new import_probe4.ProbeAgent(options);
+          const agent = new import_probe5.ProbeAgent(options);
           const verifySkillTools = this.config.skillBundle && this.config.requireSkillToolSuccess ? guardSkillTools(agent.events) : void 0;
           onAgentCreated?.(agent);
           remoteTools?.verifyProvider(agent);
@@ -28191,6 +28332,8 @@ ${"=".repeat(60)}
             }
           }
           if (!remote && _checkName && this.config.codexExecutionProfile !== LUNA_READONLY_PROFILE && this.config.codexExecutionProfile !== LUNA_ISOLATED_WRITER_PROFILE) {
+            agent.completionCheck = void 0;
+            agent.onCompletionCheck = void 0;
             this.registerSession(sessionId, agent);
             log(`\u{1F527} Debug: Registered AI session for potential reuse: ${sessionId}`);
           }
@@ -33651,7 +33794,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -33667,7 +33810,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -34271,6 +34414,14 @@ var init_config_schema = __esm({
               type: "string",
               description: "Completion prompt for post-completion validation/review (runs after attempt_completion)"
             },
+            completion_check: {
+              $ref: "#/definitions/CompletionCheckConfig",
+              description: "Omit to keep the existing completion prompt behavior."
+            },
+            assistant_completion_check: {
+              type: "boolean",
+              description: "Bind the built-in assistant's trusted completion policy and selected questions."
+            },
             response_recovery: {
               anyOf: [
                 {
@@ -34487,6 +34638,34 @@ var init_config_schema = __esm({
           },
           additionalProperties: false,
           description: "Bash command execution configuration for ProbeAgent Note: Use 'allowBash: true' in AIProviderConfig to enable bash execution",
+          patternProperties: {
+            "^x-": {}
+          }
+        },
+        CompletionCheckConfig: {
+          type: "object",
+          properties: {
+            mode: {
+              type: "string",
+              enum: ["always", "shadow", "conditional"]
+            },
+            decision: {
+              $ref: "#/definitions/DecisionConfig"
+            },
+            questions: {
+              $ref: "#/definitions/Record%3Cstring%2Cstring%3E"
+            },
+            request: {
+              type: "string",
+              description: "Explicit user request. Never default to the fully assembled AI prompt."
+            },
+            evidence: {
+              type: "string",
+              description: "Explicit, sanitized evidence for the decision."
+            }
+          },
+          additionalProperties: false,
+          description: "Optional decision before the existing completion prompt.",
           patternProperties: {
             "^x-": {}
           }
@@ -34846,7 +35025,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -34861,13 +35040,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>>": {
+        "Record<string,Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>": {
+        "Partial<interface-src_types_config.ts-22066-39676-src_types_config.ts-0-72892>": {
           type: "object",
           additionalProperties: false
         },
@@ -37068,6 +37247,9 @@ __export(config_exports, {
   ConfigManager: () => ConfigManager,
   VALID_EVENT_TRIGGERS: () => VALID_EVENT_TRIGGERS
 });
+function dynamicWorkflowInput(value) {
+  return typeof value === "string" && (value.includes("{{") || value.includes("{%")) || value !== null && typeof value === "object" && Object.keys(value).length === 1 && "expression" in value && typeof value.expression === "string";
+}
 var yaml4, fs14, path16, import_simple_git, import_ajv6, import_ajv_formats3, VALID_EVENT_TRIGGERS, ConfigManager, __ajvValidate, __ajvErrors;
 var init_config = __esm({
   "src/config.ts"() {
@@ -37083,6 +37265,7 @@ var init_config = __esm({
     import_ajv6 = __toESM(require("ajv"));
     import_ajv_formats3 = __toESM(require("ajv-formats"));
     init_decision();
+    init_completion_check();
     init_router();
     init_ssh_config();
     init_sandbox();
@@ -38074,8 +38257,7 @@ ${errors}`);
         if (checkConfig.type === "workflow" && (checkConfig.workflow === "assistant" || checkConfig.workflow === "intent-router")) {
           const source = checkConfig.args ? "args" : "workflow_inputs";
           const router = checkConfig[source]?.router;
-          const dynamic = typeof router === "string" && (router.includes("{{") || router.includes("{%")) || router !== null && typeof router === "object" && Object.keys(router).length === 1 && "expression" in router && typeof router.expression === "string";
-          if (router !== void 0 && !dynamic) {
+          if (router !== void 0 && !dynamicWorkflowInput(router)) {
             try {
               validateRouterConfig(router);
             } catch (error) {
@@ -38083,6 +38265,22 @@ ${errors}`);
               errors.push({
                 field: field2,
                 message: `Invalid ${field2}: ${error instanceof Error ? error.message : "Invalid router configuration"}`
+              });
+            }
+          }
+        }
+        const assistant2 = checkConfig.type === "workflow" && checkConfig.workflow === "assistant";
+        if (assistant2 || checkConfig.type === "ai") {
+          const source = assistant2 ? checkConfig.args ? "args" : "workflow_inputs" : "ai";
+          const check = checkConfig[source]?.completion_check;
+          if (check !== void 0 && !(assistant2 && dynamicWorkflowInput(check))) {
+            try {
+              completionConfig(check, assistant2);
+            } catch (error) {
+              const field2 = `checks.${checkName}.${source}.completion_check`;
+              errors.push({
+                field: field2,
+                message: `Invalid ${field2}: ${error instanceof Error ? error.message : "Invalid completion check"}`
               });
             }
           }
@@ -39813,12 +40011,15 @@ function workflowInputsToJsonSchema(inputs) {
     required: required.length > 0 ? required : void 0
   };
 }
-function hasTrustedRouter(workflowId) {
-  return workflowId === "assistant" || workflowId === "intent-router";
+function trustedDecisionInputs(workflowId, overrides) {
+  if (workflowId === "intent-router") return ["router"];
+  if (workflowId !== "assistant") return [];
+  return overrides?.completion_check ? ["router", "completion_check", "intents", "skills"] : ["router", "completion_check"];
 }
 function createWorkflowToolDefinition(workflow, argsOverrides, nameOverride) {
+  const trusted = trustedDecisionInputs(workflow.id, argsOverrides);
   const baseSchema = workflowInputsToJsonSchema(
-    hasTrustedRouter(workflow.id) ? workflow.inputs?.filter((input) => input.name !== "router") : workflow.inputs
+    workflow.inputs?.filter((input) => !trusted.includes(input.name))
   );
   let inputSchema = baseSchema;
   if (argsOverrides && baseSchema && typeof baseSchema === "object") {
@@ -39861,8 +40062,9 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
   }
   logger.debug(`[WorkflowToolExecutor] Executing workflow '${workflowId}' as tool`);
   const toolArgs = { ...args };
-  if (hasTrustedRouter(workflow.id)) {
-    delete toolArgs.router;
+  const trusted = trustedDecisionInputs(workflow.id, argsOverrides);
+  if (trusted.length) {
+    for (const key of trusted) delete toolArgs[key];
     delete toolArgs.__proto__;
   }
   const mergedArgs = { ...toolArgs, ...argsOverrides };
@@ -49455,6 +49657,7 @@ var import_promises11, import_fs14, import_child_process9, import_path15, LUNA_R
 var init_ai_check_provider = __esm({
   "src/providers/ai-check-provider.ts"() {
     "use strict";
+    init_completion_check();
     init_run_intent_router();
     init_remote_context();
     init_remote_ai_tools();
@@ -50245,6 +50448,33 @@ ${preview}`);
           if (aiAny2.completion_prompt !== void 0) {
             const prompt = await resolveLiquid(aiAny2.completion_prompt, true) ?? aiAny2.completion_prompt;
             if (prompt) aiConfig.completionPrompt = prompt;
+          }
+          const inputs = config.workflowInputs ?? {};
+          if (config.ai.assistant_completion_check && inputs.completion_check !== void 0) {
+            const conversation = config.eventContext?.conversation;
+            const event = sessionInfo?.webhookContext?.webhookData?.values().next().value;
+            const { check, intent } = assistantCompletionCheck(
+              inputs,
+              dependencyOutputs(_dependencyResults),
+              event?.slack_conversation ?? conversation ?? sessionInfo?.conversation
+            );
+            aiConfig.completionCheck = check;
+            aiConfig.completionIntent = intent;
+          } else if (config.ai.completion_check !== void 0) {
+            const check = completionConfig(config.ai.completion_check);
+            aiConfig.completionCheck = check.mode === "always" ? check : {
+              ...check,
+              request: await resolveLiquid(check.request, true) ?? check.request,
+              evidence: await resolveLiquid(check.evidence, true) ?? check.evidence
+            };
+          }
+          if (aiConfig.completionCheck && aiConfig.completionCheck.mode !== "always") {
+            if (remote || governedCodexTransport || aiConfig.codexExecutionProfile) {
+              throw new Error("Completion decisions require an ordinary local AI check");
+            }
+            if (sessionInfo?.hooks?.mockForStep && !sessionInfo.hooks.allowLiveDecisions) {
+              delete aiConfig.completionCheck;
+            }
           }
           if (aiAny2.headers !== void 0 && typeof aiAny2.headers === "object") {
             const headers = {};
