@@ -675,6 +675,25 @@ export declare const configSchema: {
                     readonly $ref: "#/definitions/ConfigCheckType";
                     readonly description: "Type of check to perform (defaults to 'ai' if not specified)";
                 };
+                readonly decision: {
+                    readonly $ref: "#/definitions/DecisionConfig";
+                    readonly description: "Native decision model settings. Secrets are referenced by environment variable name.";
+                };
+                readonly input: {
+                    readonly anyOf: readonly [{
+                        readonly type: "string";
+                    }, {
+                        readonly $ref: "#/definitions/Record%3Cstring%2Cunknown%3E";
+                    }, {
+                        readonly type: "array";
+                        readonly items: {};
+                    }];
+                    readonly description: "Shared decision input. Only these fields are included in the model request.";
+                };
+                readonly questions: {
+                    readonly $ref: "#/definitions/Record%3Cstring%2CDecisionQuestion%3E";
+                    readonly description: "Named, independent decisions to evaluate together.";
+                };
                 readonly prompt: {
                     readonly type: "string";
                     readonly description: "AI prompt for the check - can be inline string or file path (auto-detected) - required for AI checks";
@@ -1215,7 +1234,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1231,7 +1250,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1495,8 +1514,62 @@ export declare const configSchema: {
         };
         readonly ConfigCheckType: {
             readonly type: "string";
-            readonly enum: readonly ["ai", "command", "script", "http", "http_input", "http_client", "noop", "log", "memory", "github", "claude-code", "mcp", "human-input", "workflow", "git-checkout", "a2a", "utcp", "proof-admit", "proof-structural-inventory", "proof-catalog-revalidate", "proof-admitted-catalog", "governed-proof-inspect", "proof-project-reconcile"];
+            readonly enum: readonly ["ai", "decision", "command", "script", "http", "http_input", "http_client", "noop", "log", "memory", "github", "claude-code", "mcp", "human-input", "workflow", "git-checkout", "a2a", "utcp", "proof-admit", "proof-structural-inventory", "proof-catalog-revalidate", "proof-admitted-catalog", "governed-proof-inspect", "proof-project-reconcile"];
             readonly description: "Valid check types in configuration";
+        };
+        readonly DecisionConfig: {
+            readonly type: "object";
+            readonly properties: {
+                readonly provider: {
+                    readonly type: "string";
+                    readonly enum: readonly ["google", "fireworks", "typesafe"];
+                };
+                readonly model: {
+                    readonly type: "string";
+                };
+                readonly endpoint_env: {
+                    readonly type: "string";
+                    readonly description: "Name of a host environment variable containing the full decision endpoint.";
+                };
+                readonly api_key_env: {
+                    readonly type: "string";
+                };
+                readonly timeout_ms: {
+                    readonly type: "number";
+                };
+            };
+            readonly required: readonly ["provider", "model"];
+            readonly additionalProperties: false;
+            readonly description: "Typed, single-call decisions. Requires Node.js 22.12 or newer at execution time.";
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
+        };
+        readonly 'Record<string,DecisionQuestion>': {
+            readonly type: "object";
+            readonly additionalProperties: {
+                readonly $ref: "#/definitions/DecisionQuestion";
+            };
+        };
+        readonly DecisionQuestion: {
+            readonly type: "object";
+            readonly properties: {
+                readonly type: {
+                    readonly type: "string";
+                    readonly enum: readonly ["boolean", "choice"];
+                };
+                readonly instructions: {
+                    readonly type: "string";
+                };
+                readonly options: {
+                    readonly $ref: "#/definitions/Record%3Cstring%2Cstring%3E";
+                };
+            };
+            readonly required: readonly ["type", "instructions"];
+            readonly additionalProperties: false;
+            readonly patternProperties: {
+                readonly '^x-': {};
+            };
         };
         readonly 'Record<string,McpServerConfig>': {
             readonly type: "object";
@@ -1576,6 +1649,10 @@ export declare const configSchema: {
         readonly AIProviderConfig: {
             readonly type: "object";
             readonly properties: {
+                readonly intent_router: {
+                    readonly type: "boolean";
+                    readonly description: "Use the intent-router workflow's optional decision classifier before this LLM step.";
+                };
                 readonly skill: {
                     readonly type: "string";
                     readonly description: "Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY.";
@@ -2296,7 +2373,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2311,13 +2388,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-21220-38458-src_types_config.ts-0-71674>': {
+        readonly 'Partial<interface-src_types_config.ts-21432-39042-src_types_config.ts-0-72258>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

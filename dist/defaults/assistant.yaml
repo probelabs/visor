@@ -229,6 +229,12 @@ inputs:
           description:
             type: string
             description: When this skill should activate (used by classifier)
+          selectable:
+            type: boolean
+            description: Include this skill in the decision and compact LLM catalogs. Does not change command or dependency resolution.
+          routing_description:
+            type: string
+            description: Short description for decisions and optional compact LLM routing.
           ai: *responseAI
           requires:
             type: array
@@ -357,6 +363,12 @@ inputs:
     schema:
       type: boolean
 
+  - name: router
+    required: false
+    description: Optional intent classifier settings. Omit to use the existing LLM router.
+    schema:
+      type: object
+
   - name: router_model
     required: false
     description: Override AI model for intent routing (e.g., gemini-3-flash-preview for cheaper/faster classification)
@@ -421,11 +433,17 @@ steps:
           return skills.filter(s => s.description && !s.require_slash).map(s => ({
             id: s.id,
             description: s.description,
+            ...(s.selectable === false ? { selectable: false } : {}),
+            ...(s.routing_description ? { routing_description: s.routing_description } : {}),
             requires: s.requires || []
           }));
       tags:
         expression: "inputs.tags || []"
       routing_instructions: "{{ inputs.routing_instructions }}"
+      router:
+        expression: "inputs.router || {}"
+      history:
+        expression: "inputs.history || []"
       model: "{{ inputs.router_model }}"
       provider: "{{ inputs.router_provider }}"
 

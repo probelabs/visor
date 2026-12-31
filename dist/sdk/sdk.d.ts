@@ -1,7 +1,7 @@
+import { DecisionConfig, DecisionQuestion, ProbeAgentOptions } from '@probelabs/probe';
 import * as node_stream from 'node:stream';
 import { Readable } from 'node:stream';
 import * as _octokit_rest from '@octokit/rest';
-import { ProbeAgentOptions } from '@probelabs/probe';
 
 interface PRDiff {
     filename: string;
@@ -635,7 +635,7 @@ interface FailureConditionResult {
 /**
  * Valid check types in configuration
  */
-type ConfigCheckType = 'ai' | 'command' | 'script' | 'http' | 'http_input' | 'http_client' | 'noop' | 'log' | 'memory' | 'github' | 'claude-code' | 'mcp' | 'human-input' | 'workflow' | 'git-checkout' | 'a2a' | 'utcp' | 'proof-admit' | 'proof-structural-inventory' | 'proof-catalog-revalidate' | 'proof-admitted-catalog' | 'governed-proof-inspect' | 'proof-project-reconcile';
+type ConfigCheckType = 'ai' | 'decision' | 'command' | 'script' | 'http' | 'http_input' | 'http_client' | 'noop' | 'log' | 'memory' | 'github' | 'claude-code' | 'mcp' | 'human-input' | 'workflow' | 'git-checkout' | 'a2a' | 'utcp' | 'proof-admit' | 'proof-structural-inventory' | 'proof-catalog-revalidate' | 'proof-admitted-catalog' | 'governed-proof-inspect' | 'proof-project-reconcile';
 /**
  * Valid event triggers for checks
  */
@@ -732,6 +732,8 @@ interface BashConfig {
  * AI provider configuration
  */
 interface AIProviderConfig {
+    /** Use the intent-router workflow's optional decision classifier before this LLM step. */
+    intent_router?: boolean;
     /** Activate a pinned skill authorized for this check by VISOR_SKILL_POLICY. */
     skill?: string;
     /** Discover these automatic skills within the host grant, including standalone skills. */
@@ -1024,6 +1026,12 @@ interface CheckConfig {
     interaction?: InteractionConfig;
     /** Type of check to perform (defaults to 'ai' if not specified) */
     type?: ConfigCheckType;
+    /** Native decision model settings. Secrets are referenced by environment variable name. */
+    decision?: DecisionConfig;
+    /** Shared decision input. Only these fields are included in the model request. */
+    input?: string | Record<string, unknown> | unknown[];
+    /** Named, independent decisions to evaluate together. */
+    questions?: Record<string, DecisionQuestion>;
     /** AI prompt for the check - can be inline string or file path (auto-detected) - required for AI checks */
     prompt?: string;
     /** Additional prompt to append when extending configurations - merged with parent prompt */
@@ -2589,6 +2597,8 @@ interface ExecutionContext {
             prompt: string;
         }) => void;
         mockForStep?: (step: string) => unknown | undefined;
+        /** Only a test runner opting out of decision mocks may run live classifications. */
+        allowLiveDecisions?: boolean;
         /** Returns true if the mock for a step has been consumed (for loop termination) */
         isMockExhausted?: (step: string) => boolean;
         /** Called when a check reaches a terminal completed/errored state - useful for streaming TUI updates */
