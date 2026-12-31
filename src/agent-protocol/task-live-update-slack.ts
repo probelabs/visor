@@ -1,4 +1,4 @@
-import { formatSlackText } from '../slack/markdown';
+import { chunkText, formatSlackText } from '../slack/markdown';
 import type { SlackClient } from '../slack/client';
 import { logger } from '../logger';
 import type { TaskLiveUpdateSink } from './task-live-updates';
@@ -68,19 +68,23 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
     mode: 'progress' | 'final'
   ): Promise<{ ref?: Record<string, unknown> } | null> {
     const formatted = formatSlackText(text);
-    // Long final messages work via postMessage, but Slack can reject the
-    // same update with msg_too_long. Keep the old status until delivery.
-    if (this.messageTs && (mode === 'progress' || formatted.length <= 3900)) {
+    // Slack may split a long post and return only the last ts. A status must
+    // always have one owner, including the initial post and custom prompts.
+    const progress = mode === 'progress';
+    const body =
+      progress && formatted.length > 3900
+        ? formatted.slice(0, 3898).replace(/[\uD800-\uDBFF]$/, '') + '…'
+        : formatted;
+    const blocks = !progress && body.length > 3900 ? answerBlocks(body) : undefined;
+    const payload = blocks ? { text: '', blocks } : { text: body };
+    if (this.messageTs && (blocks || body.length <= 3900)) {
       logger.debug(
         `[TaskLiveUpdates][Slack] Updating existing message ts=${this.messageTs} in channel=${this.channel}`
       );
       const updated = await this.slack.chat.update({
         channel: this.channel,
         ts: this.messageTs,
-        text:
-          mode === 'progress' && formatted.length > 3900
-            ? formatted.slice(0, 3898).replace(/[\uD800-\uDBFF]$/, '') + '…'
-            : formatted,
+        ...payload,
       });
       if (updated?.ok) {
         this.consecutiveUpdateFailures = 0;
@@ -103,11 +107,16 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
     logger.info(
       `[TaskLiveUpdates][Slack] Posting live update message in channel=${this.channel} thread=${this.threadTs}`
     );
-    const posted = await this.slack.chat.postMessage({
-      channel: this.channel,
-      thread_ts: this.threadTs,
-      text: formatted,
-    });
+    const target = { channel: this.channel, thread_ts: this.threadTs };
+    let posted = await this.slack.chat.postMessage({ ...target, ...payload });
+    // Only retry a definite rejection. A transport error may mean Slack already delivered it.
+    if (
+      blocks &&
+      !posted?.ok &&
+      ['invalid_blocks', 'invalid_blocks_format', 'msg_too_long'].includes(posted?.error || '')
+    ) {
+      posted = await this.slack.chat.postMessage({ ...target, text: body });
+    }
     if (posted?.ok && posted.ts) {
       const previousTs = this.messageTs;
       this.messageTs = posted.ts;
@@ -137,4 +146,21 @@ export class SlackTaskLiveUpdateSink implements TaskLiveUpdateSink {
     }
     return null;
   }
+}
+
+// Keep moderately long answers in the original message. Empty top-level
+// text lets Slack derive the accessible fallback from the sections.
+function answerBlocks(text: string) {
+  if (text.length > 40000) return;
+  const chunks = chunkText(text, 2900);
+  if (
+    chunks.length > 50 ||
+    chunks.some(chunk => !chunk.trim() || chunk.length > 3000 || /[\uD800-\uDBFF]$/.test(chunk))
+  )
+    return;
+  return chunks.map(chunk => ({
+    type: 'section',
+    expand: true,
+    text: { type: 'mrkdwn', text: chunk, verbatim: true },
+  }));
 }
