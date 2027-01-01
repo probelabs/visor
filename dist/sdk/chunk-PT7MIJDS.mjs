@@ -129,7 +129,7 @@ import {
   validateRemoteSandbox,
   validateRouterConfig,
   validateSshSandbox
-} from "./chunk-R5CAPSPR.mjs";
+} from "./chunk-USS7XQMC.mjs";
 import {
   COMPONENT_WORK_ITEM_CLAIM,
   GOVERNED_PROOF_INSPECT_PROVIDER_NAME,
@@ -2828,6 +2828,31 @@ var init_remote_ai_tools = __esm({
 });
 
 // src/response-recovery.ts
+import { Lexer, walkTokens } from "marked";
+function hasUnquotedToolMarkup(text) {
+  const marker = /<\/?(?:tool_calls?\b|[｜|]DSML[｜|])/gi;
+  let remaining = text.match(marker)?.length ?? 0;
+  if (!remaining) return false;
+  let explanation = false;
+  try {
+    walkTokens(Lexer.lex(text), (token) => {
+      if (token.type === "codespan") {
+        remaining -= token.raw.match(marker)?.length ?? 0;
+      } else if (token.type === "code") {
+        const fence = /^ {0,3}(`{3,}|~{3,})/.exec(token.raw)?.[1];
+        const closing = /\n {0,3}(`{3,}|~{3,})\s*$/.exec(token.raw)?.[1];
+        if (fence && closing?.startsWith(fence)) {
+          remaining -= token.text.match(marker)?.length ?? 0;
+        }
+      } else if (token.type === "text" && !("tokens" in token && token.tokens?.length) && /\p{L}/u.test(token.raw)) {
+        explanation = true;
+      }
+    });
+  } catch {
+    return true;
+  }
+  return remaining !== 0 || !explanation;
+}
 function responseRecoveryOptions(value, canRecover) {
   if (!value) return void 0;
   const { mode, required_sections, read_only_tools: reads = [] } = value;
@@ -2849,7 +2874,7 @@ function responseRecoveryOptions(value, canRecover) {
       } catch {
         if (/^\s*(?:```json\b|[{\[])/i.test(raw)) return false;
       }
-      if (typeof text !== "string" || !text.trim() || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text))
+      if (typeof text !== "string" || !text.trim() || /^\s*INCOMPLETE\b/i.test(text) || hasUnquotedToolMarkup(text))
         return false;
       const normalized = text.toLowerCase();
       return sections.every((section) => normalized.includes(section.toLowerCase()));
@@ -5055,16 +5080,21 @@ ${this.escapeXml(processedFallbackDiff)}
         turns.set(agent, turn);
         if (previous) await previous;
         const prompt = agent.completionPrompt;
+        const previousBudget = agent.maxResponseTokens;
         try {
           if (Date.now() >= deadline) throw new Error("AI session reuse deadline expired");
           agent.completionCheck = void 0;
           agent.onCompletionCheck = void 0;
           Object.assign(agent, this.completionOptions());
+          if (this.config.maxResponseTokens !== void 0) {
+            agent.maxResponseTokens = this.config.maxResponseTokens;
+          }
           return await answer();
         } finally {
           agent.completionCheck = void 0;
           agent.onCompletionCheck = void 0;
           agent.completionPrompt = prompt;
+          agent.maxResponseTokens = previousBudget;
           if (turns.get(agent) === turn) turns.delete(agent);
           release();
         }
@@ -5530,6 +5560,9 @@ If you receive a message that the time limit has been reached or your operation 
             // Use systemPrompt (native in rc168+) with fallback to customPrompt for backward compat
             systemPrompt: systemPrompt || this.config.systemPrompt || this.config.customPrompt
           };
+          if (this.config.maxResponseTokens !== void 0) {
+            options.maxResponseTokens = this.config.maxResponseTokens;
+          }
           if (this.config.maxIterations !== void 0) {
             options.maxIterations = this.config.maxIterations;
           }
@@ -8203,7 +8236,7 @@ async function executeWorkflowAsTool(workflowId, args, context2, argsOverrides) 
     delete toolArgs.__proto__;
   }
   const mergedArgs = { ...toolArgs, ...argsOverrides };
-  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-ZXC4KTWG.mjs");
+  const { WorkflowCheckProvider: WorkflowCheckProvider2 } = await import("./workflow-check-provider-V46WC5J5.mjs");
   const provider = new WorkflowCheckProvider2();
   const checkConfig = {
     type: "workflow",
@@ -18885,7 +18918,7 @@ var init_state_machine_execution_engine = __esm({
           logger.info("[StateMachine] Using state machine engine");
         }
         if (!config) {
-          const { ConfigManager } = await import("./config-TEB32ZXL.mjs");
+          const { ConfigManager } = await import("./config-S25FSUJI.mjs");
           const configManager = new ConfigManager();
           config = await configManager.getDefaultConfig();
           logger.debug("[StateMachine] Using default configuration (no config provided)");
@@ -18925,7 +18958,7 @@ var init_state_machine_execution_engine = __esm({
           if (onRetryCheckpoint) await onRetryCheckpoint(retryCheckpoint);
         }
         try {
-          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-CNG6WLBR.mjs");
+          const { CheckProviderRegistry: CheckProviderRegistry2 } = await import("./check-provider-registry-MPR74KHY.mjs");
           const registry = CheckProviderRegistry2.getInstance();
           registry.setCustomTools(configWithTagFilter.tools || {});
         } catch (error) {
@@ -18983,7 +19016,7 @@ var init_state_machine_execution_engine = __esm({
           try {
             const webhookData = runContext?.webhookContext?.webhookData;
             if (webhookData instanceof Map) {
-              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-WATY7V3U.mjs");
+              const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-27LJCUES.mjs");
               const slackCtx = extractSlackContext2(webhookData);
               if (slackCtx) {
                 const payload = Array.from(webhookData.values())[0];
@@ -24434,6 +24467,15 @@ ${preview}`);
           if (aiAny2.graceful_stop_deadline !== void 0) {
             aiConfig.gracefulStopDeadline = Number(aiAny2.graceful_stop_deadline);
           }
+          if (aiAny2.max_response_tokens !== void 0) {
+            const raw = aiAny2.max_response_tokens;
+            const resolved = await resolveLiquid(raw, true) ?? raw;
+            const budget = typeof resolved === "string" && /^\d+$/.test(resolved) ? Number(resolved) : resolved;
+            if (!Number.isSafeInteger(budget) || budget <= 0) {
+              throw new Error("ai.max_response_tokens must resolve to a positive integer");
+            }
+            aiConfig.maxResponseTokens = budget;
+          }
           if (aiAny2.max_iterations !== void 0 || aiAny2.maxIterations !== void 0) {
             const raw = aiAny2.max_iterations ?? aiAny2.maxIterations;
             const resolved = await resolveLiquid(raw) ?? raw;
@@ -26077,6 +26119,7 @@ ${processedPrompt}` : processedPrompt;
           "ai.apiKey",
           "ai.timeout",
           "ai.max_iterations",
+          "ai.max_response_tokens",
           "ai.mcpServers",
           "ai.enableDelegate",
           "ai.enableTasks",
@@ -48479,8 +48522,8 @@ function buildBuiltinGlobals(opts) {
   const asyncFunctionNames = /* @__PURE__ */ new Set();
   const scheduleFn = async (args = {}) => {
     try {
-      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-F3QUBEAW.mjs");
-      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-WATY7V3U.mjs");
+      const { handleScheduleAction: handleScheduleAction2, buildScheduleToolContext: buildScheduleToolContext2, schedulePermissions: schedulePermissions2 } = await import("./schedule-tool-HGCKFINI.mjs");
+      const { extractSlackContext: extractSlackContext2 } = await import("./schedule-tool-handler-27LJCUES.mjs");
       const parentCtx = opts.sessionInfo?._parentContext;
       const webhookData = parentCtx?.prInfo?.eventContext?.webhookData;
       const webhookEventType = parentCtx?.webhookContext?.eventType || parentCtx?.prInfo?.eventContext?.eventType;
@@ -53032,4 +53075,4 @@ undici/lib/fetch/body.js:
 undici/lib/websocket/frame.js:
   (*! ws. MIT License. Einar Otto Stangvik <einaros@gmail.com> *)
 */
-//# sourceMappingURL=chunk-6FRPHPQJ.mjs.map
+//# sourceMappingURL=chunk-PT7MIJDS.mjs.map

@@ -2727,7 +2727,7 @@ var init_config_schema = __esm({
               description: "Arguments/inputs for the workflow"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E",
               description: "Override specific step configurations in the workflow"
             },
             output_mapping: {
@@ -2743,7 +2743,7 @@ var init_config_schema = __esm({
               description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)"
             },
             workflow_overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E",
               description: "Alias for overrides - workflow step overrides (backward compatibility)"
             },
             ref: {
@@ -3256,6 +3256,10 @@ var init_config_schema = __esm({
             max_iterations: {
               type: "number",
               description: "Maximum tool iterations for ProbeAgent"
+            },
+            max_response_tokens: {
+              type: ["number", "string"],
+              description: "Maximum generated tokens per agent turn. Supports Liquid expressions."
             },
             debug: {
               type: "boolean",
@@ -3958,7 +3962,7 @@ var init_config_schema = __esm({
               description: "Custom output name (defaults to workflow name)"
             },
             overrides: {
-              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E",
+              $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E",
               description: "Step overrides"
             },
             output_mapping: {
@@ -3973,13 +3977,13 @@ var init_config_schema = __esm({
             "^x-": {}
           }
         },
-        "Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>": {
+        "Record<string,Partial<interface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286>>": {
           type: "object",
           additionalProperties: {
-            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E"
+            $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E"
           }
         },
-        "Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>": {
+        "Partial<interface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286>": {
           type: "object",
           additionalProperties: false
         },
@@ -8009,4 +8013,4 @@ export {
   config_exports,
   init_config
 };
-//# sourceMappingURL=chunk-R5CAPSPR.mjs.map
+//# sourceMappingURL=chunk-USS7XQMC.mjs.map

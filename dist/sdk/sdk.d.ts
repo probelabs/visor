@@ -85,6 +85,7 @@ declare function responseRecoveryOptions(value: unknown, canRecover?: () => bool
 } | undefined;
 
 interface AIReviewConfig {
+    maxResponseTokens?: number;
     /** Resolved by the host policy, never copied from YAML. */
     skillBundle?: SkillBundle;
     requireSkillToolSuccess?: boolean;
@@ -1492,6 +1493,8 @@ interface AIProviderConfig {
     timeout?: number;
     /** Maximum tool iterations for ProbeAgent */
     max_iterations?: number;
+    /** Maximum generated tokens per agent turn. Supports Liquid expressions. */
+    max_response_tokens?: number | string;
     /** Enable debug mode */
     debug?: boolean;
     /** Probe promptType to use (e.g., engineer, code-review, architect) */

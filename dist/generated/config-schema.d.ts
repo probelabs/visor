@@ -1245,7 +1245,7 @@ export declare const configSchema: {
                     readonly description: "Arguments/inputs for the workflow";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E";
                     readonly description: "Override specific step configurations in the workflow";
                 };
                 readonly output_mapping: {
@@ -1261,7 +1261,7 @@ export declare const configSchema: {
                     readonly description: "Config file path - alternative to workflow ID (loads a Visor config file as workflow)";
                 };
                 readonly workflow_overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E";
                     readonly description: "Alias for overrides - workflow step overrides (backward compatibility)";
                 };
                 readonly ref: {
@@ -1729,6 +1729,10 @@ export declare const configSchema: {
                 readonly max_iterations: {
                     readonly type: "number";
                     readonly description: "Maximum tool iterations for ProbeAgent";
+                };
+                readonly max_response_tokens: {
+                    readonly type: readonly ["number", "string"];
+                    readonly description: "Maximum generated tokens per agent turn. Supports Liquid expressions.";
                 };
                 readonly debug: {
                     readonly type: "boolean";
@@ -2420,7 +2424,7 @@ export declare const configSchema: {
                     readonly description: "Custom output name (defaults to workflow name)";
                 };
                 readonly overrides: {
-                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E";
+                    readonly $ref: "#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E";
                     readonly description: "Step overrides";
                 };
                 readonly output_mapping: {
@@ -2435,13 +2439,13 @@ export declare const configSchema: {
                 readonly '^x-': {};
             };
         };
-        readonly 'Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>': {
+        readonly 'Record<string,Partial<interface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286>>': {
             readonly type: "object";
             readonly additionalProperties: {
-                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E";
+                readonly $ref: "#/definitions/Partial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E";
             };
         };
-        readonly 'Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>': {
+        readonly 'Partial<interface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286>': {
             readonly type: "object";
             readonly additionalProperties: false;
         };

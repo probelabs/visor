@@ -140153,8 +140153,9 @@ const ESCAPE = '\\'
 //   expression, so a literal one has to be escaped before it is emitted.
 const REGEX_LITERAL_SPECIAL = /[.*+?()[\]{}^$|\\/]/
 const BOM = '\uFEFF'
-// A run of two or more asterisks is a globstar (#175)
-const REGEX_ANCHORED_GLOBSTAR = /^\/\*{2,}$/
+// A run of two or more asterisks is a globstar (#175), and a chain of
+//   globstar-only segments (`/**`, `**/**`, `/**/**`) matches every path too.
+const REGEX_ANCHORED_GLOBSTAR = /^\/?\*{2,}(?:\/\*{2,})*$/
 const REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION = /^\\!/
 const REGEX_REPLACE_LEADING_EXCAPED_HASH = /^\\#/
 const REGEX_SPLITALL_CRLF = /\r?\n/g
@@ -140234,26 +140235,42 @@ const escapeMember = char => CLASS_MEMBERS_TO_ESCAPE.indexOf(char) < 0
   ? char
   : ESCAPE + char
 
+// An empty JavaScript class can never match, which is how a pattern that git
+//   gives up on (`WM_ABORT_ALL`) is expressed here.
+const NEVER_MATCH = '[]'
+
 // > if (matched == negated || ((flags & WM_PATHNAME) && text_ch == '/'))
 // >   return WM_ABORT_TO_STARSTAR;                     (git, `wildmatch.c`)
 // A bracket expression never matches a path separator, whatever its members
-//   say, so a negated class gets `/` as one more excluded character, while a
-//   plain one -- where a literal member or a range could still let `/` in --
-//   is guarded with a lookahead, `/` being impossible to subtract from a
-//   JavaScript character class.
-const NON_SLASH = '(?!\\/)'
+//   say: a negated class gets `/` as one more excluded character, while `/`
+//   is left out of every member and split out of every range (`ASCII 47`,
+//   between `.` and `0`) so the result is always a plain character class.
+const addMember = char => char === SLASH
+  ? EMPTY
+  : escapeMember(char)
 
-const classSource = (negated, body) => {
-  if (negated) {
-    return `[^\\/${body}]`
+const rangePiece = (from, to) => from === to
+  ? escapeMember(from)
+  : `${escapeMember(from)}-${escapeMember(to)}`
+
+const addRange = (from, to) => {
+  if (from > to) {
+    return addMember(from)
   }
 
-  const source = `[${body}]`
+  if (to < SLASH || from > SLASH) {
+    return rangePiece(from, to)
+  }
 
-  return new RegExp(source).test('/')
-    ? NON_SLASH + source
-    : source
+  return (from < SLASH ? rangePiece(from, '.') : EMPTY)
+    + (SLASH < to ? rangePiece('0', to) : EMPTY)
 }
+
+const classSource = (negated, body) => negated
+  ? `[^\\/${body}]`
+  : body
+    ? `[${body}]`
+    : NEVER_MATCH
 
 // Scan the bracket expression that starts at `pattern[start] === '['`,
 //   mirroring the member loop of git's `wildmatch.c`.
@@ -140271,11 +140288,7 @@ const scanBracket = (pattern, start) => {
   }
 
   let body = EMPTY
-
-  // The member a `-` could start a range from, or EMPTY when the previous
-  //   member can not open one (start of the body, or a range / POSIX class
-  //   that has just closed)
-  let prev = EMPTY
+  let nextClose = 0
 
   // git scans the members with a do-while, so the first one is consumed
   //   unconditionally.  That is the whole reason a leading `]` is a member
@@ -140287,44 +140300,25 @@ const scanBracket = (pattern, start) => {
       return null
     }
 
+    let member = EMPTY
+
     if (char === ESCAPE) {
       // A pattern can not end on a lone backslash -- `createRule` has
       //   already thrown it away -- so there is a character to read.
-      const escaped = pattern[++ index]
-      body += escapeMember(escaped)
-      prev = escaped
-    } else if (
-      char === '-'
-      && prev
-      && index + 1 < length
-      && pattern[index + 1] !== ']'
-    ) {
-      index ++
-      let to = pattern[index]
-      if (to === ESCAPE) {
-        to = pattern[index += 1]
-      }
-      // An out-of-order range matches nothing in git but is a syntax error in
-      //   JavaScript, so it is dropped.  Its lower bound stays: git tests it
-      //   as a plain member before it ever looks at the `-`, so `[c-a]` does
-      //   match `c`.
-      if (prev <= to) {
-        body += `-${escapeMember(to)}`
-      }
-      prev = EMPTY
+      member = pattern[++ index]
     } else if (char === '[' && pattern[index + 1] === ':') {
       const nameStart = index + 2
-      let end = nameStart
-      while (end < length && pattern[end] !== ']') {
-        end ++
+
+      if (nextClose < nameStart) {
+        nextClose = pattern.indexOf(']', nameStart)
+
+        if (nextClose < 0) {
+          return null
+        }
       }
 
-      if (end === length) {
-        return null
-      }
-
-      if (end > nameStart && pattern[end - 1] === ':') {
-        const name = pattern.slice(nameStart, end - 1)
+      if (nextClose > nameStart && pattern[nextClose - 1] === ':') {
+        const name = pattern.slice(nameStart, nextClose - 1)
 
         // An unknown class name makes the whole pattern match nothing
         if (!Object.prototype.hasOwnProperty.call(POSIX_CLASSES, name)) {
@@ -140332,18 +140326,34 @@ const scanBracket = (pattern, start) => {
         }
 
         body += POSIX_CLASSES[name]
-        prev = EMPTY
-        index = end
+        index = nextClose
       } else {
         // No `:]` to close it, so the `[` is a plain member and scanning
         //   resumes right after it.
-        body += escapeMember('[')
-        prev = '['
-        index = nameStart - 2
+        member = '['
       }
     } else {
-      body += escapeMember(char)
-      prev = char
+      member = char
+    }
+
+    if (member !== EMPTY) {
+      // An out-of-order range matches nothing in git but is a syntax error
+      //   in JavaScript, so `addRange` keeps only its lower bound: git tests
+      //   that bound as a plain member before looking at `-`, so `[c-a]`
+      //   still matches `c`.
+      if (
+        pattern[index + 1] === '-'
+        && index + 2 < length
+        && pattern[index + 2] !== ']'
+      ) {
+        index += 2
+        const to = pattern[index] === ESCAPE
+          ? pattern[++ index]
+          : pattern[index]
+        body += addRange(member, to)
+      } else {
+        body += addMember(member)
+      }
     }
 
     index ++
@@ -140356,10 +140366,6 @@ const scanBracket = (pattern, start) => {
     }
   }
 }
-
-// An empty JavaScript class can never match, which is how a pattern that git
-//   gives up on (`WM_ABORT_ALL`) is expressed here.
-const NEVER_MATCH = '[]'
 
 // A NUL can appear in neither a `.gitignore` line nor a path, which makes it
 //   the one safe placeholder character.  A literal one in the pattern is
@@ -140432,12 +140438,11 @@ const extractBrackets = pattern => {
       //   `\1`, `\/` keep their regular-expression meaning, and would turn a
       //   `\?` into `[^\/]`.
       //
-      // Three escapes are still left for the chain: `\*` (a literal star,
+      // Two escapes are still left for the chain: `\*` (a literal star,
       //   told apart from a wildcard by `TRAILING_WILDCARD` and the wildcard
-      //   replacers), `\[` (a literal bracket, the one `[` the bracket
-      //   replacer still expects), and `\ ` (a quoted space, which one pass
-      //   below rewrites in bulk -- holding each one aside instead costs more
-      //   on a pattern built out of them).
+      //   replacers) and `\ ` (a quoted space, which one pass below rewrites
+      //   in bulk -- holding each one aside instead costs more on a pattern
+      //   built out of them).
       //
       // A quoted backslash is not among them. The chain doubles every
       //   backslash, then takes the doubling back out again, and a quoted one
@@ -140452,7 +140457,6 @@ const extractBrackets = pattern => {
         out += hold(NEVER_MATCH)
       } else if (
         escaped === '*'
-        || escaped === '['
         || escaped === SPACE
       ) {
         out += pattern.slice(index, index + 2)
@@ -140509,6 +140513,8 @@ const DIRECT = null
 //   one at the very end.
 const REGEX_INNER_SLASH = /\/(?!$)/
 const WILDCARD = '[^\\/]*'
+const INNER_GLOBSTAR = '(?:\\/[^\\/]+)*'
+const TRAILING_GLOBSTAR_DIR = '(?:\\/[^\\/]+)+'
 
 // > If the pattern ends with a slash,
 // > it is removed for the purpose of the following description,
@@ -140539,20 +140545,12 @@ const WILDCARD = '[^\\/]*'
 const REPLACERS = [
 
   // Replace (\ ) with ' '
-  // Only a space: an escaped tab or other whitespace is already a literal by
-  //   the time it reaches here, and a bare tab must be left as one, not turned
-  //   into a space.
-  // (\ ) -> ' '
-  // (\\ ) -> '\\ '
-  // (\\\ ) -> '\\ '
+  // Only a space: an escaped backslash, tab or other whitespace is already
+  //   held aside as a literal by `extractBrackets`, and a bare tab must be
+  //   left as one, not turned into a space.
   [
-    // A run of backslashes is taken whole, from its first one, so no match
-    //   ever starts again inside it -- `(\\+?) ` did, which made a long run
-    //   quadratic.
-    /(\\+)( ?)/g,
-    (_, run, space) => space
-      ? run.slice(0, run.length - run.length % 2) + SPACE
-      : run,
+    /\\ /g,
+    () => SPACE,
     ESCAPE + SPACE
   ],
 
@@ -140569,6 +140567,15 @@ const REPLACERS = [
     /(^|\/)\*{3,}(?=\/|$)/g,
     (_, start) => `${start}**`,
     '*'
+  ],
+
+  // Adjacent globstar segments (`/**/**/`, `**/**`, `a/**/**`) match the
+  //   same paths as one, and folding them here ensures any two globstars
+  //   below have at least one non-empty path segment between them.
+  [
+    /(^|\/)(?:\*\*\/)+(?=\*\*(?:\/|$))/g,
+    (_, start) => start,
+    '**/'
   ],
 
   // Escape metacharacters
@@ -140685,14 +140692,14 @@ const REPLACERS = [
       // >   folder itself, so it requires at least one directory segment.
       // 'a/**/' matches 'a/b/', 'a/x/y/' but not 'a/'
       ? str.slice(index + 6) === '\\/'
-        ? '(?:\\/[^\\/]+)+'
+        ? TRAILING_GLOBSTAR_DIR
 
         // case: /**/
         // > A slash followed by two consecutive asterisks then a slash matches
         // >   zero or more directories.
         // > For example, "a/**/b" matches "a/b", "a/x/b", "a/x/y/b" and so on.
         // '/**/'
-        : '(?:\\/[^\\/]+)*'
+        : INNER_GLOBSTAR
 
       // case: /**
       // > A trailing `"/**"` matches everything inside.
@@ -140730,9 +140737,9 @@ const REPLACERS = [
     //   nothing before it; a literal arrives as the user's own escape, which
     //   the escaper doubled, and then the star's own -- `\\` and then `\*`.
     //   There is no third case: every backslash still reaching the chain is
-    //   one `\*`, `\[` or `\ ` carries itself, and each is followed by its
-    //   own character, so a longer run can never form. This runs while the
-    //   two are still distinct, before the unescape steps below collapse the
+    //   one `\*` or `\ ` carries itself, and each is followed by its own
+    //   character, so a longer run can never form. This runs while the two
+    //   are still distinct, before the unescape steps below collapse the
     //   literal onto the very `\*` a wildcard leaves behind.
     /(^|[^\\])((?:\\\\)*)\\\*$/,
 
@@ -140754,27 +140761,6 @@ const REPLACERS = [
     /\\\\\\(?=[$.|*+(){^])/g,
     () => ESCAPE,
     ESCAPE + ESCAPE
-  ],
-
-  [
-    // '\\\\' -> '\\'
-    /\\\\/g,
-    () => ESCAPE,
-    ESCAPE + ESCAPE
-  ],
-
-  [
-    // Every real bracket expression -- POSIX classes included -- has already
-    //   been held aside by `extractBrackets`, so the only `[` left in the
-    //   pattern is an escaped, literal one.
-
-    // A backslash could only stand at the end of the range if it quoted the
-    //   `]`, and `\]` is held aside long before this.
-    /\\\[([^\]/]*?)($|\])/g,
-
-    // '\\[bar]' -> '\\\\[bar]'
-    (match, range, close) => `\\[${range}${close}`,
-    '['
   ],
 
   // ending
@@ -140828,11 +140814,11 @@ const replaceTrailingWildcard = (_, p1) => {
 
     // '\\\/':
     // 'abc/*' does not match 'abc/'
-    ? `${p1}[^/]+`
+    ? `${p1}[^\\/]+`
 
     // 'a*' matches 'a'
     // 'a*' matches 'aa'
-    : '[^/]*'
+    : WILDCARD
 
   return `${prefix}(?=$|\\/$)`
 }
@@ -140858,6 +140844,10 @@ const separatorAfter = (run, at) => {
   return separator
 }
 
+const isGlobstar = boundary =>
+  boundary === INNER_GLOBSTAR
+  || boundary === TRAILING_GLOBSTAR_DIR
+
 // Where a run of non-slash wildcards is split by fixed pieces --
 //   `[^/]*ab[^/]*cd...` -- the engine has many equivalent ways to lay the
 //   input across the wildcards, and on input that does not match it works
@@ -140878,11 +140868,22 @@ const separatorAfter = (run, at) => {
 //   place it can sit, and whatever is left over goes to the wildcards that
 //   follow.
 //
+// The same holds one level up across path segments (`WM_ABORT_TO_STARSTAR` in
+//   git's `wildmatch.c`): between any two quantified globstars stands a block
+//   of a fixed number of segments, so placing that block at the first segment
+//   boundary where it fits leaves the longest remaining suffix for the
+//   globstars after it. Every quantified globstar except the last is pinned to
+//   stop at that boundary (a trailing `/**` compiles to a quantifier-free
+//   `\/[\s\S]` check, so it needs no pin of its own).
+//
 // The source is read one token at a time -- a wildcard, a single-character
 //   piece (a literal, an escape, a class), or a parenthesised group or anchor
-//   that ends the run -- so only a genuine wildcard is touched.
+//   that ends the run -- so only a genuine wildcard or globstar is touched.
 const pinWildcards = source => {
-  if (source.indexOf(WILDCARD) < 0) {
+  if (
+    source.indexOf(WILDCARD) < 0
+    && source.indexOf(INNER_GLOBSTAR) < 0
+  ) {
     return source
   }
 
@@ -140894,16 +140895,15 @@ const pinWildcards = source => {
     const char = source[index]
 
     if (source.startsWith(WILDCARD, index)) {
-      tokens.push({wildcard: true})
+      if (!tokens[tokens.length - 1].wildcard) {
+        tokens.push({wildcard: true})
+      }
+
       index += WILDCARD.length
     } else if (char === '[') {
       let end = index + 1
 
       if (source[end] === '^') {
-        end ++
-      }
-
-      if (source[end] === ']') {
         end ++
       }
 
@@ -140950,10 +140950,12 @@ const pinWildcards = source => {
     }
   }
 
-  let out = EMPTY
+  const parts = []
+  const globstars = []
   let run = []
 
   const flush = () => {
+    let piece = EMPTY
     let lastWildcard
 
     run.forEach((token, at) => {
@@ -140964,34 +140966,52 @@ const pinWildcards = source => {
 
     run.forEach((token, at) => {
       if (!token.wildcard) {
-        out += token.single
+        piece += token.single
         return
       }
 
       // Every wildcard but the last is pinned to the whole piece that
       //   follows it, for the reason set out above this function. The last
       //   one stays as it is and takes up the rest.
-      out += at === lastWildcard
+      piece += at === lastWildcard
         ? WILDCARD
         : `(?:(?!${separatorAfter(run, at)})[^\\/])*`
     })
+
+    if (piece) {
+      parts.push(piece)
+    }
 
     run = []
   }
 
   tokens.forEach(token => {
-    if (token.boundary === undefined) {
+    const {boundary} = token
+
+    if (boundary === undefined) {
       run.push(token)
       return
     }
 
     flush()
-    out += token.boundary
+
+    if (isGlobstar(boundary)) {
+      globstars.push(parts.length)
+    }
+
+    parts.push(boundary)
   })
 
   flush()
 
-  return out
+  for (let i = 0; i < globstars.length - 1; i ++) {
+    const at = globstars[i]
+    const block = parts.slice(at + 1, globstars[i + 1]).join(EMPTY)
+
+    parts[at] = `(?:(?!${block}(?=\\/|$))\\/[^\\/]+)*`
+  }
+
+  return parts.join(EMPTY)
 }
 
 // @param {pattern}
@@ -141595,6 +141615,11 @@ checkPath.convert = p => p
 const convertPath = target =>
   isString(target) && checkPath.convert(target)
 
+// Shared scratch stack for `_t`, which is synchronous and non-reentrant:
+//   walking ancestors in a loop keeps deep paths off the JavaScript call
+//   stack without allocating an array on every uncached lookup.
+const ANCESTORS = []
+
 
 class Ignore {
   constructor ({
@@ -141693,12 +141718,29 @@ class Ignore {
       return cached
     }
 
-    const parentPath = parentOf(path)
+    let parentPath = parentOf(path)
+    let parent
+    let depth = 0
 
-    // If the path contains a parent directory, check the parent first
-    const parent = parentPath
-      ? this._t(parentPath, cache)
-      : UNDEFINED
+    while (parentPath) {
+      parent = cache[parentPath]
+
+      if (parent) {
+        break
+      }
+
+      ANCESTORS[depth ++] = parentPath
+      parentPath = parentOf(parentPath)
+    }
+
+    while (depth > 0) {
+      const ancestor = ANCESTORS[-- depth]
+      ANCESTORS[depth] = UNDEFINED
+
+      parent = cache[ancestor] = parent && parent.ignored
+        ? parent
+        : this._rules.test(ancestor, MODE_IGNORE)
+    }
 
     return cache[path] = parent && parent.ignored
       // > It is not possible to re-include a file if a parent directory of
@@ -163208,20 +163250,43 @@ function State (options) {
   this.quotingType = options['quotingType'] === '"' ? QUOTING_TYPE_DOUBLE : QUOTING_TYPE_SINGLE
   this.forceQuotes = options['forceQuotes'] || false
   this.replacer = typeof options['replacer'] === 'function' ? options['replacer'] : null
+  this.maxDepth = typeof options['maxDepth'] === 'number' ? options['maxDepth'] : 100
+  this.maxOutputLength = typeof options['maxOutputLength'] === 'number' ? options['maxOutputLength'] : 20000000
 
   this.implicitTypes = this.schema.compiledImplicit
   this.explicitTypes = this.schema.compiledExplicit
 
   this.tag = null
   this.result = ''
+  this.depth = 0
+  this.outputLength = 0
 
   this.duplicates = []
   this.usedDuplicates = null
 }
 
+function checkDepth (state, depth) {
+  if (depth > state.maxDepth) {
+    throw new YAMLException('nesting exceeded maxDepth (' + state.maxDepth + ')')
+  }
+}
+
+function checkOutputLength (state, length) {
+  if (length > state.maxOutputLength) {
+    throw new YAMLException('output exceeded maxOutputLength (' + state.maxOutputLength + ')')
+  }
+}
+
+// Count only completed items and pairs. Measure from the start of the
+// collection so nested output is counted once and skipped pairs cost nothing.
+function updateOutputLength (state, start, result) {
+  state.outputLength = start + result.length
+  checkOutputLength(state, state.outputLength)
+}
+
 // Indents every line in a string. Empty lines (\n only) are not indented.
-function indentString (string, spaces) {
-  const ind = common.repeat(' ', spaces)
+function indentString (state, string, spaces) {
+  let ind
   let position = 0
   let result = ''
   const length = string.length
@@ -163237,16 +163302,26 @@ function indentString (string, spaces) {
       position = next + 1
     }
 
-    if (line.length && line !== '\n') result += ind
+    if (line.length && line !== '\n') {
+      if (ind === undefined) {
+        checkOutputLength(state, spaces)
+        ind = common.repeat(' ', spaces)
+      }
+      result += ind
+    }
 
     result += line
+    // Indentation alone can push a single scalar past the limit.
+    checkOutputLength(state, state.outputLength + result.length)
   }
 
   return result
 }
 
 function generateNextLine (state, level) {
-  return '\n' + common.repeat(' ', state.indent * level)
+  const indent = state.indent * level
+  checkOutputLength(state, indent + 1)
+  return '\n' + common.repeat(' ', indent)
 }
 
 function testImplicitResolving (state, str) {
@@ -163513,10 +163588,10 @@ function writeScalar (state, string, level, iskey, inblock) {
         return "'" + string.replace(/'/g, "''") + "'"
       case STYLE_LITERAL:
         return '|' + blockHeader(string, state.indent) +
-          dropEndingNewline(indentString(string, indent))
+          dropEndingNewline(indentString(state, string, indent))
       case STYLE_FOLDED:
         return '>' + blockHeader(string, state.indent) +
-          dropEndingNewline(indentString(foldString(string, lineWidth), indent))
+          dropEndingNewline(indentString(state, foldString(string, lineWidth), indent))
       case STYLE_DOUBLE:
         return '"' + escapeString(string, lineWidth) + '"'
       default:
@@ -163645,6 +163720,7 @@ function escapeString (string) {
 }
 
 function writeFlowSequence (state, level, object) {
+  const start = state.outputLength
   let _result = ''
   const _tag = state.tag
 
@@ -163661,6 +163737,7 @@ function writeFlowSequence (state, level, object) {
          writeNode(state, level, null, false, false))) {
       if (_result !== '') _result += ',' + (!state.condenseFlow ? ' ' : '')
       _result += state.dump
+      updateOutputLength(state, start, _result)
     }
   }
 
@@ -163669,6 +163746,7 @@ function writeFlowSequence (state, level, object) {
 }
 
 function writeBlockSequence (state, level, object, compact) {
+  const start = state.outputLength
   let _result = ''
   const _tag = state.tag
 
@@ -163694,6 +163772,7 @@ function writeBlockSequence (state, level, object, compact) {
       }
 
       _result += state.dump
+      updateOutputLength(state, start, _result)
     }
   }
 
@@ -163702,6 +163781,7 @@ function writeBlockSequence (state, level, object, compact) {
 }
 
 function writeFlowMapping (state, level, object) {
+  const start = state.outputLength
   let _result = ''
   const _tag = state.tag
   const objectKeyList = Object.keys(object)
@@ -163710,8 +163790,6 @@ function writeFlowMapping (state, level, object) {
     let pairBuffer = ''
     if (_result !== '') pairBuffer += ', '
 
-    if (state.condenseFlow) pairBuffer += '"'
-
     const objectKey = objectKeyList[index]
     let objectValue = object[objectKey]
 
@@ -163719,13 +163797,13 @@ function writeFlowMapping (state, level, object) {
       objectValue = state.replacer.call(object, objectKey, objectValue)
     }
 
-    if (!writeNode(state, level, objectKey, false, false)) {
+    if (!writeNode(state, level, objectKey, false, false, true)) {
       continue // Skip this pair because of invalid key;
     }
 
     if (state.dump.length > 1024) pairBuffer += '? '
 
-    pairBuffer += state.dump + (state.condenseFlow ? '"' : '') + ':' + (state.condenseFlow ? '' : ' ')
+    pairBuffer += state.dump + (state.condenseFlow ? ':' : ': ')
 
     if (!writeNode(state, level, objectValue, false, false)) {
       continue // Skip this pair because of invalid value.
@@ -163735,6 +163813,7 @@ function writeFlowMapping (state, level, object) {
 
     // Both key and value are valid.
     _result += pairBuffer
+    updateOutputLength(state, start, _result)
   }
 
   state.tag = _tag
@@ -163742,6 +163821,7 @@ function writeFlowMapping (state, level, object) {
 }
 
 function writeBlockMapping (state, level, object, compact) {
+  const start = state.outputLength
   let _result = ''
   const _tag = state.tag
   const objectKeyList = Object.keys(object)
@@ -163760,10 +163840,6 @@ function writeBlockMapping (state, level, object, compact) {
 
   for (let index = 0, length = objectKeyList.length; index < length; index += 1) {
     let pairBuffer = ''
-
-    if (!compact || _result !== '') {
-      pairBuffer += generateNextLine(state, level)
-    }
 
     const objectKey = objectKeyList[index]
     let objectValue = object[objectKey]
@@ -163789,12 +163865,16 @@ function writeBlockMapping (state, level, object, compact) {
 
     pairBuffer += state.dump
 
-    if (explicitPair) {
-      pairBuffer += generateNextLine(state, level)
-    }
-
     if (!writeNode(state, level + 1, objectValue, true, explicitPair)) {
       continue // Skip this pair because of invalid value.
+    }
+
+    // Only generate indentation for pairs that will be emitted.
+    if (!compact || _result !== '') {
+      _result += generateNextLine(state, level)
+    }
+    if (explicitPair) {
+      pairBuffer += generateNextLine(state, level)
     }
 
     if (state.dump && CHAR_LINE_FEED === state.dump.charCodeAt(0)) {
@@ -163805,8 +163885,8 @@ function writeBlockMapping (state, level, object, compact) {
 
     pairBuffer += state.dump
 
-    // Both key and value are valid.
     _result += pairBuffer
+    updateOutputLength(state, start, _result)
   }
 
   state.tag = _tag
@@ -163888,8 +163968,11 @@ function writeNode (state, level, object, block, compact, iskey, isblockseq) {
   if (duplicate && state.usedDuplicates[duplicateIndex]) {
     state.dump = '*ref_' + duplicateIndex
   } else {
-    if (objectOrArray && duplicate && !state.usedDuplicates[duplicateIndex]) {
-      state.usedDuplicates[duplicateIndex] = true
+    // Indentation level does not track nesting in flow style or with noArrayIndent.
+    if (objectOrArray) {
+      state.depth++
+      checkDepth(state, state.depth)
+      if (duplicate) state.usedDuplicates[duplicateIndex] = true
     }
     if (type === '[object Object]') {
       if (block && (Object.keys(state.dump).length !== 0)) {
@@ -163920,8 +164003,13 @@ function writeNode (state, level, object, block, compact, iskey, isblockseq) {
         }
       }
     } else if (type === '[object String]') {
-      if (state.tag !== '?') {
-        writeScalar(state, state.dump, level, iskey, inblock)
+      if (state.condenseFlow && iskey && !inblock) {
+        // Escape the key itself. Wrapping an already serialized key in
+        // double quotes would leave embedded quotes unescaped.
+        state.dump = '"' + escapeString(state.dump) + '"'
+      } else if (state.tag !== '?') {
+        // Only block keys are exempt from forceQuotes in v4.
+        writeScalar(state, state.dump, level, iskey && inblock, inblock)
       }
     } else if (type === '[object Undefined]') {
       return false
@@ -163929,6 +164017,8 @@ function writeNode (state, level, object, block, compact, iskey, isblockseq) {
       if (state.skipInvalid) return false
       throw new YAMLException('unacceptable kind of an object to dump ' + type)
     }
+
+    if (objectOrArray) state.depth--
 
     if (state.tag !== null && state.tag !== '?') {
       // Need to encode all characters except those allowed by the spec:
@@ -163967,7 +164057,7 @@ function getDuplicateReferences (object, state) {
   const objects = []
   const duplicatesIndexes = []
 
-  inspectNode(object, objects, duplicatesIndexes)
+  inspectNode(state, object, objects, duplicatesIndexes, 0)
 
   const length = duplicatesIndexes.length
   for (let index = 0; index < length; index += 1) {
@@ -163976,7 +164066,7 @@ function getDuplicateReferences (object, state) {
   state.usedDuplicates = new Array(length)
 }
 
-function inspectNode (object, objects, duplicatesIndexes) {
+function inspectNode (state, object, objects, duplicatesIndexes, depth) {
   if (object !== null && typeof object === 'object') {
     const index = objects.indexOf(object)
     if (index !== -1) {
@@ -163984,17 +164074,20 @@ function inspectNode (object, objects, duplicatesIndexes) {
         duplicatesIndexes.push(index)
       }
     } else {
+      // Count ancestors here. The object itself may be a scalar (e.g. Date).
+      // writeNode checks the actual collections after type resolution.
+      checkDepth(state, depth)
       objects.push(object)
 
       if (Array.isArray(object)) {
         for (let i = 0, length = object.length; i < length; i += 1) {
-          inspectNode(object[i], objects, duplicatesIndexes)
+          inspectNode(state, object[i], objects, duplicatesIndexes, depth + 1)
         }
       } else {
         const objectKeyList = Object.keys(object)
 
         for (let i = 0, length = objectKeyList.length; i < length; i += 1) {
-          inspectNode(object[objectKeyList[i]], objects, duplicatesIndexes)
+          inspectNode(state, object[objectKeyList[i]], objects, duplicatesIndexes, depth + 1)
         }
       }
     }
@@ -164014,7 +164107,10 @@ function dump (input, options) {
     value = state.replacer.call({ '': value }, '', value)
   }
 
-  if (writeNode(state, 0, value, true, true)) return state.dump + '\n'
+  if (writeNode(state, 0, value, true, true)) {
+    checkOutputLength(state, state.dump.length + 1)
+    return state.dump + '\n'
+  }
 
   return ''
 }
@@ -164206,6 +164302,16 @@ function charFromCodepoint (c) {
     ((c - 0x010000) >> 10) + 0xD800,
     ((c - 0x010000) & 0x03FF) + 0xDC00
   )
+}
+
+function createMapping () {
+  // Sparse numeric keys can make V8 repeatedly switch between array and
+  // dictionary storage, taking quadratic time. A non-enumerable index forces
+  // dictionary storage even after the index is deleted.
+  const mapping = {}
+  Object.defineProperty(mapping, 0, { configurable: true })
+  delete mapping[0]
+  return mapping
 }
 
 // set a property of a literal object, while protecting against prototype pollution,
@@ -164548,7 +164654,7 @@ function storeMappingPair (state, _result, overridableKeys, keyTag, keyNode, val
   keyNode = normalizedKey
 
   if (_result === null) {
-    _result = {}
+    _result = createMapping()
   }
 
   if (keyTag === 'tag:yaml.org,2002:merge') {
@@ -164913,7 +165019,7 @@ function readFlowCollection (state, nodeIndent) {
   } else if (ch === 0x7B/* { */) {
     terminator = 0x7D/* } */
     isMapping = true
-    _result = {}
+    _result = createMapping()
   } else {
     return false
   }
@@ -165213,7 +165319,7 @@ function readBlockMapping (state, nodeIndent, flowIndent) {
   let _keyPos
   const _tag = state.tag
   const _anchor = state.anchor
-  const _result = {}
+  const _result = createMapping()
   const overridableKeys = Object.create(null)
   let keyTag = null
   let keyNode = null
@@ -276992,18 +277098,23 @@ ${this.escapeXml(processedFallbackDiff)}
         if (previous)
             await previous;
         const prompt = agent.completionPrompt;
+        const previousBudget = agent.maxResponseTokens;
         try {
             if (Date.now() >= deadline)
                 throw new Error('AI session reuse deadline expired');
             agent.completionCheck = undefined;
             agent.onCompletionCheck = undefined;
             Object.assign(agent, this.completionOptions());
+            if (this.config.maxResponseTokens !== undefined) {
+                agent.maxResponseTokens = this.config.maxResponseTokens;
+            }
             return await answer();
         }
         finally {
             agent.completionCheck = undefined;
             agent.onCompletionCheck = undefined;
             agent.completionPrompt = prompt;
+            agent.maxResponseTokens = previousBudget;
             if (turns.get(agent) === turn)
                 turns.delete(agent);
             release();
@@ -277486,6 +277597,9 @@ If you receive a message that the time limit has been reached or your operation 
                 // Use systemPrompt (native in rc168+) with fallback to customPrompt for backward compat
                 systemPrompt: systemPrompt || this.config.systemPrompt || this.config.customPrompt,
             };
+            if (this.config.maxResponseTokens !== undefined) {
+                options.maxResponseTokens = this.config.maxResponseTokens;
+            }
             if (this.config.maxIterations !== undefined) {
                 options.maxIterations = this.config.maxIterations;
             }
@@ -292579,7 +292693,7 @@ exports.configSchema = {
                     description: 'Arguments/inputs for the workflow',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E',
                     description: 'Override specific step configurations in the workflow',
                 },
                 output_mapping: {
@@ -292595,7 +292709,7 @@ exports.configSchema = {
                     description: 'Config file path - alternative to workflow ID (loads a Visor config file as workflow)',
                 },
                 workflow_overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E',
                     description: 'Alias for overrides - workflow step overrides (backward compatibility)',
                 },
                 ref: {
@@ -293108,6 +293222,10 @@ exports.configSchema = {
                 max_iterations: {
                     type: 'number',
                     description: 'Maximum tool iterations for ProbeAgent',
+                },
+                max_response_tokens: {
+                    type: ['number', 'string'],
+                    description: 'Maximum generated tokens per agent turn. Supports Liquid expressions.',
                 },
                 debug: {
                     type: 'boolean',
@@ -293810,7 +293928,7 @@ exports.configSchema = {
                     description: 'Custom output name (defaults to workflow name)',
                 },
                 overrides: {
-                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E%3E',
+                    $ref: '#/definitions/Record%3Cstring%2CPartial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E%3E',
                     description: 'Step overrides',
                 },
                 output_mapping: {
@@ -293825,13 +293943,13 @@ exports.configSchema = {
                 '^x-': {},
             },
         },
-        'Record<string,Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>>': {
+        'Record<string,Partial<interface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286>>': {
             type: 'object',
             additionalProperties: {
-                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166%3E',
+                $ref: '#/definitions/Partial%3Cinterface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286%3E',
             },
         },
-        'Partial<interface-src_types_config.ts-22117-39727-src_types_config.ts-0-73166>': {
+        'Partial<interface-src_types_config.ts-22237-39847-src_types_config.ts-0-73286>': {
             type: 'object',
             additionalProperties: false,
         },
@@ -307274,6 +307392,15 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
             if (aiAny.graceful_stop_deadline !== undefined) {
                 aiConfig.gracefulStopDeadline = Number(aiAny.graceful_stop_deadline);
             }
+            if (aiAny.max_response_tokens !== undefined) {
+                const raw = aiAny.max_response_tokens;
+                const resolved = (await resolveLiquid(raw, true)) ?? raw;
+                const budget = typeof resolved === 'string' && /^\d+$/.test(resolved) ? Number(resolved) : resolved;
+                if (!Number.isSafeInteger(budget) || budget <= 0) {
+                    throw new Error('ai.max_response_tokens must resolve to a positive integer');
+                }
+                aiConfig.maxResponseTokens = budget;
+            }
             if (aiAny.max_iterations !== undefined || aiAny.maxIterations !== undefined) {
                 const raw = aiAny.max_iterations ?? aiAny.maxIterations;
                 const resolved = (await resolveLiquid(raw)) ?? raw;
@@ -309023,6 +309150,7 @@ class AICheckProvider extends check_provider_interface_1.CheckProvider {
             'ai.apiKey',
             'ai.timeout',
             'ai.max_iterations',
+            'ai.max_response_tokens',
             'ai.mcpServers',
             'ai.enableDelegate',
             'ai.enableTasks',
@@ -325887,12 +326015,47 @@ function withRequestHints(ctx, names) {
 /***/ }),
 
 /***/ 70524:
-/***/ ((__unused_webpack_module, exports) => {
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.responseRecoveryOptions = responseRecoveryOptions;
+const marked_1 = __nccwpck_require__(81621);
+// Explanations of the protocol can legitimately quote its syntax. Count every
+// marker in the original answer, including any outside a quoted example.
+function hasUnquotedToolMarkup(text) {
+    const marker = /<\/?(?:tool_calls?\b|[｜|]DSML[｜|])/gi;
+    let remaining = text.match(marker)?.length ?? 0;
+    if (!remaining)
+        return false;
+    let explanation = false;
+    try {
+        (0, marked_1.walkTokens)(marked_1.Lexer.lex(text), token => {
+            if (token.type === 'codespan') {
+                remaining -= token.raw.match(marker)?.length ?? 0;
+            }
+            else if (token.type === 'code') {
+                // Markdown accepts an unterminated fence through EOF. A truncated
+                // model response must not be mistaken for a finished example.
+                const fence = /^ {0,3}(`{3,}|~{3,})/.exec(token.raw)?.[1];
+                const closing = /\n {0,3}(`{3,}|~{3,})\s*$/.exec(token.raw)?.[1];
+                if (fence && closing?.startsWith(fence)) {
+                    remaining -= token.text.match(marker)?.length ?? 0;
+                }
+            }
+            else if (token.type === 'text' &&
+                !('tokens' in token && token.tokens?.length) &&
+                /\p{L}/u.test(token.raw)) {
+                explanation = true;
+            }
+        });
+    }
+    catch {
+        return true;
+    }
+    return remaining !== 0 || !explanation;
+}
 function responseRecoveryOptions(value, canRecover) {
     if (!value)
         return undefined;
@@ -325927,7 +326090,10 @@ function responseRecoveryOptions(value, canRecover) {
                 if (/^\s*(?:```json\b|[{\[])/i.test(raw))
                     return false;
             }
-            if (typeof text !== 'string' || !text.trim() || /<tool_call\b|^\s*INCOMPLETE\b/i.test(text))
+            if (typeof text !== 'string' ||
+                !text.trim() ||
+                /^\s*INCOMPLETE\b/i.test(text) ||
+                hasUnquotedToolMarkup(text))
                 return false;
             const normalized = text.toLowerCase();
             return sections.every(section => normalized.includes(section.toLowerCase()));
@@ -454929,7 +455095,7 @@ exports.zodToJsonSchema = zodToJsonSchema;
 /***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
-/*! @azure/msal-node v7.2.5 2026-12-18 */
+/*! @azure/msal-node v7.2.6 2027-01-01 */
 
 'use strict';
 
@@ -455082,7 +455248,7 @@ class Serializer {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455146,7 +455312,7 @@ const ATTRIBUTE_TOKENS = "attribute_tokens";
  */
 const POPUP_ORIGIN_CHECK_DONE = "pocd";
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455402,7 +455568,7 @@ const EncodingTypes = {
     UTF8: "utf-8",
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455431,7 +455597,7 @@ function createAuthError(code, correlationId, additionalMessage) {
     return new AuthError(code, correlationId, additionalMessage || getDefaultErrorMessage(code));
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -455454,7 +455620,7 @@ function createClientAuthError(errorCode, correlationId, additionalMessage) {
     return new ClientAuthError(errorCode, correlationId, additionalMessage);
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455540,7 +455706,7 @@ var ClientAuthErrorCodes = /*#__PURE__*/Object.freeze({
     userCanceled: userCanceled
 });
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -455578,7 +455744,7 @@ function buildClientInfoFromHomeAccountId(homeAccountId) {
     };
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -455644,7 +455810,7 @@ function getJWSPayload(authToken, correlationId) {
     return matches[2];
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -455732,7 +455898,7 @@ function updateAccountTenantProfileData(baseAccountInfo, tenantProfile, idTokenC
     return updatedAccountInfo;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455746,7 +455912,7 @@ const AuthorityType = {
     Ciam: 3,
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455768,7 +455934,7 @@ function getTenantIdFromIdTokenClaims(idTokenClaims) {
     return null;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455792,7 +455958,7 @@ const ProtocolMode = {
     EAR: "EAR",
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /**
  * Returns the AccountInfo interface for this account.
  * @internal
@@ -455941,7 +456107,7 @@ function isAccountEntity(entity) {
         entity.hasOwnProperty("authorityType"));
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -455958,7 +456124,7 @@ var AuthErrorCodes = /*#__PURE__*/Object.freeze({
     unexpectedError: unexpectedError
 });
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -455978,7 +456144,7 @@ function createClientConfigurationError(errorCode, correlationId) {
     return new ClientConfigurationError(errorCode, correlationId);
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456018,7 +456184,7 @@ function getResponseHeader(headers, name) {
     return headerName === undefined ? undefined : headers[headerName];
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456088,19 +456254,65 @@ var ClientConfigurationErrorCodes = /*#__PURE__*/Object.freeze({
     urlParseError: urlParseError
 });
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
  */
+/** Checks the structure of an untrusted discovery response. */
 function isOpenIdConfigResponse(response) {
-    return (response.hasOwnProperty("authorization_endpoint") &&
-        response.hasOwnProperty("token_endpoint") &&
-        response.hasOwnProperty("issuer") &&
-        response.hasOwnProperty("jwks_uri"));
+    return (typeof response === "object" &&
+        response !== null &&
+        Object.prototype.hasOwnProperty.call(response, "authorization_endpoint") &&
+        Object.prototype.hasOwnProperty.call(response, "token_endpoint") &&
+        Object.prototype.hasOwnProperty.call(response, "issuer") &&
+        Object.prototype.hasOwnProperty.call(response, "jwks_uri"));
+}
+/** Validates an endpoint without normalizing its original path or query. */
+function parseDiscoveredEndpoint(value) {
+    if (typeof value !== "string" ||
+        value.includes("\\") ||
+        value.includes("#")) {
+        return null;
+    }
+    for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code <= 32 || code === 127) {
+            return null;
+        }
+    }
+    const prefix = /^https:\/\/[^/?#]+/i.exec(value)?.[0];
+    if (!prefix || /[@%]/.test(prefix) || prefix.endsWith(":")) {
+        return null;
+    }
+    try {
+        const url = new URL(value);
+        if (url.protocol !== "https:" || !url.hostname) {
+            return null;
+        }
+        const resource = value.slice(prefix.length);
+        const queryStart = resource.indexOf("?");
+        return {
+            origin: url.origin,
+            prefix,
+            path: queryStart < 0 ? resource : resource.slice(0, queryStart),
+            query: queryStart < 0 ? "" : resource.slice(queryStart),
+        };
+    }
+    catch {
+        return null;
+    }
+}
+/** Applies the same endpoint policy to fresh and cached network metadata. */
+function hasValidDiscoveredEndpoints(metadata) {
+    return (parseDiscoveredEndpoint(metadata.authorization_endpoint) !== null &&
+        parseDiscoveredEndpoint(metadata.token_endpoint) !== null &&
+        parseDiscoveredEndpoint(metadata.jwks_uri) !== null &&
+        (metadata.end_session_endpoint === undefined ||
+            parseDiscoveredEndpoint(metadata.end_session_endpoint) !== null));
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456180,7 +456392,7 @@ class StringUtils {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -456367,7 +456579,7 @@ class UrlString {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -456521,7 +456733,7 @@ function getCloudDiscoveryMetadataFromNetworkResponse(response, authorityHost) {
     return null;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456539,7 +456751,7 @@ const AzureCloudInstance = {
     AzureUsGovernment: "https://login.microsoftonline.us",
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456549,7 +456761,7 @@ function isCloudInstanceDiscoveryResponse(response) {
         response.hasOwnProperty("metadata"));
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456559,7 +456771,7 @@ function isCloudInstanceDiscoveryErrorResponse(response) {
         response.hasOwnProperty("error_description"));
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456621,7 +456833,7 @@ const RegionDiscoveryGetCurrentVersion = "regionDiscoveryGetCurrentVersion";
  */
 const CacheManagerGetRefreshToken = "cacheManagerGetRefreshToken";
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456715,7 +456927,7 @@ const invokeAsync = (callback, eventName, logger, telemetryClient, correlationId
     };
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -456844,7 +457056,7 @@ RegionDiscovery.IMDS_OPTIONS = {
     },
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -456921,7 +457133,7 @@ function deepMergeClaims(baseClaims, claimsToMerge) {
     return merged;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -456976,7 +457188,7 @@ function delay(t, value) {
     return new Promise((resolve) => setTimeout(() => resolve(value), t));
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -457263,7 +457475,7 @@ function serializeAttributeTokens(attributeTokens) {
     return [...attributeTokens].sort().join(" ");
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -457371,7 +457583,7 @@ class Authority {
      */
     get authorizationEndpoint() {
         if (this.discoveryComplete()) {
-            return this.replacePath(this.metadata.authorization_endpoint);
+            return this.resolveOperationalEndpoint(this.metadata.authorization_endpoint);
         }
         else {
             throw createClientAuthError(endpointResolutionError, this.correlationId);
@@ -457382,7 +457594,7 @@ class Authority {
      */
     get tokenEndpoint() {
         if (this.discoveryComplete()) {
-            return this.replacePath(this.metadata.token_endpoint);
+            return this.resolveOperationalEndpoint(this.metadata.token_endpoint);
         }
         else {
             throw createClientAuthError(endpointResolutionError, this.correlationId);
@@ -457390,7 +457602,7 @@ class Authority {
     }
     get deviceCodeEndpoint() {
         if (this.discoveryComplete()) {
-            return this.replacePath(this.metadata.token_endpoint.replace("/token", "/devicecode"));
+            return this.resolveOperationalEndpoint(this.metadata.token_endpoint, true);
         }
         else {
             throw createClientAuthError(endpointResolutionError, this.correlationId);
@@ -457405,7 +457617,7 @@ class Authority {
             if (!this.metadata.end_session_endpoint) {
                 throw createClientAuthError(endSessionEndpointNotSupported, this.correlationId);
             }
-            return this.replacePath(this.metadata.end_session_endpoint);
+            return this.resolveOperationalEndpoint(this.metadata.end_session_endpoint);
         }
         else {
             throw createClientAuthError(endpointResolutionError, this.correlationId);
@@ -457427,7 +457639,7 @@ class Authority {
      */
     get jwksUri() {
         if (this.discoveryComplete()) {
-            return this.replacePath(this.metadata.jwks_uri);
+            return this.resolveOperationalEndpoint(this.metadata.jwks_uri);
         }
         else {
             throw createClientAuthError(endpointResolutionError, this.correlationId);
@@ -457451,11 +457663,66 @@ class Authority {
     replaceTenant(urlString) {
         return urlString.replace(/{tenant}|{tenantid}/g, this.tenant);
     }
-    /**
-     * Replaces path such as tenant or policy with the current tenant or policy.
-     * @param urlString
-     */
-    replacePath(urlString) {
+    /** Resolves an operational endpoint without rewriting its discovered origin. */
+    resolveOperationalEndpoint(endpoint, deviceCode = false) {
+        if (!this.metadata.endpointsFromNetwork) {
+            return this.replacePath(deviceCode
+                ? endpoint.replace("/token", "/devicecode")
+                : endpoint);
+        }
+        const baseline = parseDiscoveredEndpoint(endpoint);
+        if (!baseline) {
+            throw this.createDiscoveryMetadataError();
+        }
+        const path = deviceCode
+            ? baseline.path.replace("/token", "/devicecode")
+            : baseline.path;
+        let resolvedPath;
+        try {
+            resolvedPath = this.replacePath(path, true);
+        }
+        catch {
+            throw this.createDiscoveryMetadataError();
+        }
+        if (resolvedPath && !resolvedPath.startsWith("/")) {
+            throw this.createDiscoveryMetadataError();
+        }
+        const resolved = baseline.prefix +
+            resolvedPath +
+            this.replaceTenantInQuery(baseline.query);
+        if (parseDiscoveredEndpoint(resolved)?.origin !== baseline.origin) {
+            throw this.createDiscoveryMetadataError();
+        }
+        return resolved;
+    }
+    /** Expands tenant placeholders in query values without reserializing the query. */
+    replaceTenantInQuery(query) {
+        const tenant = this.tenant;
+        if (!query || !tenant) {
+            return query;
+        }
+        const encodedTenant = tenant.replace(/[&;=+]/g, encodeURIComponent);
+        return query
+            .split("&")
+            .map((parameter) => {
+            const separator = parameter.indexOf("=");
+            if (separator < 0) {
+                return parameter;
+            }
+            const valueStart = separator + 1;
+            return (parameter.slice(0, valueStart) +
+                parameter
+                    .slice(valueStart)
+                    .replace(/{tenant}|{tenantid}/g, () => encodedTenant));
+        })
+            .join("&");
+    }
+    /** Returns a discovery error without raw metadata or transport details. */
+    createDiscoveryMetadataError() {
+        return createClientAuthError(openIdConfigError, this.correlationId);
+    }
+    /** Replaces tenant and policy placeholders in the supplied URL or path. */
+    replacePath(urlString, networkEndpoint = false) {
         let endpoint = urlString;
         const cachedAuthorityUrl = new UrlString(this.metadata.canonical_authority, this.correlationId);
         const cachedAuthorityUrlComponents = cachedAuthorityUrl.getUrlComponents();
@@ -457465,14 +457732,21 @@ class Authority {
             let cachedPart = cachedAuthorityParts[index];
             if (index === 0 &&
                 this.canReplaceTenant(cachedAuthorityUrlComponents)) {
-                const tenantId = new UrlString(this.metadata.authorization_endpoint, this.correlationId).getUrlComponents().PathSegments[0];
+                const tenantId = networkEndpoint
+                    ? (parseDiscoveredEndpoint(this.metadata.authorization_endpoint)?.path ?? "")
+                        .toLowerCase()
+                        .split("/")
+                        .filter(Boolean)[0]
+                    : new UrlString(this.metadata.authorization_endpoint, this.correlationId).getUrlComponents().PathSegments[0];
                 /**
                  * Check if AAD canonical authority contains tenant domain name, for example "testdomain.onmicrosoft.com",
                  * by comparing its first path segment to the corresponding authorization endpoint path segment, which is
                  * always resolved with tenant id by OIDC.
                  */
-                if (cachedPart !== tenantId) {
-                    this.logger.verbose(`Replacing tenant domain name '${cachedPart}' with id '${tenantId}'`, this.correlationId);
+                if (cachedPart !== tenantId && (!networkEndpoint || tenantId)) {
+                    if (!networkEndpoint) {
+                        this.logger.verbose(`Replacing tenant domain name '${cachedPart}' with id '${tenantId}'`, this.correlationId);
+                    }
                     cachedPart = tenantId;
                 }
             }
@@ -457540,8 +457814,9 @@ class Authority {
                 expiresAt: generateAuthorityMetadataExpiresAt(),
                 jwks_uri: "",
             };
+            return metadataEntity;
         }
-        return metadataEntity;
+        return { ...metadataEntity, aliases: [...metadataEntity.aliases] };
     }
     /**
      * Updates cached metadata based on metadata source and sets the instance's metadata
@@ -457587,20 +457862,34 @@ class Authority {
         }
         // Get metadata from network if local sources aren't available
         let metadata = await invokeAsync(this.getEndpointMetadataFromNetwork.bind(this), AuthorityGetEndpointMetadataFromNetwork, this.logger, this.performanceClient, this.correlationId)();
-        if (metadata) {
-            // Validate the issuer returned by the OIDC discovery document.
-            this.validateIssuer(metadata.issuer);
-            // If the user prefers to use an azure region replace the global endpoints with regional information.
-            if (this.authorityOptions.azureRegionConfiguration?.azureRegion) {
-                metadata = await invokeAsync(this.updateMetadataWithRegionalInformation.bind(this), AuthorityUpdateMetadataWithRegionalInformation, this.logger, this.performanceClient, this.correlationId)(metadata);
+        if (!metadata || !hasValidDiscoveredEndpoints(metadata)) {
+            throw this.createDiscoveryMetadataError();
+        }
+        this.validateIssuer(metadata.issuer);
+        if (this.authorityOptions.azureRegionConfiguration?.azureRegion) {
+            const discovered = metadata;
+            metadata = await invokeAsync(this.updateMetadataWithRegionalInformation.bind(this), AuthorityUpdateMetadataWithRegionalInformation, this.logger, this.performanceClient, this.correlationId)(metadata, true);
+            if (!hasValidDiscoveredEndpoints(metadata)) {
+                throw this.createDiscoveryMetadataError();
             }
-            updateAuthorityEndpointMetadata(metadataEntity, metadata, true);
-            return AuthorityMetadataSource.NETWORK;
+            // Regional reconstruction discards the original query.
+            const preserveQuery = (endpoint, original) => {
+                const start = original.indexOf("?");
+                return (endpoint.split("?", 1)[0] +
+                    (start < 0 ? "" : original.slice(start)));
+            };
+            metadata = {
+                ...metadata,
+                authorization_endpoint: preserveQuery(metadata.authorization_endpoint, discovered.authorization_endpoint),
+                token_endpoint: preserveQuery(metadata.token_endpoint, discovered.token_endpoint),
+                end_session_endpoint: metadata.end_session_endpoint &&
+                    discovered.end_session_endpoint
+                    ? preserveQuery(metadata.end_session_endpoint, discovered.end_session_endpoint)
+                    : metadata.end_session_endpoint,
+            };
         }
-        else {
-            // Metadata could not be obtained from the config, cache, network or hardcoded values
-            throw createClientAuthError(openIdConfigError, this.defaultOpenIdConfigurationEndpoint, this.correlationId);
-        }
+        updateAuthorityEndpointMetadata(metadataEntity, metadata, true);
+        return AuthorityMetadataSource.NETWORK;
     }
     /**
      * Updates endpoint metadata from local sources and returns where the information was retrieved from and the metadata config
@@ -457635,9 +457924,11 @@ class Authority {
         if (this.isAuthoritySameType(metadataEntity) &&
             metadataEntity.endpointsFromNetwork &&
             !metadataEntityExpired) {
-            // No need to update
-            this.logger.verbose("Found endpoint metadata in the cache.", "");
-            return { source: AuthorityMetadataSource.CACHE };
+            if (hasValidDiscoveredEndpoints(metadataEntity)) {
+                this.logger.verbose("Found endpoint metadata in the cache.", "");
+                return { source: AuthorityMetadataSource.CACHE };
+            }
+            this.logger.verbose("Ignoring invalid cached endpoint metadata.", this.correlationId);
         }
         else if (metadataEntityExpired) {
             this.logger.verbose("The metadata entity is expired.", "");
@@ -457682,22 +457973,20 @@ class Authority {
          * hardcoded list of metadata
          */
         const openIdConfigurationEndpoint = this.defaultOpenIdConfigurationEndpoint;
-        this.logger.verbose(`Authority.getEndpointMetadataFromNetwork: attempting to retrieve OAuth endpoints from '${openIdConfigurationEndpoint}'`, this.correlationId);
+        this.logger.verbose("Authority.getEndpointMetadataFromNetwork: retrieving OAuth endpoints", this.correlationId);
+        let body;
         try {
             const response = await this.networkInterface.sendGetRequestAsync(openIdConfigurationEndpoint, options);
-            const isValidResponse = isOpenIdConfigResponse(response.body);
-            if (isValidResponse) {
-                return response.body;
-            }
-            else {
-                this.logger.verbose(`Authority.getEndpointMetadataFromNetwork: could not parse response as OpenID configuration`, this.correlationId);
-                return null;
-            }
+            body = response.body;
         }
-        catch (e) {
-            this.logger.verbose(`Authority.getEndpointMetadataFromNetwork: '${e}'`, this.correlationId);
+        catch {
+            this.logger.verbose("Authority.getEndpointMetadataFromNetwork: discovery request failed", this.correlationId);
             return null;
         }
+        if (!isOpenIdConfigResponse(body)) {
+            throw this.createDiscoveryMetadataError();
+        }
+        return body;
     }
     /**
      * Get OAuth endpoints for common authorities.
@@ -457712,7 +458001,22 @@ class Authority {
      * Update the retrieved metadata with regional information.
      * User selected Azure region will be used if configured.
      */
-    async updateMetadataWithRegionalInformation(metadata) {
+    async updateMetadataWithRegionalInformation(metadata, fromNetwork = false) {
+        const replaceEndpoints = (region) => {
+            if (!fromNetwork) {
+                return Authority.replaceWithRegionalInformation(metadata, region, this.correlationId);
+            }
+            // Keep region validation outside the metadata-error translation.
+            if (!isValidRegion(region)) {
+                throw createClientConfigurationError(urlParseError, this.correlationId);
+            }
+            try {
+                return Authority.replaceWithRegionalInformation(metadata, region, this.correlationId);
+            }
+            catch {
+                throw this.createDiscoveryMetadataError();
+            }
+        };
         const userConfiguredAzureRegion = this.authorityOptions.azureRegionConfiguration?.azureRegion;
         if (userConfiguredAzureRegion) {
             if (userConfiguredAzureRegion !==
@@ -457721,7 +458025,7 @@ class Authority {
                     RegionDiscoveryOutcomes.CONFIGURED_NO_AUTO_DETECTION;
                 this.regionDiscoveryMetadata.region_used =
                     userConfiguredAzureRegion;
-                return Authority.replaceWithRegionalInformation(metadata, userConfiguredAzureRegion, this.correlationId);
+                return replaceEndpoints(userConfiguredAzureRegion);
             }
             const autodetectedRegionName = await invokeAsync(this.regionDiscovery.detectRegion.bind(this.regionDiscovery), RegionDiscoveryDetectRegion, this.logger, this.performanceClient, this.correlationId)(this.authorityOptions.azureRegionConfiguration
                 ?.environmentRegion, this.regionDiscoveryMetadata);
@@ -457730,7 +458034,7 @@ class Authority {
                     RegionDiscoveryOutcomes.AUTO_DETECTION_REQUESTED_SUCCESSFUL;
                 this.regionDiscoveryMetadata.region_used =
                     autodetectedRegionName;
-                return Authority.replaceWithRegionalInformation(metadata, autodetectedRegionName, this.correlationId);
+                return replaceEndpoints(autodetectedRegionName);
             }
             this.regionDiscoveryMetadata.region_outcome =
                 RegionDiscoveryOutcomes.AUTO_DETECTION_REQUESTED_FAILED;
@@ -458002,7 +458306,7 @@ class Authority {
      * @throws ClientConfigurationError("issuer_validation_failed") on failure.
      */
     validateIssuer(issuer) {
-        if (!issuer) {
+        if (typeof issuer !== "string" || !issuer) {
             throw createClientConfigurationError(issuerValidationFailed, this.correlationId);
         }
         // Parse with the WHATWG URL API. URL normalizes scheme + host to lowercase per RFC 3986.
@@ -458256,7 +458560,7 @@ function buildStaticAuthorityOptions(authOptions) {
     };
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -458290,7 +458594,7 @@ async function createDiscoveredInstance(authorityUri, networkClient, cacheManage
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -458486,7 +458790,7 @@ class ScopeSet {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -458929,7 +459233,7 @@ function addAttributeTokens(parameters, attributeTokens) {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -458996,7 +459300,7 @@ function mapToQueryString(parameters) {
     return queryParameterArray.join("&");
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -459044,7 +459348,7 @@ const DEFAULT_CRYPTO_IMPLEMENTATION = {
     },
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -459067,7 +459371,7 @@ const DEFAULT_TOKEN_BINDING_KEY_MANAGER = {
     },
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -459342,12 +459646,12 @@ class Logger {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /* eslint-disable header/header */
 const name$1 = "@azure/msal-common";
-const version$1 = "16.18.1";
+const version$1 = "16.18.2";
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -459355,7 +459659,7 @@ const version$1 = "16.18.1";
 const cacheQuotaExceeded = "cache_quota_exceeded";
 const cacheErrorUnknown = "cache_error_unknown";
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -459393,7 +459697,7 @@ function createCacheError(e) {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -460161,6 +460465,7 @@ class CacheManager {
                 const accessToken = this.getAccessTokenCredential(key, correlationId);
                 // Validate value
                 if (accessToken &&
+                    (accessToken.resource || "") === (request.resource || "") &&
                     this.credentialMatchesFilter(accessToken, accessTokenFilter, correlationId)) {
                     accessTokens.push(accessToken);
                     matchedKeys.push(key);
@@ -460649,7 +460954,7 @@ class DefaultStorageClass extends CacheManager {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -460663,7 +460968,7 @@ class DefaultStorageClass extends CacheManager {
 const PerformanceEventStatus = {
     InProgress: 1};
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -460721,7 +461026,7 @@ class StubPerformanceClient {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -460820,7 +461125,7 @@ function isOidcProtocolMode(config) {
     return (config.authOptions.authority.options.protocolMode === ProtocolMode.OIDC);
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -460847,7 +461152,7 @@ function isOidcProtocolMode(config) {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -460868,7 +461173,7 @@ function createJoseHeaderError(code, correlationId) {
     return new JoseHeaderError(code, correlationId);
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -460893,7 +461198,7 @@ function isPlainObject(value) {
     return Object.getPrototypeOf(value) === proto;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -460903,7 +461208,7 @@ const missingAlgError = "missing_alg_error";
 const missingJwkError = "missing_jwk_error";
 const invalidJwkError = "invalid_jwk_error";
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -460969,7 +461274,7 @@ class JoseHeader {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461070,7 +461375,7 @@ class PopTokenGenerator {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461088,7 +461393,7 @@ function validateDpopNonce(nonce, correlationId = "") {
     return nonce;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461236,7 +461541,7 @@ class DpopProofGenerator {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -461300,7 +461605,7 @@ var InteractionRequiredAuthErrorCodes = /*#__PURE__*/Object.freeze({
     uiNotAllowed: uiNotAllowed
 });
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461367,7 +461672,7 @@ function createInteractionRequiredAuthError(errorCode, correlationId, errorMessa
     return new InteractionRequiredAuthError(errorCode, correlationId, errorMessage);
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461386,7 +461691,7 @@ class ServerError extends AuthError {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461454,7 +461759,7 @@ function parseRequestState(base64Decode, state, correlationId) {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461929,7 +462234,7 @@ function buildAccountToCache(cacheStorage, authority, homeAccountId, base64Decod
     return baseAccount;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -461939,7 +462244,7 @@ const CcsCredentialType = {
     UPN: "UPN",
 };
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -461958,7 +462263,7 @@ async function getClientAssertion(clientAssertion, clientId, tokenEndpoint, fmiP
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -461983,7 +462288,7 @@ function getRequestThumbprint(clientId, request, homeAccountId) {
     };
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -462073,7 +462378,7 @@ function getRetryAfterHeader(response) {
     return undefined;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -462104,7 +462409,7 @@ function createNetworkError(error, httpStatus, responseHeaders, additionalError)
     return new NetworkError(error, httpStatus, responseHeaders);
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -462238,7 +462543,7 @@ async function sendPostRequest(thumbprint, tokenEndpoint, options, correlationId
     return response;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -462712,7 +463017,7 @@ AuthorizationCodeClient.BUILTIN_TRUSTED_CLOUD_HOSTS = new Map(InstanceDiscoveryM
     return entries;
 }));
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -462866,7 +463171,7 @@ function extractLoginHint(account) {
     return account.loginHint || account.idTokenClaims?.login_hint || null;
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -463101,7 +463406,7 @@ class RefreshTokenClient {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -463367,7 +463672,7 @@ class ServerTelemetryManager {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -463499,7 +463804,7 @@ class SilentFlowClient {
     }
 }
 
-/*! @azure/msal-common v16.18.1 2026-12-18 */
+/*! @azure/msal-common v16.18.2 2027-01-01 */
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
@@ -463877,6 +464182,7 @@ const AZURE_ARC_SECRET_FILE_MAX_SIZE_BYTES = 4096; // 4 KB
  * This class provides a clean interface for making HTTP requests using the modern
  * fetch API available in Node.js 18+. It replaces the previous implementation that
  * relied on custom proxy handling and the legacy http/https modules.
+ * HTTP redirects are rejected rather than forwarding requests to another endpoint.
  */
 class HttpClient {
     /**
@@ -463956,6 +464262,7 @@ class HttpClient {
         }
         const fetchOptions = {
             method: method,
+            redirect: "error",
             headers: getFetchHeaders(options),
             signal: controller.signal, // Enable cancellation via AbortController
         };
@@ -465549,7 +465856,7 @@ class ClientAssertion {
 
 /* eslint-disable header/header */
 const name = "@azure/msal-node";
-const version = "7.2.5";
+const version = "7.2.6";
 
 /*
  * Copyright (c) Microsoft Corporation. All rights reserved.
