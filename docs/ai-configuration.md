@@ -160,6 +160,28 @@ Notes
 - If `prompt_type` is omitted and a `schema` is provided, Visor defaults to `code-review`.
 - `ai_persona` is a lightweight hint added as a first line; prefer `prompt_type` when integrating with Probe personas.
 
+#### Response length per generation
+
+Use `ai.max_response_tokens` to give an AI step a positive integer output budget.
+For example, a longer review can have room to explain its findings.
+
+```yaml
+steps:
+  review:
+    type: ai
+    prompt: Review this change and explain the findings.
+    ai:
+      max_response_tokens: 65536
+```
+
+Each model call gets its own allowance, including the completion review.
+A Liquid expression such as `"{{ inputs.review_tokens }}"` must resolve to a positive integer.
+A step override takes priority over Probe's `MAX_RESPONSE_TOKENS` environment
+variable. Omit the override to inherit the agent's existing budget.
+When reusing a session, the override ends with the step. Provider limits
+still apply, and reasoning tokens may count toward the budget.
+This setting leaves tool result sizes, decision calls and iteration counts unchanged.
+
 #### Tool Iteration Limits (ProbeAgent max_iterations)
 
 Use `max_iterations` to control how many tool loops ProbeAgent can execute before it stops.

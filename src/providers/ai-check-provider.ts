@@ -1240,6 +1240,16 @@ export class AICheckProvider extends CheckProvider {
       if (aiAny.graceful_stop_deadline !== undefined) {
         aiConfig.gracefulStopDeadline = Number(aiAny.graceful_stop_deadline);
       }
+      if (aiAny.max_response_tokens !== undefined) {
+        const raw = aiAny.max_response_tokens;
+        const resolved = (await resolveLiquid(raw, true)) ?? raw;
+        const budget =
+          typeof resolved === 'string' && /^\d+$/.test(resolved) ? Number(resolved) : resolved;
+        if (!Number.isSafeInteger(budget) || budget <= 0) {
+          throw new Error('ai.max_response_tokens must resolve to a positive integer');
+        }
+        aiConfig.maxResponseTokens = budget;
+      }
       if (aiAny.max_iterations !== undefined || aiAny.maxIterations !== undefined) {
         const raw = aiAny.max_iterations ?? aiAny.maxIterations;
         const resolved = (await resolveLiquid(raw)) ?? raw;
@@ -3406,6 +3416,7 @@ export class AICheckProvider extends CheckProvider {
       'ai.apiKey',
       'ai.timeout',
       'ai.max_iterations',
+      'ai.max_response_tokens',
       'ai.mcpServers',
       'ai.enableDelegate',
       'ai.enableTasks',

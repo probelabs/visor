@@ -78,6 +78,22 @@ async function execute(
   return agent.mock.calls[count]?.[0];
 }
 
+test('passes a per-generation budget to Probe only when requested', async () => {
+  expect(await execute({})).not.toHaveProperty('maxResponseTokens');
+  expect(await execute({ max_response_tokens: 65536 })).toMatchObject({ maxResponseTokens: 65536 });
+  expect(await execute({ max_response_tokens: '{{ inputs.size }}' }, { size: 8192 })).toMatchObject(
+    { maxResponseTokens: 8192 }
+  );
+});
+
+test.each([0, -1, 1.5, true, null, '12k', '{{ inputs.missing }}', '9007199254740992'])(
+  'rejects invalid response budget %p before model dispatch',
+  async value => {
+    await expect(execute({ max_response_tokens: value })).rejects.toThrow(/max_response_tokens/);
+    expect(agent).not.toHaveBeenCalled();
+  }
+);
+
 test('direct check binds only explicit request and evidence, once', async () => {
   const check = {
     ...policy,
@@ -296,12 +312,14 @@ test.each(['append', 'clone'] as const)('keeps decision policy local to a %s tur
   const calls: unknown[] = [];
   const child: any = {
     completionPrompt: 'parent review',
+    maxResponseTokens: 8192,
     completionCheck: { ...policy, request: 'parent request' },
     onCompletionCheck: jest.fn(),
     answer: jest.fn(async () => {
       calls.push([
         child.completionCheck?.request,
         child.completionPrompt,
+        child.maxResponseTokens,
         typeof child.onCompletionCheck,
       ]);
       return '{"issues":[]}';
@@ -314,6 +332,7 @@ test.each(['append', 'clone'] as const)('keeps decision policy local to a %s tur
     new AIReviewService({
       provider: 'google',
       ...(enabled && { completionCheck: check as any, completionPrompt: 'child review' }),
+      ...(enabled && { maxResponseTokens: 65536 }),
     }).executeReviewWithSessionReuse(pr, 'inspect', 'parent', undefined, 'child', mode);
   if (mode === 'append') {
     await Promise.all([review(false), review(true)]);
@@ -322,10 +341,11 @@ test.each(['append', 'clone'] as const)('keeps decision policy local to a %s tur
     await review(true);
   }
   expect(calls).toEqual([
-    [undefined, 'parent review', 'undefined'],
-    ['child request', 'child review', 'function'],
+    [undefined, 'parent review', 8192, 'undefined'],
+    ['child request', 'child review', 65536, 'function'],
   ]);
   expect(child.completionCheck).toBeUndefined();
   expect(child.onCompletionCheck).toBeUndefined();
   expect(child.completionPrompt).toBe('parent review');
+  expect(child.maxResponseTokens).toBe(8192);
 });
