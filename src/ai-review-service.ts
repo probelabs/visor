@@ -984,6 +984,7 @@ export function createProbeTracerAdapter(fallbackTracer?: any) {
  * Extended ProbeAgent interface that includes tracing properties
  */
 interface TracedProbeAgent extends ProbeAgent {
+  maxResponseTokens?: number;
   completionPrompt?: string;
   completionCheck?: ProbeAgentOptions['completionCheck'];
   onCompletionCheck?: ProbeAgentOptions['onCompletionCheck'];
@@ -996,6 +997,7 @@ interface TracedProbeAgent extends ProbeAgent {
  * Extended ProbeAgentOptions interface that includes tracing properties
  */
 interface TracedProbeAgentOptions extends ProbeAgentOptions {
+  maxResponseTokens?: number;
   tracer?: unknown; // SimpleTelemetry tracer
   _telemetryConfig?: unknown; // SimpleTelemetry config
   _traceFilePath?: string;
@@ -1004,6 +1006,7 @@ interface TracedProbeAgentOptions extends ProbeAgentOptions {
 }
 
 export interface AIReviewConfig {
+  maxResponseTokens?: number;
   /** Resolved by the host policy, never copied from YAML. */
   skillBundle?: import('./policy/skill-policy').SkillBundle;
   requireSkillToolSuccess?: boolean;
@@ -2641,16 +2644,21 @@ ${this.escapeXml(processedFallbackDiff)}
     turns.set(agent, turn);
     if (previous) await previous;
     const prompt = agent.completionPrompt;
+    const previousBudget = agent.maxResponseTokens;
     try {
       if (Date.now() >= deadline) throw new Error('AI session reuse deadline expired');
       agent.completionCheck = undefined;
       agent.onCompletionCheck = undefined;
       Object.assign(agent, this.completionOptions());
+      if (this.config.maxResponseTokens !== undefined) {
+        agent.maxResponseTokens = this.config.maxResponseTokens;
+      }
       return await answer();
     } finally {
       agent.completionCheck = undefined;
       agent.onCompletionCheck = undefined;
       agent.completionPrompt = prompt;
+      agent.maxResponseTokens = previousBudget;
       if (turns.get(agent) === turn) turns.delete(agent);
       release();
     }
@@ -3235,6 +3243,9 @@ If you receive a message that the time limit has been reached or your operation 
         // Use systemPrompt (native in rc168+) with fallback to customPrompt for backward compat
         systemPrompt: systemPrompt || this.config.systemPrompt || this.config.customPrompt,
       };
+      if (this.config.maxResponseTokens !== undefined) {
+        options.maxResponseTokens = this.config.maxResponseTokens;
+      }
       if (this.config.maxIterations !== undefined) {
         options.maxIterations = this.config.maxIterations;
       }
